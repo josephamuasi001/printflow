@@ -1,8 +1,65 @@
+"""FastAPI application factory.
+
+``create_app`` builds the app from explicit inputs (settings, token, port)
+instead of reading globals at import time. That makes the app easy to test:
+each test builds its own app with its own temporary settings.
+
+Request flow (outermost first):
+
+    RequestContextMiddleware  - request id + request log line
+    CORSMiddleware            - only PrintFlow's own window origins
+    LocalAccessMiddleware     - Host header + API token
+    routes                    - /health, /api/v1/...
+"""
+
+from __future__ import annotations
+
 from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
 
-app = FastAPI(title="PrintFlow", version="0.1.0")
+from backend.app import __version__
+from backend.app.api.v1 import router as api_v1_router
+from backend.app.core.config import LOOPBACK_HOST, Settings
+from backend.app.core.errors import register_error_handlers
+from backend.app.core.request_logging import RequestContextMiddleware
+from backend.app.core.security import LocalAccessMiddleware
 
 
-@app.get("/health")
-def health() -> dict[str, str]:
-    return {"status": "ok"}
+def create_app(settings: Settings, *, token: str, port: int) -> FastAPI:
+    app = FastAPI(
+        title="PrintFlow",
+        version=__version__,
+        # The interactive docs load JavaScript from a CDN, which breaks the
+        # offline-first rule, and would expose the API schema. Disabled.
+        docs_url=None,
+        redoc_url=None,
+        openapi_url=None,
+    )
+    app.state.settings = settings
+
+    register_error_handlers(app)
+
+    @app.get("/health", include_in_schema=False)
+    def health() -> dict[str, str]:
+        """Unauthenticated liveness check. Reveals nothing but "ok"."""
+        return {"status": "ok"}
+
+    app.include_router(api_v1_router)
+
+    # add_middleware puts each new middleware OUTSIDE the previous ones, so
+    # these are added innermost-first.
+    app.add_middleware(
+        LocalAccessMiddleware,
+        token=token,
+        allowed_hosts=[f"{LOOPBACK_HOST}:{port}"],
+    )
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=settings.allowed_origins,
+        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
+        allow_headers=["Authorization", "Content-Type"],
+        expose_headers=["X-Request-ID"],
+        allow_credentials=False,
+    )
+    app.add_middleware(RequestContextMiddleware)
+    return app
