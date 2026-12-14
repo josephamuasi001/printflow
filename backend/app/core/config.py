@@ -18,10 +18,16 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, field_validator
 
-# Tauri's identifier from src-tauri/tauri.conf.json. Tauri's app_data_dir() on
-# Windows is %APPDATA%\<identifier>, so using the same name keeps the backend's
-# default location identical to the one Tauri passes in.
+# Tauri's identifier from src-tauri/tauri.conf.json. Tauri's
+# app_local_data_dir() on Windows is %LOCALAPPDATA%\<identifier>, so using the
+# same name keeps the backend's default location identical to Tauri's.
+#
+# Local (not Roaming) AppData: the database, documents and backups are large,
+# constantly changing files. Roaming profiles may copy %APPDATA% between
+# machines at log-on/log-off, which is wrong for a live SQLite database.
 APP_IDENTIFIER = "com.printflow.app"
+
+DATABASE_FILE_NAME = "printflow.db"
 
 # The backend only ever listens on IPv4 loopback in Version 1.
 LOOPBACK_HOST = "127.0.0.1"
@@ -35,10 +41,11 @@ Environment = Literal["development", "production"]
 LogLevel = Literal["DEBUG", "INFO", "WARNING", "ERROR"]
 
 
-def default_data_dir() -> Path:
-    """Return %APPDATA%\\com.printflow.app, matching Tauri's app_data_dir()."""
-    appdata = os.environ.get("APPDATA")
-    base = Path(appdata) if appdata else Path.home() / "AppData" / "Roaming"
+def default_data_dir(environ: Mapping[str, str] | None = None) -> Path:
+    """Return %LOCALAPPDATA%\\com.printflow.app (Tauri's app_local_data_dir())."""
+    env = os.environ if environ is None else environ
+    local_appdata = env.get("LOCALAPPDATA")
+    base = Path(local_appdata) if local_appdata else Path.home() / "AppData" / "Local"
     return base / APP_IDENTIFIER
 
 
@@ -65,6 +72,18 @@ class Settings(BaseModel):
         return self.data_dir / "logs"
 
     @property
+    def database_dir(self) -> Path:
+        return self.data_dir / "data"
+
+    @property
+    def database_path(self) -> Path:
+        return self.database_dir / DATABASE_FILE_NAME
+
+    @property
+    def backup_dir(self) -> Path:
+        return self.data_dir / "backups"
+
+    @property
     def allowed_origins(self) -> list[str]:
         origins = list(PRODUCTION_ORIGINS)
         if self.environment == "development":
@@ -80,7 +99,7 @@ class Settings(BaseModel):
         """
         env = os.environ if environ is None else environ
         values: dict[str, object] = {
-            "data_dir": env.get("PRINTFLOW_DATA_DIR") or default_data_dir(),
+            "data_dir": env.get("PRINTFLOW_DATA_DIR") or default_data_dir(env),
         }
         if "PRINTFLOW_ENV" in env:
             values["environment"] = env["PRINTFLOW_ENV"]

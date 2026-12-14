@@ -8,14 +8,20 @@ from pydantic import ValidationError
 from backend.app.core.config import APP_IDENTIFIER, Settings
 
 
-def test_defaults_are_production_and_appdata(tmp_path: Path) -> None:
-    settings = Settings.from_env({"APPDATA": str(tmp_path)})
-    # from_env with an explicit mapping must not read the real environment,
-    # but default_data_dir() reads os.environ; so only check the shape here.
+def test_defaults_are_production_and_local_appdata(tmp_path: Path) -> None:
+    settings = Settings.from_env({"LOCALAPPDATA": str(tmp_path), "APPDATA": str(tmp_path / "Roaming")})
     assert settings.environment == "production"
     assert settings.log_level == "INFO"
-    assert settings.data_dir.name == APP_IDENTIFIER
-    assert settings.log_dir == settings.data_dir / "logs"
+    # Local, not Roaming, AppData (approved in Phase 3).
+    assert settings.data_dir == tmp_path / APP_IDENTIFIER
+
+
+def test_derived_paths(tmp_path: Path) -> None:
+    settings = Settings(data_dir=tmp_path)
+    assert settings.log_dir == tmp_path / "logs"
+    assert settings.database_dir == tmp_path / "data"
+    assert settings.database_path == tmp_path / "data" / "printflow.db"
+    assert settings.backup_dir == tmp_path / "backups"
 
 
 def test_values_from_environment(tmp_path: Path) -> None:
