@@ -62,7 +62,7 @@ def test_every_route_has_exactly_one_access_marker(settings: Settings) -> None:
     for methods, path, dependant in routes:
         rules = _rules(dependant)
         assert len(rules) == 1, f"{sorted(methods)} {path} has {len(rules)} access markers"
-    assert len(routes) == 8  # /health, /api/v1/health and the six auth routes
+    assert len(routes) == 17  # 2 health, 8 auth, 7 employee-management routes
 
 
 def test_marker_check_detects_unmarked_and_double_marked_routes(settings: Settings) -> None:
@@ -98,6 +98,7 @@ def test_route_access_table(settings: Settings) -> None:
             table[(method, path)] = rule
     public = AccessRule("public")
     signed_in_any = AccessRule("authenticated", allow_password_change_pending=True)
+    manage = AccessRule("permission", permission=Permission.EMPLOYEES_MANAGE)
     assert table == {
         ("GET", "/health"): public,
         ("GET", "/api/v1/health"): public,
@@ -107,6 +108,15 @@ def test_route_access_table(settings: Settings) -> None:
         ("POST", "/api/v1/auth/logout"): signed_in_any,
         ("GET", "/api/v1/auth/me"): signed_in_any,
         ("POST", "/api/v1/auth/session/heartbeat"): signed_in_any,
+        ("POST", "/api/v1/auth/password"): signed_in_any,
+        ("POST", "/api/v1/auth/recover"): public,
+        ("GET", "/api/v1/employees"): manage,
+        ("POST", "/api/v1/employees"): manage,
+        ("PATCH", "/api/v1/employees/{employee_id}"): manage,
+        ("POST", "/api/v1/employees/{employee_id}/reset-password"): manage,
+        ("POST", "/api/v1/employees/{employee_id}/deactivate"): manage,
+        ("POST", "/api/v1/employees/{employee_id}/reactivate"): manage,
+        ("POST", "/api/v1/employees/{employee_id}/unlock"): manage,
     }
 
 

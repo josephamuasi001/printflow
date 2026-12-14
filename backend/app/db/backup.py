@@ -203,5 +203,7 @@ def create_verified_backup(
     temporary_manifest.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
     os.replace(temporary_manifest, manifest_path)
 
-    logger.info("Verified pre-migration backup written: %s (sha256 %s)", final_path, checksum)
+    # Only a prefix: a full 64-character checksum looks like a session token
+    # and is redacted by the log filter. The full value is in the manifest.
+    logger.info("Verified pre-migration backup written: %s (sha256 %s..., full value in manifest)", final_path, checksum[:12])
     return BackupResult(final_path, manifest_path, checksum, expected_counts)

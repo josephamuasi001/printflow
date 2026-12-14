@@ -112,6 +112,27 @@ def revoke(row: EmployeeSession, reason: str, now: datetime) -> None:
         row.revoke_reason = reason
 
 
+def revoke_all_for_employee(
+    session: Session,
+    employee_id: uuid.UUID,
+    reason: str,
+    now: datetime,
+    *,
+    keep_session_id: uuid.UUID | None = None,
+) -> int:
+    """Revoke every open session of an employee (except ``keep_session_id``)
+    inside the caller's transaction. Returns how many were revoked."""
+    query = select(EmployeeSession).where(
+        EmployeeSession.employee_id == employee_id, EmployeeSession.revoked_at.is_(None)
+    )
+    if keep_session_id is not None:
+        query = query.where(EmployeeSession.id != keep_session_id)
+    rows = list(session.scalars(query))
+    for row in rows:
+        revoke(row, reason, now)
+    return len(rows)
+
+
 def _end_reason(row: EmployeeSession, employee: Employee, now: datetime) -> str | None:
     if now >= row.expires_at:
         return "expired"

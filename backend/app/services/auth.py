@@ -1,4 +1,5 @@
-"""First-run setup, sign-in and sign-out.
+"""First-run setup, sign-in, sign-out, changing your own password and owner
+recovery.
 
 Sign-in is built so that it does not reveal whether a username exists or
 what state an account is in:
@@ -22,6 +23,7 @@ from __future__ import annotations
 
 import logging
 import re
+import uuid
 from dataclasses import dataclass
 from datetime import datetime
 
@@ -31,10 +33,11 @@ from sqlalchemy.orm import Session
 from backend.app.auth import passwords, policy, recovery
 from backend.app.auth.passwords import PasswordProblem
 from backend.app.auth.roles import Role
-from backend.app.auth.sessions import AuthContext, context_for, create_session, revoke
+from backend.app.auth.sessions import AuthContext, context_for, create_session, revoke, revoke_all_for_employee
 from backend.app.db import clock
 from backend.app.db.session import Database
 from backend.app.db.types import new_id
+from backend.app.models.app_metadata import AppMetadata
 from backend.app.models.employee import FULL_NAME_MAX_LENGTH, Employee
 from backend.app.models.employee_session import EmployeeSession
 from backend.app.services import audit
@@ -58,6 +61,22 @@ class InvalidUsernameError(ValueError):
 
 class InvalidFullNameError(ValueError):
     pass
+
+
+class CurrentPasswordIncorrectError(Exception):
+    """Change-password: the current password was wrong."""
+
+
+class AccountLockedError(Exception):
+    """Change-password while the account is locked."""
+
+
+class RecoveryFailedError(Exception):
+    """Recovery code, username or account not valid. Carries no reason."""
+
+
+class NotAnAdminError(ValueError):
+    """Local recovery: the chosen account is not an Owner/Admin."""
 
 
 class PasswordRejectedError(ValueError):
@@ -205,6 +224,42 @@ def login(database: Database, *, username: str, password: str) -> SignedIn:
     return result
 
 
+def register_failed_password(
+    session: Session,
+    employee: Employee,
+    now: datetime,
+    *,
+    action: str,
+    actor_employee_id: uuid.UUID | None,
+) -> None:
+    """Count a wrong password towards the lockout (inside the caller's
+    transaction). Used by sign-in and by change-password, so guessing the
+    current password from an unlocked session is limited in the same way."""
+    employee.failed_login_count += 1
+    attempts = employee.failed_login_count
+    audit.record(
+        session,
+        action=action,
+        outcome="failure",
+        actor_employee_id=actor_employee_id,
+        target_type="employee",
+        target_id=employee.id,
+        details={"reason": "wrong_password", "failed_attempts": attempts},
+    )
+    if attempts >= policy.MAX_FAILED_LOGINS:
+        employee.locked_until = now + policy.LOCKOUT_DURATION
+        # A fresh count of attempts starts after the lock expires.
+        employee.failed_login_count = 0
+        audit.record(
+            session,
+            action="auth.account_locked",
+            outcome="success",
+            target_type="employee",
+            target_id=employee.id,
+            details={"locked_minutes": int(policy.LOCKOUT_DURATION.total_seconds() // 60)},
+        )
+
+
 def _record_attempt(
     session: Session,
     employee: Employee,
@@ -237,21 +292,7 @@ def _record_attempt(
         return None
 
     if not password_ok:
-        employee.failed_login_count += 1
-        attempts = employee.failed_login_count
-        failed("wrong_password", failed_attempts=attempts)
-        if attempts >= policy.MAX_FAILED_LOGINS:
-            employee.locked_until = now + policy.LOCKOUT_DURATION
-            # A fresh count of attempts starts after the lock expires.
-            employee.failed_login_count = 0
-            audit.record(
-                session,
-                action="auth.account_locked",
-                outcome="success",
-                target_type="employee",
-                target_id=employee.id,
-                details={"locked_minutes": int(policy.LOCKOUT_DURATION.total_seconds() // 60)},
-            )
+        register_failed_password(session, employee, now, action="auth.login", actor_employee_id=None)
         return None
 
     employee.failed_login_count = 0
@@ -289,3 +330,213 @@ def logout(database: Database, context: AuthContext) -> None:
             target_type="employee_session",
             target_id=row.id,
         )
+
+
+# --- Changing your own password ---------------------------------------------------
+
+
+def change_password(
+    database: Database, context: AuthContext, *, current_password: str, new_password: str
+) -> int:
+    """Change the signed-in employee's password. Returns how many OTHER
+    sessions were ended (this session stays signed in).
+
+    The current password is required even when the change is forced, so a
+    session left open on an unattended PC cannot be used to take over the
+    account. Wrong current passwords count towards the lockout.
+    """
+    with database.read() as session:
+        employee = session.get(Employee, context.employee_id)
+    if employee is None or employee.is_archived:
+        raise InvalidCredentialsError()
+    if employee.is_locked(clock.utc_now()):
+        raise AccountLockedError()
+
+    # Rules first (cheap, and reveal nothing to someone already signed in).
+    problems = passwords.password_problems(new_password, username=employee.username, full_name=employee.full_name)
+    if new_password == current_password:
+        problems.append(PasswordProblem("same_as_current", "Choose a password different from your current one."))
+    if problems:
+        raise PasswordRejectedError(problems)
+
+    checked_hash = employee.password_hash
+    current_ok = passwords.verify_secret(current_password, checked_hash)
+    new_hash = passwords.hash_secret(new_password) if current_ok else None
+
+    outcome = "changed"
+    ended = 0
+    with database.transaction() as session:
+        now = clock.utc_now()
+        fresh = session.get(Employee, employee.id, populate_existing=True)
+        assert fresh is not None
+        if fresh.is_locked(now):
+            outcome = "locked"
+        elif fresh.password_hash != checked_hash:
+            outcome = "wrong"  # changed by someone else meanwhile; nothing counted
+        elif not current_ok:
+            register_failed_password(
+                session, fresh, now, action="auth.password_change", actor_employee_id=fresh.id
+            )
+            outcome = "wrong"
+        else:
+            assert new_hash is not None
+            was_required = fresh.must_change_password
+            fresh.password_hash = new_hash
+            fresh.must_change_password = False
+            fresh.password_changed_at = now
+            fresh.failed_login_count = 0
+            fresh.locked_until = None
+            ended = revoke_all_for_employee(
+                session, fresh.id, "password_changed", now, keep_session_id=context.session_id
+            )
+            audit.record(
+                session,
+                action="auth.password_change",
+                outcome="success",
+                actor_employee_id=fresh.id,
+                target_type="employee",
+                target_id=fresh.id,
+                details={"was_required": was_required, "other_sessions_ended": ended},
+            )
+    if outcome == "locked":
+        raise AccountLockedError()
+    if outcome == "wrong":
+        raise CurrentPasswordIncorrectError()
+    return ended
+
+
+# --- Owner recovery ------------------------------------------------------------------
+
+
+def restore_admin_access(
+    session: Session,
+    employee: Employee,
+    new_password_hash: str,
+    now: datetime,
+    *,
+    method: str,
+    new_recovery_code_hash: str | None,
+) -> int:
+    """Give an Owner/Admin account a new password and make it usable again
+    (unlocked, reactivated if deactivated). Ends all of its sessions.
+    Used by recovery-by-code and by the local recovery command."""
+    reactivated = employee.is_archived
+    employee.unarchive()
+    employee.password_hash = new_password_hash
+    employee.must_change_password = False
+    employee.password_changed_at = now
+    employee.failed_login_count = 0
+    employee.locked_until = None
+    ended = revoke_all_for_employee(session, employee.id, "password_reset", now)
+    if new_recovery_code_hash is not None:
+        recovery.store_code_hash(session, new_recovery_code_hash, now)
+    audit.record(
+        session,
+        action="auth.owner_recovered",
+        outcome="success",
+        target_type="employee",
+        target_id=employee.id,
+        details={
+            "method": method,
+            "reactivated": reactivated,
+            "sessions_ended": ended,
+            "new_recovery_issued": new_recovery_code_hash is not None,
+        },
+    )
+    return ended
+
+
+def _stored_recovery_hash(session: Session) -> str | None:
+    return session.scalar(select(AppMetadata.value).where(AppMetadata.key == recovery.RECOVERY_CODE_HASH_KEY))
+
+
+def _find_admin(session: Session, username: str) -> Employee | None:
+    normalised = normalise_username(username)
+    if not USERNAME_PATTERN.fullmatch(normalised):
+        return None
+    employee = session.scalar(select(Employee).where(Employee.username == normalised))
+    if employee is None or employee.role != Role.ADMIN.value:
+        return None
+    return employee
+
+
+def recover_with_code(database: Database, *, username: str, recovery_code: str, new_password: str) -> str:
+    """Use the one-time recovery code to set a new password on an Owner/Admin
+    account. The code is used up: a NEW code is generated, stored (as a hash)
+    and returned; it must be shown to the owner once.
+
+    Every failure (wrong code, unknown username, account not an admin) gives
+    the same ``RecoveryFailedError``. The code is always checked first with
+    one scrypt computation, so those cases cost the same.
+    """
+    with database.read() as session:
+        stored = _stored_recovery_hash(session)
+    normalised_code = recovery.normalise_code(recovery_code)
+    if stored is None:
+        passwords.dummy_verify(normalised_code)
+        code_ok = False
+    else:
+        code_ok = passwords.verify_secret(normalised_code, stored)
+
+    target: Employee | None = None
+    if code_ok:
+        with database.read() as session:
+            target = _find_admin(session, username)
+
+    if not code_ok or target is None:
+        with database.transaction() as session:
+            audit.record(
+                session,
+                action="auth.owner_recovered",
+                outcome="failure",
+                details={"method": "recovery_code", "reason": "wrong_code" if not code_ok else "not_an_admin"},
+            )
+        raise RecoveryFailedError()
+
+    problems = passwords.password_problems(new_password, username=target.username, full_name=target.full_name)
+    if problems:
+        raise PasswordRejectedError(problems)
+
+    new_hash = passwords.hash_secret(new_password)
+    new_code = recovery.new_code()
+    new_code_hash = recovery.hash_code(new_code)
+
+    with database.transaction() as session:
+        # The code must still be the one we checked: two simultaneous
+        # recoveries with the same code cannot both succeed.
+        if _stored_recovery_hash(session) != stored:
+            raise RecoveryFailedError()
+        fresh = session.get(Employee, target.id, populate_existing=True)
+        if fresh is None or fresh.role != Role.ADMIN.value:
+            raise RecoveryFailedError()
+        restore_admin_access(
+            session, fresh, new_hash, clock.utc_now(), method="recovery_code", new_recovery_code_hash=new_code_hash
+        )
+    logger.info("Owner access recovered with the recovery code; a new code was issued")
+    return new_code
+
+
+def recover_locally(
+    database: Database, *, username: str, new_password: str, issue_new_code: bool
+) -> str | None:
+    """Local recovery command (needs access to this Windows account's data
+    folder). Returns the new recovery code if one was requested."""
+    with database.read() as session:
+        target = _find_admin(session, username)
+    if target is None:
+        raise NotAnAdminError("No Owner/Admin account has that username.")
+    problems = passwords.password_problems(new_password, username=target.username, full_name=target.full_name)
+    if problems:
+        raise PasswordRejectedError(problems)
+
+    new_hash = passwords.hash_secret(new_password)
+    new_code = recovery.new_code() if issue_new_code else None
+    new_code_hash = recovery.hash_code(new_code) if new_code else None
+    with database.transaction() as session:
+        fresh = session.get(Employee, target.id, populate_existing=True)
+        if fresh is None or fresh.role != Role.ADMIN.value:
+            raise NotAnAdminError("No Owner/Admin account has that username.")
+        restore_admin_access(
+            session, fresh, new_hash, clock.utc_now(), method="local_command", new_recovery_code_hash=new_code_hash
+        )
+    return new_code

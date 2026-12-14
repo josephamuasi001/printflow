@@ -4,25 +4,24 @@ All handlers are plain ``def`` functions on purpose: FastAPI runs them in a
 worker thread, so the slow scrypt work never blocks the event loop (and
 backend/app/auth/passwords.py refuses to run on the event loop at all).
 
-Responses that carry a session token or the recovery code are marked
-``Cache-Control: no-store``. The recovery code appears ONLY in the setup
-response; no other route can return it.
+Responses that carry a session token or a recovery code are marked
+``Cache-Control: no-store``. A recovery code appears in exactly two
+responses: first-run setup, and a successful recovery (which uses up the old
+code and issues a new one). No other route can return it.
 """
 
 from __future__ import annotations
 
 import uuid
-from collections.abc import Iterator
-from contextlib import contextmanager
 from datetime import datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Request, Response
 from pydantic import BaseModel, Field, SecretStr
 
+from backend.app.api.v1.service_errors import translate_service_errors
 from backend.app.auth import policy
 from backend.app.auth.dependencies import authenticated, public
-from backend.app.auth.passwords import HashingBusyError
 from backend.app.auth.roles import ROLE_LABELS, Role
 from backend.app.auth.sessions import AuthContext
 from backend.app.core.errors import ApiError
@@ -51,6 +50,25 @@ class SetupRequest(BaseModel):
 class LoginRequest(BaseModel):
     username: Annotated[str, Field(min_length=1, max_length=_USERNAME_INPUT_MAX)]
     password: Password
+
+
+class ChangePasswordRequest(BaseModel):
+    current_password: Password
+    new_password: Password
+
+
+class ChangePasswordResponse(BaseModel):
+    other_sessions_ended: int
+
+
+class RecoverRequest(BaseModel):
+    username: Annotated[str, Field(min_length=1, max_length=_USERNAME_INPUT_MAX)]
+    recovery_code: Annotated[SecretStr, Field(min_length=1, max_length=64)]
+    new_password: Password
+
+
+class RecoverResponse(BaseModel):
+    recovery_code: str
 
 
 class SetupStatusResponse(BaseModel):
@@ -121,30 +139,6 @@ def _database(request: Request) -> Database:
     return database
 
 
-@contextmanager
-def _translate_errors() -> Iterator[None]:
-    try:
-        yield
-    except HashingBusyError:
-        raise ApiError(
-            503,
-            "PrintFlow is busy checking passwords. Please try again in a moment.",
-            code="busy",
-            headers={"Retry-After": "5"},
-        ) from None
-    except auth_service.InvalidCredentialsError:
-        raise ApiError(401, "Incorrect username or password.", code="invalid_credentials") from None
-    except auth_service.SetupAlreadyDoneError:
-        raise ApiError(409, "PrintFlow has already been set up.", code="setup_already_done") from None
-    except auth_service.InvalidUsernameError as error:
-        raise ApiError(422, str(error), code="invalid_username") from None
-    except auth_service.InvalidFullNameError as error:
-        raise ApiError(422, str(error), code="invalid_full_name") from None
-    except auth_service.PasswordRejectedError as error:
-        details = [{"code": p.code, "message": p.message} for p in error.problems]
-        raise ApiError(422, "Choose a stronger password.", code="weak_password", details=details) from None
-
-
 # --- Routes --------------------------------------------------------------------
 
 
@@ -157,7 +151,7 @@ def setup_status(request: Request) -> SetupStatusResponse:
 def setup(body: SetupRequest, request: Request, response: Response) -> SetupResponse:
     """Create the first Owner/Admin. Only works while there are no employees."""
     _no_store(response)
-    with _translate_errors():
+    with translate_service_errors():
         result = auth_service.setup_owner(
             _database(request),
             username=body.username,
@@ -176,7 +170,7 @@ def setup(body: SetupRequest, request: Request, response: Response) -> SetupResp
 @router.post("/login", response_model=SignInResponse, dependencies=[public()])
 def login(body: LoginRequest, request: Request, response: Response) -> SignInResponse:
     _no_store(response)
-    with _translate_errors():
+    with translate_service_errors():
         signed_in = auth_service.login(
             _database(request), username=body.username, password=body.password.get_secret_value()
         )
@@ -207,3 +201,36 @@ def heartbeat(auth: AuthContext = authenticated(allow_password_change_pending=Tr
     refreshed there, after the idle check). The 12-hour limit never moves.
     """
     return _session_info(auth)
+
+
+@router.post("/password", response_model=ChangePasswordResponse)
+def change_password(
+    body: ChangePasswordRequest,
+    request: Request,
+    auth: AuthContext = authenticated(allow_password_change_pending=True),
+) -> ChangePasswordResponse:
+    """Change your own password (also the way out of a forced change).
+    Your other sessions end; this one stays signed in."""
+    with translate_service_errors():
+        ended = auth_service.change_password(
+            _database(request),
+            auth,
+            current_password=body.current_password.get_secret_value(),
+            new_password=body.new_password.get_secret_value(),
+        )
+    return ChangePasswordResponse(other_sessions_ended=ended)
+
+
+@router.post("/recover", response_model=RecoverResponse, dependencies=[public()])
+def recover(body: RecoverRequest, request: Request, response: Response) -> RecoverResponse:
+    """Owner/Admin recovery with the one-time recovery code. Returns the NEW
+    recovery code, which replaces the one just used."""
+    _no_store(response)
+    with translate_service_errors():
+        new_code = auth_service.recover_with_code(
+            _database(request),
+            username=body.username,
+            recovery_code=body.recovery_code.get_secret_value(),
+            new_password=body.new_password.get_secret_value(),
+        )
+    return RecoverResponse(recovery_code=new_code)

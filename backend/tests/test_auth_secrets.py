@@ -150,3 +150,66 @@ def test_api_token_still_required_and_not_echoed(client: TestClient) -> None:
     assert response.status_code == 401
     assert TEST_TOKEN not in response.text
     assert AUTH_HEADERS["Authorization"] not in response.text
+
+
+def test_milestone_2_flows_leak_no_secrets(client: TestClient, database: Database, log_file: Path) -> None:
+    setup = do_setup(client).json()
+    owner = session_headers(setup["session_token"])
+    first_code = setup["recovery_code"]
+    temp, staff_new, owner_new = "Temporary-start-pass-8", "Staff-chosen-pass-Ho-5", "Boss-recovered-Tamale-6"
+    second_temp = "Second-temporary-pass-3"
+    responses: list[Response] = []
+
+    created = client.post(
+        "/api/v1/employees",
+        json={"username": "ama", "full_name": "Ama Owusu", "role": "cashier", "temporary_password": temp},
+        headers=owner,
+    )
+    responses.append(created)
+    staff_token = do_login(client, "ama", temp).json()["session_token"]
+    responses.append(client.post(
+        "/api/v1/auth/password",
+        json={"current_password": "Wrong-guess-for-ama-1", "new_password": staff_new},
+        headers=session_headers(staff_token),
+    ))
+    responses.append(client.post(
+        "/api/v1/auth/password",
+        json={"current_password": temp, "new_password": staff_new},
+        headers=session_headers(staff_token),
+    ))
+    responses.append(client.post(
+        f"/api/v1/employees/{created.json()['id']}/reset-password",
+        json={"temporary_password": second_temp},
+        headers=owner,
+    ))
+    responses.append(client.get("/api/v1/employees", headers=owner))
+    responses.append(client.post(
+        "/api/v1/auth/recover",
+        json={"username": OWNER_USERNAME, "recovery_code": "ABCDE-FGHJK-MNPQR-STVWX", "new_password": owner_new},
+        headers=AUTH_HEADERS,
+    ))
+    recovered = client.post(
+        "/api/v1/auth/recover",
+        json={"username": OWNER_USERNAME, "recovery_code": first_code, "new_password": owner_new},
+        headers=AUTH_HEADERS,
+    )
+    assert recovered.status_code == 200
+    second_code = recovered.json()["recovery_code"]
+
+    with database.read() as session:
+        hashes = list(session.scalars(select(Employee.password_hash)))
+        recovery_hash = session.scalar(
+            select(AppMetadata.value).where(AppMetadata.key == recovery.RECOVERY_CODE_HASH_KEY)
+        )
+    secrets = [temp, staff_new, owner_new, second_temp, first_code, second_code, staff_token,
+               setup["session_token"], recovery_hash, *hashes]
+
+    log_text = _read(log_file)
+    audit_text = "\n".join(f"{r.action} {r.target_id} {r.details}" for r in audit_rows(database))
+    other_responses = "\n".join(r.text for r in responses)
+    for secret in secrets:
+        assert secret and secret not in log_text
+        assert secret not in audit_text
+        assert secret not in other_responses
+    # The recovery code appears only in the setup and recovery responses.
+    assert "recovery_code" not in other_responses
