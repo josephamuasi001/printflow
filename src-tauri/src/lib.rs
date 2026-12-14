@@ -12,8 +12,11 @@ pub fn run() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .setup(|app| {
-            // %APPDATA%\com.printflow.app - never the installation folder.
-            let data_dir = app.path().app_data_dir()?;
+            // %LOCALAPPDATA%\com.printflow.app - never the installation folder.
+            // Local, not Roaming: the database, documents and backups are
+            // large, constantly changing files that must not be copied around
+            // by Windows roaming profiles.
+            let data_dir = app.path().app_local_data_dir()?;
             match desktop_log::init(&data_dir.join("logs")) {
                 Ok(path) => desktop_log::info(&format!("PrintFlow {} starting; log file {}", env!("CARGO_PKG_VERSION"), path.display())),
                 Err(e) => eprintln!("PrintFlow: could not open desktop log: {e}"),

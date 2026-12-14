@@ -40,8 +40,10 @@ use job::Job;
 pub const STATUS_EVENT: &str = "backend-status";
 
 const HANDSHAKE_PREFIX: &str = "PRINTFLOW_READY ";
-/// A packaged one-file exe unpacks itself on first start, which can be slow.
-const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(30);
+/// The backend prepares the database (integrity check, verified backup,
+/// migrations) before its handshake, and a packaged one-file exe also unpacks
+/// itself on first start. Both can take a while on a large database.
+const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(120);
 const HEALTH_CHECK_TIMEOUT: Duration = Duration::from_secs(5);
 const HEALTH_RETRY_INTERVAL: Duration = Duration::from_millis(200);
 /// How long to wait for a clean shutdown before the Job kills the backend.
@@ -78,6 +80,45 @@ struct Handshake {
 }
 
 type StderrTail = Arc<Mutex<VecDeque<String>>>;
+
+/// Why a start attempt failed. `ExitedEarly` is turned into a message only
+/// after the process has ended, because the message depends on its exit code.
+enum StartError {
+    Message(String),
+    ExitedEarly,
+}
+
+impl From<String> for StartError {
+    fn from(message: String) -> Self {
+        StartError::Message(message)
+    }
+}
+
+impl From<&str> for StartError {
+    fn from(message: &str) -> Self {
+        StartError::Message(message.to_string())
+    }
+}
+
+/// User-facing explanation of the backend's exit codes
+/// (see backend/app/__main__.py and backend/app/db/startup.py).
+fn startup_exit_message(code: Option<i32>) -> String {
+    match code {
+        Some(2) => "The backend rejected its configuration or API token.".into(),
+        Some(3) => "The backend could not start its local server.".into(),
+        Some(4) => "A database update failed and was undone. Your data was not changed, and the \
+                    backup made before the update was kept."
+            .into(),
+        Some(5) => "The database could not be backed up safely before an update, so the update was \
+                    not attempted. Check that the disk has free space."
+            .into(),
+        Some(6) => "The database could not be opened safely. It may be damaged, or it was created by a \
+                    newer version of PrintFlow. It was not modified."
+            .into(),
+        Some(code) => format!("The backend stopped during startup (exit code {code})."),
+        None => "The backend stopped during startup.".into(),
+    }
+}
 
 /// A running backend process and everything needed to stop it.
 struct Running {
@@ -154,8 +195,8 @@ impl BackendManager {
             if let Some(previous) = previous {
                 stop_process(previous);
             }
-            if let Err(reason) = manager.start_process(generation) {
-                manager.fail(generation, reason);
+            if let Err(error) = manager.start_process(generation) {
+                manager.fail(generation, error);
             }
         });
     }
@@ -174,7 +215,7 @@ impl BackendManager {
         }
     }
 
-    fn start_process(self: &Arc<Self>, generation: u64) -> Result<(), String> {
+    fn start_process(self: &Arc<Self>, generation: u64) -> Result<(), StartError> {
         desktop_log::info("Starting backend");
         let token = token::generate().map_err(|e| format!("Could not generate the API token: {e}"))?;
 
@@ -218,9 +259,9 @@ impl BackendManager {
         let handshake = match handshake_rx.recv_timeout(HANDSHAKE_TIMEOUT) {
             Ok(line) => parse_handshake(&line)?,
             Err(RecvTimeoutError::Timeout) => {
-                return Err(format!("The backend did not start within {} seconds.", HANDSHAKE_TIMEOUT.as_secs()));
+                return Err(format!("The backend did not start within {} seconds.", HANDSHAKE_TIMEOUT.as_secs()).into());
             }
-            Err(RecvTimeoutError::Disconnected) => return Err("The backend exited during startup.".into()),
+            Err(RecvTimeoutError::Disconnected) => return Err(StartError::ExitedEarly),
         };
         if handshake.version != env!("CARGO_PKG_VERSION") {
             desktop_log::warn(&format!(
@@ -292,7 +333,7 @@ impl BackendManager {
         }
     }
 
-    fn fail(&self, generation: u64, reason: String) {
+    fn fail(&self, generation: u64, error: StartError) {
         let running = {
             let mut inner = lock(&self.inner);
             if inner.generation != generation {
@@ -300,13 +341,19 @@ impl BackendManager {
             }
             inner.running.take()
         };
-        desktop_log::error(&format!("Backend failed to start: {reason}"));
+        let mut exit_code = None;
         if let Some(running) = running {
             let tail = running.stderr_tail.clone();
             let exit = finish(running);
+            exit_code = exit.and_then(|status| status.code());
             desktop_log::error(&format!("Backend process ended ({})", describe_exit(exit)));
             log_stderr_tail(&tail);
         }
+        let reason = match error {
+            StartError::Message(message) => message,
+            StartError::ExitedEarly => startup_exit_message(exit_code),
+        };
+        desktop_log::error(&format!("Backend failed to start: {reason}"));
 
         let mut inner = lock(&self.inner);
         if inner.generation == generation {
@@ -494,6 +541,16 @@ mod tests {
         ] {
             assert!(parse_handshake(line).is_err(), "accepted: {line:?}");
         }
+    }
+
+    #[test]
+    fn exit_codes_have_specific_messages() {
+        assert!(startup_exit_message(Some(4)).contains("undone"));
+        assert!(startup_exit_message(Some(5)).contains("not attempted"));
+        assert!(startup_exit_message(Some(6)).contains("not modified"));
+        assert!(startup_exit_message(Some(2)).contains("configuration"));
+        assert_eq!(startup_exit_message(Some(9)), "The backend stopped during startup (exit code 9).");
+        assert_eq!(startup_exit_message(None), "The backend stopped during startup.");
     }
 
     #[test]

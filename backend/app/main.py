@@ -23,9 +23,16 @@ from backend.app.core.config import LOOPBACK_HOST, Settings
 from backend.app.core.errors import register_error_handlers
 from backend.app.core.request_logging import RequestContextMiddleware
 from backend.app.core.security import LocalAccessMiddleware
+from backend.app.db.session import Database
 
 
-def create_app(settings: Settings, *, token: str, port: int) -> FastAPI:
+def create_app(settings: Settings, *, token: str, port: int, database: Database | None = None) -> FastAPI:
+    """Build the API.
+
+    ``database`` is opened, migrated and closed by backend/app/__main__.py;
+    the app only borrows it (``app.state.database``). It is optional so that
+    tests of the HTTP layer can run without one.
+    """
     app = FastAPI(
         title="PrintFlow",
         version=__version__,
@@ -36,6 +43,7 @@ def create_app(settings: Settings, *, token: str, port: int) -> FastAPI:
         openapi_url=None,
     )
     app.state.settings = settings
+    app.state.database = database
 
     register_error_handlers(app)
 

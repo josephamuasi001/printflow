@@ -69,9 +69,11 @@ def _add(database: Database, **values: object) -> Item:
 # --- the real schema -----------------------------------------------------------
 
 
-def test_real_schema_has_no_tables_yet() -> None:
-    """Milestone 2 adds infrastructure only; tables arrive with migrations."""
-    assert Base.metadata.tables == {}
+def test_real_schema_has_no_business_tables_yet() -> None:
+    """Phase 3 creates only app_metadata; business tables come in later phases."""
+    import backend.app.models  # noqa: F401  (registers all models)
+
+    assert set(Base.metadata.tables) == {"app_metadata"}
     assert Base.metadata.naming_convention == NAMING_CONVENTION
 
 

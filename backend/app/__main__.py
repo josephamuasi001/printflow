@@ -5,17 +5,23 @@ Startup protocol with Tauri:
 1. Tauri starts this process and writes the API token as the first line of
    stdin. (Not an argument or environment variable: those are easier for other
    programs to read and are inherited by child processes.)
-2. We bind a socket to 127.0.0.1 port 0. Windows picks a free port and we hold
+2. The database is opened, checked, backed up if needed and migrated
+   (backend/app/db/startup.py). If that fails we exit before binding a port.
+3. We bind a socket to 127.0.0.1 port 0. Windows picks a free port and we hold
    it from that moment, so no other program can grab it before uvicorn starts.
-3. Once uvicorn is listening, we print exactly one line to stdout:
+4. Once uvicorn is listening, we print exactly one line to stdout:
 
        PRINTFLOW_READY {"port": 51234, "pid": 1234, "version": "0.1.0"}
 
    Nothing else is ever written to stdout; logs go to stderr and the log file.
-4. Tauri keeps stdin open. When it closes, we shut down (see core/lifecycle.py).
+   The handshake therefore also means "the database is ready".
+5. Tauri keeps stdin open. When it closes, we shut down (see core/lifecycle.py)
+   and checkpoint the database's WAL file.
 
-Exit codes: 0 = normal shutdown, 2 = bad token/configuration,
-3 = could not bind the socket, 1 = unexpected error.
+Exit codes: 0 = normal shutdown, 1 = unexpected error,
+2 = bad token/configuration, 3 = could not bind the socket,
+4 = migration failed (rolled back), 5 = pre-migration backup failed,
+6 = database unusable (damaged, newer than this app, or not PrintFlow's).
 """
 
 from __future__ import annotations
@@ -34,6 +40,7 @@ from backend.app.core.config import LOOPBACK_HOST, Settings
 from backend.app.core.lifecycle import start_stdin_watchdog
 from backend.app.core.logging_config import setup_logging
 from backend.app.core.security import is_valid_token_format
+from backend.app.db.startup import DatabaseStartupError, prepare_database
 from backend.app.main import create_app
 
 HANDSHAKE_PREFIX = "PRINTFLOW_READY"
@@ -109,14 +116,25 @@ def main() -> int:
     )
 
     try:
+        ready = prepare_database(settings.database_path, settings.backup_dir, app_version=__version__)
+    except DatabaseStartupError as error:
+        logger.error("Database startup failed (exit code %d): %s", error.exit_code, error)
+        return error.exit_code
+    except Exception:
+        logger.exception("Database startup failed unexpectedly")
+        return EXIT_UNEXPECTED
+    database = ready.database
+
+    try:
         sock = bind_loopback_socket()
     except OSError:
         logger.exception("Could not bind a loopback socket")
+        database.close()
         return EXIT_BIND
     port = sock.getsockname()[1]
 
     try:
-        app = create_app(settings, token=token, port=port)
+        app = create_app(settings, token=token, port=port, database=database)
         config = uvicorn.Config(
             app,
             log_config=None,  # keep our logging setup
@@ -136,6 +154,8 @@ def main() -> int:
         return EXIT_UNEXPECTED
     finally:
         sock.close()
+        # Fold the WAL into the main file and close all connections.
+        database.close()
 
     logger.info("Backend stopped")
     return EXIT_OK
