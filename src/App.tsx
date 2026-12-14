@@ -4,15 +4,16 @@ import { useAuth, type Auth } from "./auth/useAuth";
 import { useIdleLock } from "./auth/useIdleLock";
 import { BackendStatus } from "./components/BackendStatus";
 import { IdleWarning } from "./components/IdleWarning";
+import { DashboardLayout } from "./dashboard/DashboardLayout";
 import { useBackendConnection } from "./hooks/useBackendConnection";
 import { ChangePasswordScreen } from "./screens/ChangePasswordScreen";
-import { HomeScreen } from "./screens/HomeScreen";
 import { LoginScreen } from "./screens/LoginScreen";
 import { RecoverScreen } from "./screens/RecoverScreen";
 import { RecoveryCodeScreen } from "./screens/RecoveryCodeScreen";
 import { SetupScreen } from "./screens/SetupScreen";
 
-function CurrentScreen({ auth }: { auth: Auth }) {
+/** Every screen except the signed-in dashboard. */
+function SignInScreen({ auth }: { auth: Auth }) {
   const { screen } = auth;
   switch (screen.name) {
     case "checking":
@@ -45,18 +46,9 @@ function CurrentScreen({ auth }: { auth: Auth }) {
     case "recover":
       return <RecoverScreen onRecovered={auth.recovered} onBack={auth.showLogin} />;
     case "change-password":
-      return (
-        <ChangePasswordScreen
-          forced={screen.forced}
-          onChanged={() => void auth.passwordChanged()}
-          onCancel={() => void auth.passwordChanged()}
-          onSignOut={() => void auth.signOut()}
-        />
-      );
+      return <ChangePasswordScreen onChanged={() => void auth.refreshMe()} onSignOut={() => void auth.signOut()} />;
     case "home":
-      return auth.employee ? (
-        <HomeScreen employee={auth.employee} onChangePassword={auth.showChangePassword} onSignOut={() => void auth.signOut()} />
-      ) : null;
+      return null; // rendered by App as the dashboard
   }
 }
 
@@ -70,18 +62,32 @@ function App() {
     onLock: (reason) => void auth.lock(reason),
   });
 
+  const versionLabel = state.phase === "connected" ? `PrintFlow ${state.version} (${state.environment})` : "";
+  const idleWarning = connected && secondsLeft !== null && <IdleWarning secondsLeft={secondsLeft} onStay={stayActive} />;
+
+  if (connected && auth.screen.name === "home" && auth.employee) {
+    return (
+      <>
+        <DashboardLayout
+          employee={auth.employee}
+          session={auth.session}
+          versionLabel={versionLabel}
+          refreshMe={auth.refreshMe}
+          onSignOut={() => void auth.signOut()}
+        />
+        {idleWarning}
+      </>
+    );
+  }
+
   return (
     <main className="app">
       <header className="app__header">
         <h1>PrintFlow</h1>
       </header>
-      {connected ? <CurrentScreen auth={auth} /> : <BackendStatus state={state} onRetry={retry} />}
-      {connected && secondsLeft !== null && <IdleWarning secondsLeft={secondsLeft} onStay={stayActive} />}
-      {state.phase === "connected" && (
-        <footer className="app__footer">
-          PrintFlow {state.version} ({state.environment})
-        </footer>
-      )}
+      {connected ? <SignInScreen auth={auth} /> : <BackendStatus state={state} onRetry={retry} />}
+      {idleWarning}
+      {connected && <footer className="app__footer">{versionLabel}</footer>}
     </main>
   );
 }

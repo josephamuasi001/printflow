@@ -1,0 +1,110 @@
+import { LogOut } from "lucide-react";
+import { useEffect, useState } from "react";
+
+import type { Employee, SessionInfo } from "../api/auth";
+import { EmployeesPage } from "../screens/dashboard/EmployeesPage";
+import { MyAccountPage } from "../screens/dashboard/MyAccountPage";
+import { OverviewPage } from "../screens/dashboard/OverviewPage";
+import { PlaceholderPage } from "../screens/dashboard/PlaceholderPage";
+import { canSee, GROUP_LABELS, sectionById, visibleSections, type SectionGroup, type SectionId } from "./sections";
+
+interface Props {
+  employee: Employee;
+  session: SessionInfo | null;
+  /** "PrintFlow 0.1.0 (development)" */
+  versionLabel: string;
+  refreshMe: () => Promise<void>;
+  onSignOut: () => void;
+}
+
+const GROUP_ORDER: SectionGroup[] = ["work", "admin", "personal"];
+
+/**
+ * The signed-in layout: a sidebar listing only the sections this employee's
+ * role may use, and the selected section on the right.
+ *
+ * Hiding a section is a convenience. The backend refuses the section's API
+ * calls for anyone without the permission, whatever React shows.
+ */
+export function DashboardLayout({ employee, session, versionLabel, refreshMe, onSignOut }: Props) {
+  const [current, setCurrent] = useState<SectionId>("overview");
+  const sections = visibleSections(employee);
+
+  // If the employee's permissions shrink while a section is open (an admin
+  // changed their role), go back to the start page.
+  const currentSection = sectionById(current);
+  const allowed = canSee(employee, currentSection);
+  useEffect(() => {
+    if (!allowed) setCurrent("overview");
+  }, [allowed]);
+
+  function renderPage() {
+    if (!allowed) return null;
+    switch (current) {
+      case "overview":
+        return <OverviewPage employee={employee} sections={sections} onOpen={setCurrent} />;
+      case "employees":
+        return <EmployeesPage currentEmployee={employee} refreshMe={refreshMe} />;
+      case "account":
+        return <MyAccountPage employee={employee} session={session} refreshMe={refreshMe} />;
+      default:
+        return <PlaceholderPage section={currentSection} />;
+    }
+  }
+
+  return (
+    <div className="dashboard">
+      <aside className="sidebar">
+        <p className="sidebar__brand">PrintFlow</p>
+        <nav aria-label="Sections">
+          {GROUP_ORDER.map((group) => {
+            const items = sections.filter((section) => section.group === group);
+            if (items.length === 0) return null;
+            return (
+              <div className="sidebar__group" key={group}>
+                <p className="sidebar__group-label">{GROUP_LABELS[group]}</p>
+                <ul>
+                  {items.map((section) => {
+                    const Icon = section.icon;
+                    const active = section.id === current;
+                    return (
+                      <li key={section.id}>
+                        <button
+                          type="button"
+                          className={active ? "sidebar__link sidebar__link--active" : "sidebar__link"}
+                          aria-current={active ? "page" : undefined}
+                          onClick={() => setCurrent(section.id)}
+                        >
+                          <Icon aria-hidden="true" size={18} />
+                          <span>{section.label}</span>
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+            );
+          })}
+        </nav>
+        <p className="sidebar__version">{versionLabel}</p>
+      </aside>
+
+      <div className="dashboard__main">
+        <header className="topbar">
+          <h1 className="topbar__title">{currentSection.label}</h1>
+          <div className="topbar__user">
+            <span>
+              <strong>{employee.full_name}</strong>
+              <span className="topbar__role">{employee.role_label}</span>
+            </span>
+            <button type="button" className="button button--secondary button--icon" onClick={onSignOut}>
+              <LogOut aria-hidden="true" size={16} />
+              Sign out
+            </button>
+          </div>
+        </header>
+        <div className="dashboard__content">{renderPage()}</div>
+      </div>
+    </div>
+  );
+}

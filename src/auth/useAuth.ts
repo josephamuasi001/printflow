@@ -31,7 +31,7 @@ export type Screen =
   | { name: "recovery-code"; code: string; context: "setup" | "recovered" }
   | { name: "login"; notice: string | null; username: string }
   | { name: "recover" }
-  | { name: "change-password"; forced: boolean }
+  | { name: "change-password" } // required by the backend before anything else
   | { name: "home" };
 
 export type LockReason = "idle" | "expired";
@@ -54,17 +54,20 @@ export interface Auth {
   /** The person confirmed they wrote the recovery code down. */
   acknowledgeRecoveryCode: () => void;
   recovered: (newCode: string) => void;
-  passwordChanged: () => Promise<void>;
+  /**
+   * Fetch the signed-in employee again (after a password change, or after an
+   * admin edits their own account), so name, role and permissions are current.
+   */
+  refreshMe: () => Promise<void>;
   showLogin: () => void;
   showRecover: () => void;
-  showChangePassword: () => void;
   signOut: () => Promise<void>;
   lock: (reason: LockReason) => Promise<void>;
   updateSession: (session: SessionInfo) => void;
 }
 
 function nextScreenFor(me: MeResponse): Screen {
-  return me.employee.must_change_password ? { name: "change-password", forced: true } : { name: "home" };
+  return me.employee.must_change_password ? { name: "change-password" } : { name: "home" };
 }
 
 export function useAuth(connected: boolean): Auth {
@@ -134,7 +137,7 @@ export function useAuth(connected: boolean): Auth {
           clearSignedIn();
           toLogin(NOTICES.sessionEnded);
         } else {
-          setScreen({ name: "change-password", forced: true });
+          setScreen({ name: "change-password" });
         }
       }),
     [clearSignedIn, toLogin],
@@ -172,7 +175,7 @@ export function useAuth(connected: boolean): Auth {
     setScreen({ name: "recovery-code", code: newCode, context: "recovered" });
   }, []);
 
-  const passwordChanged = useCallback(async () => {
+  const refreshMe = useCallback(async () => {
     try {
       const me = await getMe();
       applyMe(me);
@@ -211,10 +214,9 @@ export function useAuth(connected: boolean): Auth {
     signedIn,
     acknowledgeRecoveryCode,
     recovered,
-    passwordChanged,
+    refreshMe,
     showLogin: useCallback(() => toLogin(null), [toLogin]),
     showRecover: useCallback(() => setScreen({ name: "recover" }), []),
-    showChangePassword: useCallback(() => setScreen({ name: "change-password", forced: false }), []),
     signOut,
     lock,
     updateSession: setSession,

@@ -1,9 +1,9 @@
 /**
- * Small building blocks shared by the sign-in screens.
+ * Small form building blocks shared by the sign-in and dashboard screens.
  * No inline style attributes anywhere: the Content Security Policy blocks them.
  */
 
-import type { ReactNode } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 
 import { ApiError } from "../api/client";
 
@@ -19,6 +19,8 @@ const FIELD_NAMES: Record<string, string> = {
   current_password: "Current password",
   new_password: "New password",
   recovery_code: "Recovery code",
+  temporary_password: "Temporary password",
+  role: "Role",
 };
 
 /** Turn any error into a message plus optional bullet points. */
@@ -41,9 +43,14 @@ export function describeError(error: unknown): ErrorView {
 }
 
 export function FormError({ error }: { error: ErrorView | null }) {
+  const box = useRef<HTMLDivElement>(null);
+  // Make sure a new error is visible, even at the bottom of a long page.
+  useEffect(() => {
+    if (error) box.current?.scrollIntoView({ block: "nearest" });
+  }, [error]);
   if (!error) return null;
   return (
-    <div className="form-error" role="alert">
+    <div className="form-error" role="alert" ref={box}>
       <p>{error.message}</p>
       {error.items.length > 0 && (
         <ul>
@@ -95,6 +102,41 @@ export function Field({ id, label, value, onChange, type = "text", autoComplete,
         required={required}
         aria-describedby={hint ? `${id}-hint` : undefined}
       />
+      {hint && (
+        <p className="field__hint" id={`${id}-hint`}>
+          {hint}
+        </p>
+      )}
+    </div>
+  );
+}
+
+interface SelectFieldProps<T extends string> {
+  id: string;
+  label: string;
+  value: T;
+  options: { value: T; label: string }[];
+  onChange: (value: T) => void;
+  hint?: string;
+}
+
+export function SelectField<T extends string>({ id, label, value, options, onChange, hint }: SelectFieldProps<T>) {
+  return (
+    <div className="field">
+      <label htmlFor={id}>{label}</label>
+      <select
+        id={id}
+        name={id}
+        value={value}
+        onChange={(event) => onChange(event.target.value as T)}
+        aria-describedby={hint ? `${id}-hint` : undefined}
+      >
+        {options.map((option) => (
+          <option key={option.value} value={option.value}>
+            {option.label}
+          </option>
+        ))}
+      </select>
       {hint && (
         <p className="field__hint" id={`${id}-hint`}>
           {hint}
