@@ -24,7 +24,9 @@ from backend.app.models.app_metadata import PROTECTION_TRIGGERS
 from backend.tests.db_helpers import (
     FAILING_0002,
     HARMLESS_0002,
+    HEAD,
     ORPHAN_FK_0002,
+    TEST_REVISION,
     migrations_copy,
     raw_query,
     revision_of,
@@ -55,10 +57,10 @@ def test_new_database_is_empty_then_current(db_path: Path) -> None:
     try:
         status = inspect_schema(database.engine)
         assert status.state is SchemaState.EMPTY
-        assert status.pending == ["0001"]
+        assert status.pending == ["0001", "0002"]
         apply_migrations(db_path)
         status = inspect_schema(database.engine)
-        assert (status.state, status.current, status.head) == (SchemaState.CURRENT, "0001", "0001")
+        assert (status.state, status.current, status.head) == (SchemaState.CURRENT, HEAD, HEAD)
     finally:
         database.close()
 
@@ -68,9 +70,9 @@ def test_older_revision_is_pending(tmp_path: Path, migrated: Database) -> None:
     status = inspect_schema(migrated.engine, scripts)
     assert (status.state, status.current, status.head, status.pending) == (
         SchemaState.PENDING,
-        "0001",
-        "0002",
-        ["0002"],
+        HEAD,
+        TEST_REVISION,
+        [TEST_REVISION],
     )
 
 
@@ -111,7 +113,7 @@ def test_downgrade_to_base_and_upgrade_again(db_path: Path) -> None:
     finally:
         database.close()
     apply_migrations(db_path)
-    assert revision_of(db_path) == "0001"
+    assert revision_of(db_path) == HEAD
 
 
 def test_models_match_migrations(migrated: Database) -> None:
@@ -122,7 +124,7 @@ def test_models_match_migrations(migrated: Database) -> None:
 
 def test_upgrade_is_idempotent(db_path: Path, migrated: Database) -> None:
     apply_migrations(db_path)  # already at head: nothing happens
-    assert revision_of(db_path) == "0001"
+    assert revision_of(db_path) == HEAD
 
 
 # --- failure handling -------------------------------------------------------------
@@ -135,7 +137,7 @@ def test_failing_migration_rolls_back_schema_and_data(tmp_path: Path, db_path: P
     with pytest.raises(MigrationError, match="simulated migration failure"):
         apply_migrations(db_path, scripts)
 
-    assert revision_of(db_path) == "0001"
+    assert revision_of(db_path) == HEAD
     assert "half_done" not in table_names(db_path)
     assert read_installation_id(migrated) == installation_id
 
@@ -146,7 +148,7 @@ def test_broken_foreign_keys_block_the_commit(tmp_path: Path, db_path: Path, mig
     with pytest.raises(MigrationError, match="broken foreign-key"):
         apply_migrations(db_path, scripts)
 
-    assert revision_of(db_path) == "0001"
+    assert revision_of(db_path) == HEAD
     assert not {"owner", "pet"} & table_names(db_path)
 
 
@@ -192,8 +194,8 @@ def test_other_metadata_keys_can_change(migrated: Database) -> None:
 
 
 REBUILD_KEEPING_TRIGGERS_0002 = revision_source(
-    "0002",
-    "0001",
+    TEST_REVISION,
+    HEAD,
     """
 with op.batch_alter_table('app_metadata', recreate='always') as batch:
     batch.add_column(sa.Column('note', sa.String(50), nullable=True))
@@ -208,8 +210,8 @@ BEGIN SELECT RAISE(ABORT, 'app_metadata: installation identity rows cannot be de
 
 
 REBUILD_FORGETTING_TRIGGERS_0002 = revision_source(
-    "0002",
-    "0001",
+    TEST_REVISION,
+    HEAD,
     "with op.batch_alter_table('app_metadata', recreate='always') as batch:\n"
     "    batch.add_column(sa.Column('note', sa.String(50), nullable=True))",
 )
@@ -223,7 +225,7 @@ def test_migration_that_drops_protection_is_rolled_back(tmp_path: Path, db_path:
     with pytest.raises(MigrationError, match="protection triggers"):
         apply_migrations(db_path, scripts)
 
-    assert revision_of(db_path) == "0001"
+    assert revision_of(db_path) == HEAD
     triggers = {row[0] for row in raw_query(db_path, "SELECT name FROM sqlite_master WHERE type='trigger'")}
     assert PROTECTION_TRIGGERS <= triggers
     assert read_installation_id(migrated) == before

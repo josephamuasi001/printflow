@@ -17,7 +17,7 @@ from backend.app.db.backup import BackupError, create_verified_backup, sha256_of
 from backend.app.db.migrations import apply_migrations
 from backend.app.db.session import Database
 from backend.app.db.startup import ensure_installation_identity
-from backend.tests.db_helpers import raw_query
+from backend.tests.db_helpers import HEAD, TEST_REVISION, raw_query
 
 
 @pytest.fixture
@@ -42,7 +42,7 @@ def database(db_path: Path) -> Iterator[Database]:
 
 def _backup(db_path: Path, tmp_path: Path) -> backup_module.BackupResult:
     return create_verified_backup(
-        db_path, tmp_path / "backups", from_revision="0001", to_revision="0002", app_version="0.1.0"
+        db_path, tmp_path / "backups", from_revision=HEAD, to_revision=TEST_REVISION, app_version="0.1.0"
     )
 
 
@@ -63,12 +63,12 @@ def test_backup_is_single_verified_file_with_manifest(db_path: Path, tmp_path: P
     folder = result.path.parent
     assert folder == tmp_path / "backups" / "pre-migration"
     assert sorted(p.suffix for p in folder.iterdir()) == [".db", ".json"]  # no .partial, -wal, -shm
-    assert result.path.name.startswith("printflow-") and result.path.name.endswith("-0001-to-0002.db")
+    assert result.path.name.startswith("printflow-") and result.path.name.endswith(f"-{HEAD}-to-{TEST_REVISION}.db")
     assert raw_query(result.path, "PRAGMA journal_mode") == [("delete",)]
 
     manifest = json.loads(result.manifest_path.read_text(encoding="utf-8"))
     assert manifest["sha256"] == sha256_of(result.path) == result.sha256
-    assert manifest["from_revision"] == "0001" and manifest["to_revision"] == "0002"
+    assert manifest["from_revision"] == HEAD and manifest["to_revision"] == TEST_REVISION
     assert manifest["table_counts"] == result.table_counts
     assert manifest["file"] == result.path.name
 
@@ -115,18 +115,18 @@ def good_backup(db_path: Path, tmp_path: Path, database: Database) -> backup_mod
 
 
 def test_verify_accepts_good_backup(good_backup: backup_module.BackupResult) -> None:
-    verify_backup(good_backup.path, "0001", good_backup.table_counts)
+    verify_backup(good_backup.path, HEAD, good_backup.table_counts)
 
 
 def test_verify_rejects_wrong_revision(good_backup: backup_module.BackupResult) -> None:
     with pytest.raises(BackupError, match="revision"):
-        verify_backup(good_backup.path, "0002", good_backup.table_counts)
+        verify_backup(good_backup.path, TEST_REVISION, good_backup.table_counts)
 
 
 def test_verify_rejects_missing_rows(good_backup: backup_module.BackupResult) -> None:
     counts = {**good_backup.table_counts, "sample": 301}
     with pytest.raises(BackupError, match="row counts"):
-        verify_backup(good_backup.path, "0001", counts)
+        verify_backup(good_backup.path, HEAD, counts)
 
 
 def test_verify_rejects_corrupted_file(good_backup: backup_module.BackupResult, tmp_path: Path) -> None:
@@ -140,25 +140,25 @@ def test_verify_rejects_corrupted_file(good_backup: backup_module.BackupResult, 
     data[page_size * 2 : page_size * 2 + 100] = b"\x00\xff" * 50
     damaged.write_bytes(bytes(data))
     with pytest.raises(BackupError):
-        verify_backup(damaged, "0001", good_backup.table_counts)
+        verify_backup(damaged, HEAD, good_backup.table_counts)
 
 
 def test_verify_rejects_non_database(tmp_path: Path) -> None:
     junk = tmp_path / "junk.db"
     junk.write_bytes(b"this is not a database" * 100)
     with pytest.raises(BackupError):
-        verify_backup(junk, "0001", {})
+        verify_backup(junk, HEAD, {})
 
 
 def test_verify_rejects_copy_with_wal_file(good_backup: backup_module.BackupResult) -> None:
     Path(f"{good_backup.path}-wal").write_bytes(b"")
     with pytest.raises(BackupError, match="self-contained"):
-        verify_backup(good_backup.path, "0001", good_backup.table_counts)
+        verify_backup(good_backup.path, HEAD, good_backup.table_counts)
 
 
 def test_verify_opens_read_only(good_backup: backup_module.BackupResult) -> None:
     before = sha256_of(good_backup.path)
-    verify_backup(good_backup.path, "0001", good_backup.table_counts)
+    verify_backup(good_backup.path, HEAD, good_backup.table_counts)
     assert sha256_of(good_backup.path) == before
     with pytest.raises(sqlite3.OperationalError, match="readonly"):
         connection = sqlite3.connect(f"file:{good_backup.path.as_posix()}?mode=ro", uri=True)

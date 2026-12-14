@@ -40,10 +40,10 @@ from backend.app.db.migrations import (
 )
 from backend.app.db.session import Database
 from backend.app.db.types import new_id
+from backend.app.models import PROTECTED_TABLE_TRIGGERS
 from backend.app.models.app_metadata import (
     DATABASE_CREATED_AT_KEY,
     INSTALLATION_ID_KEY,
-    PROTECTION_TRIGGERS,
     AppMetadata,
 )
 
@@ -143,9 +143,10 @@ def _verify_ready(database: Database, script_location: Path) -> tuple[str, uuid.
         triggers = set(
             session.execute(text("SELECT name FROM sqlite_master WHERE type = 'trigger'")).scalars()
         )
-    missing = PROTECTION_TRIGGERS - triggers
-    if missing:
-        raise _unusable(f"Installation identity protection triggers are missing: {sorted(missing)}")
+    for table, required in PROTECTED_TABLE_TRIGGERS.items():
+        missing = required - triggers
+        if missing:
+            raise _unusable(f"{table} protection triggers are missing: {sorted(missing)}")
     return status.current, read_installation_id(database)
 
 

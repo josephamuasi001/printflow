@@ -8,8 +8,8 @@ How an upgrade runs (``apply_migrations``):
    mode, requires foreign keys to be off.
 2. ``BEGIN IMMEDIATE`` starts ONE transaction for all pending migrations.
 3. Alembic runs the migrations inside that transaction.
-4. ``PRAGMA foreign_key_check`` must report no broken references, and
-   app_metadata's protection triggers must still exist.
+4. ``PRAGMA foreign_key_check`` must report no broken references, and the
+   protection triggers of app_metadata and audit_log must still exist.
 5. Only then is the transaction committed. Any error -> rollback, and the
    database is exactly as it was before (schema and data).
 6. The connection is discarded, so a connection with foreign keys off is
@@ -30,7 +30,7 @@ from alembic.script import ScriptDirectory
 from sqlalchemy import Connection, Engine, inspect
 
 from backend.app.db.engine import BEGIN_MODE_OPTION, create_db_engine
-from backend.app.models.app_metadata import PROTECTION_TRIGGERS
+from backend.app.models import PROTECTED_TABLE_TRIGGERS
 
 logger = logging.getLogger(__name__)
 
@@ -105,18 +105,20 @@ def inspect_schema(engine: Engine, script_location: Path = MIGRATIONS_DIR) -> Sc
 
 
 def _check_identity_protection(connection: Connection) -> None:
-    """Refuse to commit a migration that removed app_metadata's triggers.
+    """Refuse to commit a migration that removed protection triggers.
 
     Alembic's batch mode rebuilds a table by creating a new one and dropping
     the old one, and SQLite drops a table's triggers with it. A migration
-    that rebuilds app_metadata must recreate them; if it forgets, this check
+    that rebuilds app_metadata (installation identity) or audit_log
+    (append-only) must recreate their triggers; if it forgets, this check
     rolls the whole migration back.
     """
     names = {row[0] for row in connection.exec_driver_sql("SELECT name, type FROM sqlite_master")}
-    if "app_metadata" in names:
-        missing = PROTECTION_TRIGGERS - names
-        if missing:
-            raise MigrationError(f"Migration removed installation identity protection triggers: {sorted(missing)}")
+    for table, triggers in PROTECTED_TABLE_TRIGGERS.items():
+        if table in names:
+            missing = triggers - names
+            if missing:
+                raise MigrationError(f"Migration removed {table} protection triggers: {sorted(missing)}")
 
 
 def apply_migrations(database_path: Path, script_location: Path = MIGRATIONS_DIR) -> None:

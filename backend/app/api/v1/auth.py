@@ -1,0 +1,209 @@
+"""Authentication routes: /api/v1/auth/...
+
+All handlers are plain ``def`` functions on purpose: FastAPI runs them in a
+worker thread, so the slow scrypt work never blocks the event loop (and
+backend/app/auth/passwords.py refuses to run on the event loop at all).
+
+Responses that carry a session token or the recovery code are marked
+``Cache-Control: no-store``. The recovery code appears ONLY in the setup
+response; no other route can return it.
+"""
+
+from __future__ import annotations
+
+import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
+from datetime import datetime
+from typing import Annotated
+
+from fastapi import APIRouter, Request, Response
+from pydantic import BaseModel, Field, SecretStr
+
+from backend.app.auth import policy
+from backend.app.auth.dependencies import authenticated, public
+from backend.app.auth.passwords import HashingBusyError
+from backend.app.auth.roles import ROLE_LABELS, Role
+from backend.app.auth.sessions import AuthContext
+from backend.app.core.errors import ApiError
+from backend.app.db.session import Database
+from backend.app.services import auth as auth_service
+
+router = APIRouter(prefix="/auth", tags=["auth"])
+
+# Request size limits (technical, not business rules). Anything longer is a
+# 422 that reveals nothing about accounts.
+_USERNAME_INPUT_MAX = 64
+_NAME_INPUT_MAX = 200
+
+Password = Annotated[SecretStr, Field(min_length=1, max_length=policy.PASSWORD_MAX_LENGTH)]
+
+
+# --- Request and response models ------------------------------------------------
+
+
+class SetupRequest(BaseModel):
+    username: Annotated[str, Field(min_length=1, max_length=_USERNAME_INPUT_MAX)]
+    full_name: Annotated[str, Field(min_length=1, max_length=_NAME_INPUT_MAX)]
+    password: Password
+
+
+class LoginRequest(BaseModel):
+    username: Annotated[str, Field(min_length=1, max_length=_USERNAME_INPUT_MAX)]
+    password: Password
+
+
+class SetupStatusResponse(BaseModel):
+    needs_setup: bool
+
+
+class EmployeeOut(BaseModel):
+    id: uuid.UUID
+    username: str
+    full_name: str
+    role: str
+    role_label: str
+    permissions: list[str]
+    must_change_password: bool
+
+
+class SessionInfo(BaseModel):
+    expires_at: datetime
+    idle_expires_at: datetime
+    idle_timeout_seconds: int
+
+
+class MeResponse(BaseModel):
+    employee: EmployeeOut
+    session: SessionInfo
+
+
+class SignInResponse(MeResponse):
+    session_token: str
+
+
+class SetupResponse(SignInResponse):
+    recovery_code: str
+
+
+def _employee_out(context: AuthContext) -> EmployeeOut:
+    try:
+        label = ROLE_LABELS[Role(context.role)]
+    except ValueError:
+        label = context.role
+    return EmployeeOut(
+        id=context.employee_id,
+        username=context.username,
+        full_name=context.full_name,
+        role=context.role,
+        role_label=label,
+        permissions=sorted(p.value for p in context.permissions),
+        must_change_password=context.must_change_password,
+    )
+
+
+def _session_info(context: AuthContext) -> SessionInfo:
+    return SessionInfo(
+        expires_at=context.session_expires_at,
+        idle_expires_at=context.idle_expires_at,
+        idle_timeout_seconds=int(policy.SESSION_IDLE_TIMEOUT.total_seconds()),
+    )
+
+
+def _no_store(response: Response) -> None:
+    response.headers["Cache-Control"] = "no-store"
+
+
+def _database(request: Request) -> Database:
+    database: Database | None = request.app.state.database
+    if database is None:
+        raise ApiError(503, "The database is not available", code="service_unavailable")
+    return database
+
+
+@contextmanager
+def _translate_errors() -> Iterator[None]:
+    try:
+        yield
+    except HashingBusyError:
+        raise ApiError(
+            503,
+            "PrintFlow is busy checking passwords. Please try again in a moment.",
+            code="busy",
+            headers={"Retry-After": "5"},
+        ) from None
+    except auth_service.InvalidCredentialsError:
+        raise ApiError(401, "Incorrect username or password.", code="invalid_credentials") from None
+    except auth_service.SetupAlreadyDoneError:
+        raise ApiError(409, "PrintFlow has already been set up.", code="setup_already_done") from None
+    except auth_service.InvalidUsernameError as error:
+        raise ApiError(422, str(error), code="invalid_username") from None
+    except auth_service.InvalidFullNameError as error:
+        raise ApiError(422, str(error), code="invalid_full_name") from None
+    except auth_service.PasswordRejectedError as error:
+        details = [{"code": p.code, "message": p.message} for p in error.problems]
+        raise ApiError(422, "Choose a stronger password.", code="weak_password", details=details) from None
+
+
+# --- Routes --------------------------------------------------------------------
+
+
+@router.get("/setup-status", response_model=SetupStatusResponse, dependencies=[public()])
+def setup_status(request: Request) -> SetupStatusResponse:
+    return SetupStatusResponse(needs_setup=auth_service.needs_setup(_database(request)))
+
+
+@router.post("/setup", response_model=SetupResponse, dependencies=[public()])
+def setup(body: SetupRequest, request: Request, response: Response) -> SetupResponse:
+    """Create the first Owner/Admin. Only works while there are no employees."""
+    _no_store(response)
+    with _translate_errors():
+        result = auth_service.setup_owner(
+            _database(request),
+            username=body.username,
+            full_name=body.full_name,
+            password=body.password.get_secret_value(),
+        )
+    context = result.signed_in.context
+    return SetupResponse(
+        session_token=result.signed_in.token,
+        employee=_employee_out(context),
+        session=_session_info(context),
+        recovery_code=result.recovery_code,
+    )
+
+
+@router.post("/login", response_model=SignInResponse, dependencies=[public()])
+def login(body: LoginRequest, request: Request, response: Response) -> SignInResponse:
+    _no_store(response)
+    with _translate_errors():
+        signed_in = auth_service.login(
+            _database(request), username=body.username, password=body.password.get_secret_value()
+        )
+    return SignInResponse(
+        session_token=signed_in.token,
+        employee=_employee_out(signed_in.context),
+        session=_session_info(signed_in.context),
+    )
+
+
+@router.post("/logout", status_code=204)
+def logout(request: Request, auth: AuthContext = authenticated(allow_password_change_pending=True)) -> Response:
+    auth_service.logout(_database(request), auth)
+    return Response(status_code=204)
+
+
+@router.get("/me", response_model=MeResponse)
+def me(response: Response, auth: AuthContext = authenticated(allow_password_change_pending=True)) -> MeResponse:
+    _no_store(response)
+    return MeResponse(employee=_employee_out(auth), session=_session_info(auth))
+
+
+@router.post("/session/heartbeat", response_model=SessionInfo)
+def heartbeat(auth: AuthContext = authenticated(allow_password_change_pending=True)) -> SessionInfo:
+    """Called by the UI while the person is active; keeps the idle timer fresh.
+
+    The work happens in the access check itself (``last_seen_at`` is
+    refreshed there, after the idle check). The 12-hour limit never moves.
+    """
+    return _session_info(auth)

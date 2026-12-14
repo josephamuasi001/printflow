@@ -15,6 +15,7 @@ from pydantic import BaseModel
 from sqlalchemy import text
 
 from backend.app import __version__
+from backend.app.auth.dependencies import public
 from backend.app.db.session import Database
 
 logger = logging.getLogger(__name__)
@@ -40,7 +41,7 @@ def _database_answers(database: Database | None) -> bool:
         return False
 
 
-@router.get("/health", response_model=HealthResponse)
+@router.get("/health", response_model=HealthResponse, dependencies=[public()])
 def health(request: Request) -> HealthResponse:
     if not _database_answers(request.app.state.database):
         raise HTTPException(status_code=503, detail="The database is not available")

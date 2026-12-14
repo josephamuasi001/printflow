@@ -1,0 +1,96 @@
+"""Roles and permissions: the single, central mapping.
+
+Every API route that needs more than "signed in" names one ``Permission``
+(see dependencies.require). Which roles hold which permissions is decided
+ONLY by ``ROLE_PERMISSIONS`` below; nothing else in the backend checks role
+names. The frontend receives the resulting permission list purely to decide
+what to display; the backend checks again on every request.
+
+Agreed boundaries (Phase 4 review):
+
+- Owner/Admin: full access.
+- Cashier/Front desk: customers, orders, payments, receipts.
+- Operator: documents, print queue, printing, viewing orders.
+
+Not every print shop has this staff structure. Changing it means editing
+``ROLE_PERMISSIONS`` (and, for a new role, the CHECK constraint on
+employees.role through a migration).
+
+Permissions for features built in later phases are declared now so the
+mapping can be reviewed as a whole; routes using them arrive in those phases.
+"""
+
+from __future__ import annotations
+
+from enum import StrEnum
+
+
+class Role(StrEnum):
+    ADMIN = "admin"
+    CASHIER = "cashier"
+    OPERATOR = "operator"
+
+
+ROLE_LABELS: dict[Role, str] = {
+    Role.ADMIN: "Owner/Admin",
+    Role.CASHIER: "Cashier/Front desk",
+    Role.OPERATOR: "Operator",
+}
+
+
+class Permission(StrEnum):
+    # Owner/Admin only
+    EMPLOYEES_MANAGE = "employees.manage"
+    SETTINGS_MANAGE = "settings.manage"
+    PRICING_MANAGE = "pricing.manage"
+    REPORTS_VIEW = "reports.view"
+    BACKUPS_MANAGE = "backups.manage"
+    AUDIT_VIEW = "audit.view"
+    # Front desk
+    CUSTOMERS_VIEW = "customers.view"
+    CUSTOMERS_MANAGE = "customers.manage"
+    ORDERS_MANAGE = "orders.manage"
+    PAYMENTS_RECORD = "payments.record"
+    RECEIPTS_ISSUE = "receipts.issue"
+    # Shared: cashier and operator both view orders. Which orders an operator
+    # sees ("relevant" orders) is a Phase 5 decision.
+    ORDERS_VIEW = "orders.view"
+    # Production
+    DOCUMENTS_MANAGE = "documents.manage"
+    PRINT_QUEUE_MANAGE = "print_queue.manage"
+    PRINTING_RUN = "printing.run"
+
+
+ROLE_PERMISSIONS: dict[Role, frozenset[Permission]] = {
+    Role.ADMIN: frozenset(Permission),
+    Role.CASHIER: frozenset(
+        {
+            Permission.CUSTOMERS_VIEW,
+            Permission.CUSTOMERS_MANAGE,
+            Permission.ORDERS_VIEW,
+            Permission.ORDERS_MANAGE,
+            Permission.PAYMENTS_RECORD,
+            Permission.RECEIPTS_ISSUE,
+        }
+    ),
+    Role.OPERATOR: frozenset(
+        {
+            Permission.ORDERS_VIEW,
+            Permission.DOCUMENTS_MANAGE,
+            Permission.PRINT_QUEUE_MANAGE,
+            Permission.PRINTING_RUN,
+        }
+    ),
+}
+
+
+def permissions_for(role: str) -> frozenset[Permission]:
+    """Permissions of a role. An unknown role gets none (fail closed)."""
+    try:
+        return ROLE_PERMISSIONS[Role(role)]
+    except ValueError:
+        return frozenset()
+
+
+def has_permission(role: str, permission: Permission) -> bool:
+    return permission in permissions_for(role)

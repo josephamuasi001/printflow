@@ -1,0 +1,237 @@
+"""Access control: every route is marked, the role matrix, enforcement."""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+
+import pytest
+from fastapi import FastAPI
+from fastapi.dependencies.models import Dependant
+from fastapi.routing import APIRoute, iter_route_contexts
+from fastapi.testclient import TestClient
+
+from backend.app.auth.dependencies import AccessRule, access_rule_of, authenticated, require
+from backend.app.auth.roles import ROLE_PERMISSIONS, Permission, Role, permissions_for
+from backend.app.auth.sessions import AuthContext
+from backend.app.core.config import Settings
+from backend.app.db.session import Database
+from backend.app.main import create_app
+from backend.app.models.employee import ROLE_VALUES
+from backend.tests.auth_helpers import (
+    OWNER_PASSWORD,
+    OWNER_USERNAME,
+    STAFF_PASSWORD,
+    add_employee,
+    audit_rows,
+    details_of,
+    login_token,
+    session_headers,
+    setup_owner,
+)
+from backend.tests.conftest import AUTH_HEADERS, TEST_BASE_URL, TEST_PORT, TEST_TOKEN
+
+# --- every route declares exactly one access rule ------------------------------------
+
+
+def _rules(dependant: Dependant) -> list[AccessRule]:
+    found: list[AccessRule] = []
+    for sub in dependant.dependencies:
+        rule = access_rule_of(sub.call)
+        if rule is not None:
+            found.append(rule)
+        found.extend(_rules(sub))
+    return found
+
+
+def _effective_routes(app: FastAPI) -> list[tuple[set[str], str, Dependant]]:
+    """Every route as FastAPI serves it, with included routers flattened and
+    router-level dependencies merged in (FastAPI 0.168 keeps included routers
+    as wrappers, so app.routes alone is not the full list)."""
+    found = []
+    for context in iter_route_contexts(app.routes):
+        original = context.original_route
+        assert isinstance(original, APIRoute), f"unexpected route type {type(original).__name__}: {original}"
+        dependant = getattr(context, "dependant", None) or original.dependant
+        found.append((set(context.methods or ()), str(context.path), dependant))
+    return found
+
+
+def test_every_route_has_exactly_one_access_marker(settings: Settings) -> None:
+    app = create_app(settings, token=TEST_TOKEN, port=TEST_PORT)
+    routes = _effective_routes(app)
+    for methods, path, dependant in routes:
+        rules = _rules(dependant)
+        assert len(rules) == 1, f"{sorted(methods)} {path} has {len(rules)} access markers"
+    assert len(routes) == 8  # /health, /api/v1/health and the six auth routes
+
+
+def test_marker_check_detects_unmarked_and_double_marked_routes(settings: Settings) -> None:
+    """Negative control: the coverage test above can actually fail."""
+    from fastapi import APIRouter
+
+    from backend.app.auth.dependencies import public
+
+    app = create_app(settings, token=TEST_TOKEN, port=TEST_PORT)
+    extra = APIRouter(prefix="/api/v1/extra")
+
+    @extra.get("/forgotten")
+    def forgotten() -> None:
+        return None
+
+    @extra.get("/confused", dependencies=[public()])
+    def confused(auth: AuthContext = authenticated()) -> None:
+        return None
+
+    app.include_router(extra)
+    counts = {path: len(_rules(dependant)) for _methods, path, dependant in _effective_routes(app)}
+    assert counts["/api/v1/extra/forgotten"] == 0
+    assert counts["/api/v1/extra/confused"] == 2
+
+
+def test_route_access_table(settings: Settings) -> None:
+    """The reviewed list of routes and who may call them (update deliberately)."""
+    app = create_app(settings, token=TEST_TOKEN, port=TEST_PORT)
+    table = {}
+    for methods, path, dependant in _effective_routes(app):
+        (rule,) = _rules(dependant)
+        for method in methods:
+            table[(method, path)] = rule
+    public = AccessRule("public")
+    signed_in_any = AccessRule("authenticated", allow_password_change_pending=True)
+    assert table == {
+        ("GET", "/health"): public,
+        ("GET", "/api/v1/health"): public,
+        ("GET", "/api/v1/auth/setup-status"): public,
+        ("POST", "/api/v1/auth/setup"): public,
+        ("POST", "/api/v1/auth/login"): public,
+        ("POST", "/api/v1/auth/logout"): signed_in_any,
+        ("GET", "/api/v1/auth/me"): signed_in_any,
+        ("POST", "/api/v1/auth/session/heartbeat"): signed_in_any,
+    }
+
+
+# --- the role matrix ---------------------------------------------------------------------
+
+
+def test_role_permissions_match_the_agreed_boundaries() -> None:
+    assert ROLE_PERMISSIONS[Role.ADMIN] == frozenset(Permission)
+    assert {p.value for p in ROLE_PERMISSIONS[Role.CASHIER]} == {
+        "customers.view",
+        "customers.manage",
+        "orders.view",
+        "orders.manage",
+        "payments.record",
+        "receipts.issue",
+    }
+    assert {p.value for p in ROLE_PERMISSIONS[Role.OPERATOR]} == {
+        "orders.view",
+        "documents.manage",
+        "print_queue.manage",
+        "printing.run",
+    }
+    admin_only = {"employees.manage", "settings.manage", "pricing.manage", "reports.view", "backups.manage", "audit.view"}
+    for role in (Role.CASHIER, Role.OPERATOR):
+        assert not admin_only & {p.value for p in ROLE_PERMISSIONS[role]}
+
+
+def test_every_role_is_mapped_and_matches_the_database_constraint() -> None:
+    assert set(ROLE_PERMISSIONS) == set(Role)
+    assert set(ROLE_VALUES) == {role.value for role in Role}
+
+
+def test_unknown_role_has_no_permissions() -> None:
+    assert permissions_for("superuser") == frozenset()
+
+
+# --- enforcement ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def guarded_app(settings: Settings, database: Database) -> FastAPI:
+    """The real app plus test-only routes using each kind of marker."""
+    app = create_app(settings, token=TEST_TOKEN, port=TEST_PORT, database=database)
+
+    @app.get("/api/v1/_test/employees-only")
+    def employees_only(auth: AuthContext = require(Permission.EMPLOYEES_MANAGE)) -> dict[str, str]:
+        return {"who": auth.username}
+
+    @app.get("/api/v1/_test/printing")
+    def printing(auth: AuthContext = require(Permission.PRINTING_RUN)) -> dict[str, str]:
+        return {"who": auth.username}
+
+    @app.get("/api/v1/_test/payments")
+    def payments(auth: AuthContext = require(Permission.PAYMENTS_RECORD)) -> dict[str, str]:
+        return {"who": auth.username}
+
+    @app.get("/api/v1/_test/signed-in")
+    def signed_in(auth: AuthContext = authenticated()) -> dict[str, str]:
+        return {"who": auth.username}
+
+    return app
+
+
+@pytest.fixture
+def guarded(guarded_app: FastAPI, database: Database) -> Iterator[tuple[TestClient, dict[str, str]]]:
+    with TestClient(guarded_app, base_url=TEST_BASE_URL, raise_server_exceptions=False) as client:
+        setup_owner(client)
+        add_employee(database, "ama", role="cashier")
+        add_employee(database, "kojo", role="operator")
+        add_employee(database, "esi", role="cashier", must_change_password=True)
+        tokens = {
+            "admin": login_token(client, OWNER_USERNAME, OWNER_PASSWORD),
+            "cashier": login_token(client, "ama", STAFF_PASSWORD),
+            "operator": login_token(client, "kojo", STAFF_PASSWORD),
+            "must_change": login_token(client, "esi", STAFF_PASSWORD),
+        }
+        yield client, tokens
+
+
+@pytest.mark.parametrize(
+    ("path", "allowed"),
+    [
+        ("/api/v1/_test/employees-only", {"admin"}),
+        ("/api/v1/_test/printing", {"admin", "operator"}),
+        ("/api/v1/_test/payments", {"admin", "cashier"}),
+        ("/api/v1/_test/signed-in", {"admin", "cashier", "operator"}),
+    ],
+)
+def test_backend_enforces_permissions(guarded: tuple[TestClient, dict[str, str]], path: str, allowed: set[str]) -> None:
+    client, tokens = guarded
+    for role in ("admin", "cashier", "operator"):
+        response = client.get(path, headers=session_headers(tokens[role]))
+        expected = 200 if role in allowed else 403
+        assert response.status_code == expected, (role, path, response.text)
+        if expected == 403:
+            assert response.json()["error"]["code"] == "forbidden"
+
+
+def test_permission_denials_are_audited(guarded: tuple[TestClient, dict[str, str]], database: Database) -> None:
+    client, tokens = guarded
+    client.get("/api/v1/_test/employees-only", headers=session_headers(tokens["cashier"]))
+    rows = audit_rows(database, "auth.permission_denied")
+    assert len(rows) == 1
+    assert rows[0].outcome == "denied"
+    assert details_of(rows[0]) == {"permission": "employees.manage", "route": "/api/v1/_test/employees-only"}
+
+
+def test_no_session_means_401_on_protected_routes(guarded: tuple[TestClient, dict[str, str]]) -> None:
+    client, _tokens = guarded
+    for path in ("/api/v1/_test/employees-only", "/api/v1/_test/signed-in", "/api/v1/auth/me"):
+        response = client.get(path, headers=AUTH_HEADERS)
+        assert response.status_code == 401
+        assert response.json()["error"]["code"] == "session_invalid"
+
+
+def test_pending_password_change_blocks_everything_else(guarded: tuple[TestClient, dict[str, str]]) -> None:
+    client, tokens = guarded
+    headers = session_headers(tokens["must_change"])
+    for path in ("/api/v1/_test/payments", "/api/v1/_test/signed-in"):
+        response = client.get(path, headers=headers)
+        assert response.status_code == 403
+        assert response.json()["error"]["code"] == "password_change_required"
+
+    me = client.get("/api/v1/auth/me", headers=headers)
+    assert me.status_code == 200
+    assert me.json()["employee"]["must_change_password"] is True
+    assert client.post("/api/v1/auth/session/heartbeat", headers=headers).status_code == 200
+    assert client.post("/api/v1/auth/logout", headers=headers).status_code == 204

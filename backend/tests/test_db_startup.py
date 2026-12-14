@@ -20,7 +20,15 @@ from backend.app.db.startup import (
     DatabaseStartupError,
     prepare_database,
 )
-from backend.tests.db_helpers import FAILING_0002, HARMLESS_0002, migrations_copy, raw_query, revision_of
+from backend.tests.db_helpers import (
+    FAILING_0002,
+    HARMLESS_0002,
+    HEAD,
+    TEST_REVISION,
+    migrations_copy,
+    raw_query,
+    revision_of,
+)
 
 
 @pytest.fixture
@@ -55,7 +63,7 @@ def _expect_exit(code: int, paths: tuple[Path, Path], scripts: Path = MIGRATIONS
 
 def test_first_start_creates_database_without_backup(paths: tuple[Path, Path]) -> None:
     ready = _start_and_close(paths)
-    assert ready.revision == "0001"
+    assert ready.revision == HEAD
     assert ready.installation_id.version == 7
     assert ready.backup is None  # a new, empty database has nothing to protect
     assert _backups(paths) == []
@@ -81,11 +89,11 @@ def test_pending_migration_is_backed_up_then_applied(tmp_path: Path, paths: tupl
 
     ready = _start_and_close(paths, scripts)
 
-    assert ready.revision == "0002"
+    assert ready.revision == TEST_REVISION
     assert ready.installation_id == first.installation_id  # preserved across migration
     assert ready.backup is not None
     assert _backups(paths) == [ready.backup.path]
-    assert revision_of(ready.backup.path) == "0001"  # the backup is the pre-migration state
+    assert revision_of(ready.backup.path) == HEAD  # the backup is the pre-migration state
 
 
 def test_shutdown_checkpoint_leaves_complete_main_file(paths: tuple[Path, Path]) -> None:
@@ -108,7 +116,7 @@ def test_failed_migration_exits_4_database_unchanged_backup_kept(tmp_path: Path,
     error = _expect_exit(EXIT_MIGRATION_FAILED, paths, scripts)
 
     assert "rolled back" in str(error) and "Backup kept" in str(error)
-    assert revision_of(paths[0]) == "0001"
+    assert revision_of(paths[0]) == HEAD
     assert len(_backups(paths)) == 1  # original backup preserved
 
     # The original app version still starts normally with the same identity.
@@ -132,7 +140,7 @@ def test_backup_failure_exits_5_and_skips_migration(
 
     error = _expect_exit(EXIT_BACKUP_FAILED, paths, scripts)
     assert "migration not attempted" in str(error)
-    assert revision_of(paths[0]) == "0001"  # migration never ran
+    assert revision_of(paths[0]) == HEAD  # migration never ran
 
 
 # --- exit code 6: database unusable --------------------------------------------------------------

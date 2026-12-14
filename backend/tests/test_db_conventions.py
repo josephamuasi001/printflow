@@ -70,10 +70,11 @@ def _add(database: Database, **values: object) -> Item:
 
 
 def test_real_schema_has_no_business_tables_yet() -> None:
-    """Phase 3 creates only app_metadata; business tables come in later phases."""
+    """Phase 3 created app_metadata; Phase 4 adds employees, sessions and the
+    audit log. Business tables (customers, orders...) come in later phases."""
     import backend.app.models  # noqa: F401  (registers all models)
 
-    assert set(Base.metadata.tables) == {"app_metadata"}
+    assert set(Base.metadata.tables) == {"app_metadata", "employees", "employee_sessions", "audit_log"}
     assert Base.metadata.naming_convention == NAMING_CONVENTION
 
 

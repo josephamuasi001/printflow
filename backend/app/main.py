@@ -9,7 +9,8 @@ Request flow (outermost first):
     RequestContextMiddleware  - request id + request log line
     CORSMiddleware            - only PrintFlow's own window origins
     LocalAccessMiddleware     - Host header + API token
-    routes                    - /health, /api/v1/...
+    routes                    - /health, /api/v1/...; each route declares its
+                                access rule (backend/app/auth/dependencies.py)
 """
 
 from __future__ import annotations
@@ -19,6 +20,8 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from backend.app import __version__
 from backend.app.api.v1 import router as api_v1_router
+from backend.app.auth.dependencies import public
+from backend.app.auth.sessions import SESSION_HEADER
 from backend.app.core.config import LOOPBACK_HOST, Settings
 from backend.app.core.errors import register_error_handlers
 from backend.app.core.request_logging import RequestContextMiddleware
@@ -47,7 +50,7 @@ def create_app(settings: Settings, *, token: str, port: int, database: Database 
 
     register_error_handlers(app)
 
-    @app.get("/health", include_in_schema=False)
+    @app.get("/health", include_in_schema=False, dependencies=[public()])
     def health() -> dict[str, str]:
         """Unauthenticated liveness check. Reveals nothing but "ok"."""
         return {"status": "ok"}
@@ -65,7 +68,7 @@ def create_app(settings: Settings, *, token: str, port: int, database: Database 
         CORSMiddleware,
         allow_origins=settings.allowed_origins,
         allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
-        allow_headers=["Authorization", "Content-Type"],
+        allow_headers=["Authorization", "Content-Type", SESSION_HEADER],
         expose_headers=["X-Request-ID"],
         allow_credentials=False,
     )

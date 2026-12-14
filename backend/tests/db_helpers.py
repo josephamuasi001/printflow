@@ -10,7 +10,15 @@ import shutil
 import sqlite3
 from pathlib import Path
 
-from backend.app.db.migrations import MIGRATIONS_DIR
+from alembic.script import ScriptDirectory
+
+from backend.app.db.migrations import MIGRATIONS_DIR, alembic_config
+
+# The newest real revision. Test-only revisions build on top of it, so these
+# helpers keep working as real migrations are added.
+HEAD = ScriptDirectory.from_config(alembic_config()).get_current_head()
+assert HEAD is not None
+TEST_REVISION = "t001"
 
 
 def migrations_copy(tmp_path: Path, extra: dict[str, str] | None = None) -> Path:
@@ -42,23 +50,23 @@ def revision_source(revision: str, down_revision: str, upgrade_body: str, downgr
 
 
 HARMLESS_0002 = revision_source(
-    "0002",
-    "0001",
+    TEST_REVISION,
+    HEAD,
     "op.create_table('test_notes', sa.Column('id', sa.Integer, primary_key=True))",
     "op.drop_table('test_notes')",
 )
 
 FAILING_0002 = revision_source(
-    "0002",
-    "0001",
+    TEST_REVISION,
+    HEAD,
     "op.create_table('half_done', sa.Column('id', sa.Integer, primary_key=True))\n"
     "op.execute(\"INSERT INTO half_done (id) VALUES (1)\")\n"
     "raise RuntimeError('simulated migration failure')",
 )
 
 ORPHAN_FK_0002 = revision_source(
-    "0002",
-    "0001",
+    TEST_REVISION,
+    HEAD,
     "op.create_table('owner', sa.Column('id', sa.Integer, primary_key=True))\n"
     "op.create_table('pet', sa.Column('id', sa.Integer, primary_key=True),\n"
     "                sa.Column('owner_id', sa.Integer, sa.ForeignKey('owner.id'), nullable=False))\n"
