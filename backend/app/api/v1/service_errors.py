@@ -14,6 +14,8 @@ from backend.app.core.errors import ApiError
 from backend.app.services import auth as auth_service
 from backend.app.services import customers as customer_service
 from backend.app.services import employees as employee_service
+from backend.app.services import order_numbers
+from backend.app.services import orders as order_service
 
 
 @contextmanager
@@ -75,3 +77,34 @@ def translate_service_errors() -> Iterator[None]:
         ) from None
     except customer_service.NotPermittedError:
         raise ApiError(403, "You do not have permission to do this.", code="forbidden") from None
+    # --- orders ---
+    except order_service.OrderNotFoundError:
+        raise ApiError(404, "Order not found.", code="not_found") from None
+    except order_service.LineNotFoundError:
+        raise ApiError(404, "Order line not found.", code="not_found") from None
+    except order_service.OrderChangedError:
+        raise ApiError(
+            409, "This order was changed by someone else. Reload it and try again.", code="order_changed"
+        ) from None
+    except order_service.OrderClosedError:
+        raise ApiError(
+            409, "This order is collected or cancelled and can no longer be changed.", code="order_closed"
+        ) from None
+    except order_service.InvalidTransitionError as error:
+        raise ApiError(409, error.message, code="invalid_transition") from None
+    except order_service.OrderInputError as error:
+        raise ApiError(error.status, error.message, code=error.code) from None
+    except order_service.NotPermittedError:
+        raise ApiError(403, "You do not have permission to do this.", code="forbidden") from None
+    except order_numbers.InvalidOrderNumberCodeError as error:
+        raise ApiError(422, str(error), code="invalid_order_number_code") from None
+    except order_numbers.OrderNumberCodeLockedError:
+        raise ApiError(
+            409,
+            "This year already has orders, so the shop code can only change at the start of next year.",
+            code="order_number_code_locked",
+        ) from None
+    except order_numbers.OrderNumbersExhaustedError:
+        raise ApiError(
+            409, "All 999,999 order numbers for this year are used.", code="order_numbers_exhausted"
+        ) from None

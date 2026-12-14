@@ -1,0 +1,103 @@
+"""orders: print orders registered at the front desk (Phase 5).
+
+- ``id`` (UUIDv7) is the real key. ``order_number`` (``PF-2026-FAYA-000001``)
+  is what people see, search and write on paper; it is unique but never used
+  as a key.
+- ``customer_id`` is empty for a walk-in order; a walk-in may carry an
+  optional ``walk_in_name`` (no phone).
+- Orders are never deleted or archived: ``cancelled`` is the end of an order
+  that is no longer wanted.
+- ``version`` rises by one on every change. Changes must say which version
+  they were based on, so two cashiers cannot silently overwrite each other.
+
+Prices arrive in Phase 6 and documents in Phase 7 (they attach to order_lines).
+"""
+
+from __future__ import annotations
+
+import uuid
+from datetime import date, datetime
+
+from sqlalchemy import Boolean, CheckConstraint, Date, ForeignKey, Integer, String, Text, UniqueConstraint, text
+from sqlalchemy.orm import Mapped, mapped_column
+
+from backend.app.db.base import Base
+from backend.app.db.mixins import TimestampMixin, UUIDPrimaryKeyMixin
+from backend.app.db.types import UTCDateTime, UUIDType
+
+RECEIVED = "received"
+IN_PROGRESS = "in_progress"
+READY_FOR_PICKUP = "ready_for_pickup"
+COLLECTED = "collected"
+CANCELLED = "cancelled"
+
+ORDER_STATUSES = (RECEIVED, IN_PROGRESS, READY_FOR_PICKUP, COLLECTED, CANCELLED)
+OPEN_STATUSES = (RECEIVED, IN_PROGRESS, READY_FOR_PICKUP)
+STATUS_LABELS = {
+    RECEIVED: "Received",
+    IN_PROGRESS: "In progress",
+    READY_FOR_PICKUP: "Ready for pickup",
+    COLLECTED: "Collected",
+    CANCELLED: "Cancelled",
+}
+
+ORDER_NUMBER_MAX_LENGTH = 24
+WALK_IN_NAME_MAX_LENGTH = 100
+CUSTOMER_NOTES_MAX_LENGTH = 2000
+REASON_MIN_LENGTH = 3
+REASON_MAX_LENGTH = 500
+
+
+class Order(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+    __tablename__ = "orders"
+    __table_args__ = (
+        UniqueConstraint("number_year", "number_code", "number_seq"),
+        CheckConstraint(
+            "status IN ('received', 'in_progress', 'ready_for_pickup', 'collected', 'cancelled')",
+            name="status_valid",
+        ),
+        # The visible number must always match its parts.
+        CheckConstraint(
+            "order_number = printf('PF-%d-%s-%06d', number_year, number_code, number_seq)",
+            name="order_number_matches_parts",
+        ),
+        CheckConstraint("number_seq BETWEEN 1 AND 999999", name="number_seq_range"),
+        CheckConstraint("number_code GLOB '[A-Z][A-Z][A-Z][A-Z]'", name="number_code_format"),
+        CheckConstraint("customer_id IS NULL OR walk_in_name IS NULL", name="walk_in_name_only_for_walk_ins"),
+        CheckConstraint(
+            "(status = 'cancelled' AND cancelled_at IS NOT NULL AND cancel_reason IS NOT NULL) OR "
+            "(status <> 'cancelled' AND cancelled_at IS NULL AND cancel_reason IS NULL)",
+            name="cancelled_with_reason",
+        ),
+        CheckConstraint("(status = 'collected') = (collected_at IS NOT NULL)", name="collected_with_time"),
+        CheckConstraint("version >= 1", name="version_positive"),
+    )
+
+    order_number: Mapped[str] = mapped_column(String(ORDER_NUMBER_MAX_LENGTH), nullable=False, unique=True)
+    number_year: Mapped[int] = mapped_column(Integer, nullable=False)
+    number_code: Mapped[str] = mapped_column(String(4), nullable=False)
+    number_seq: Mapped[int] = mapped_column(Integer, nullable=False)
+
+    customer_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUIDType, ForeignKey("customers.id", ondelete="RESTRICT"), nullable=True, index=True
+    )
+    walk_in_name: Mapped[str | None] = mapped_column(String(WALK_IN_NAME_MAX_LENGTH), nullable=True)
+
+    status: Mapped[str] = mapped_column(String(20), nullable=False, index=True)
+    status_changed_at: Mapped[datetime] = mapped_column(UTCDateTime, nullable=False)
+    is_urgent: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=text("0"))
+    due_date: Mapped[date | None] = mapped_column(Date, nullable=True, index=True)
+    customer_notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+    cancel_reason: Mapped[str | None] = mapped_column(String(REASON_MAX_LENGTH), nullable=True)
+    cancelled_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
+    collected_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
+
+    created_by_employee_id: Mapped[uuid.UUID] = mapped_column(
+        UUIDType, ForeignKey("employees.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default=text("1"))
+
+    @property
+    def is_open(self) -> bool:
+        return self.status in OPEN_STATUSES

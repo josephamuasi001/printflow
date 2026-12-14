@@ -62,7 +62,7 @@ def test_every_route_has_exactly_one_access_marker(settings: Settings) -> None:
     for methods, path, dependant in routes:
         rules = _rules(dependant)
         assert len(rules) == 1, f"{sorted(methods)} {path} has {len(rules)} access markers"
-    assert len(routes) == 23  # 2 health, 8 auth, 7 employee-management, 6 customer routes
+    assert len(routes) == 36  # 2 health, 8 auth, 7 employees, 7 customers, 10 orders, 2 settings
 
 
 def test_marker_check_detects_unmarked_and_double_marked_routes(settings: Settings) -> None:
@@ -101,6 +101,12 @@ def test_route_access_table(settings: Settings) -> None:
     manage = AccessRule("permission", permission=Permission.EMPLOYEES_MANAGE)
     customers_view = AccessRule("permission", permission=Permission.CUSTOMERS_VIEW)
     customers_manage = AccessRule("permission", permission=Permission.CUSTOMERS_MANAGE)
+    orders_view = AccessRule("permission", permission=Permission.ORDERS_VIEW)
+    orders_view_all = AccessRule("permission", permission=Permission.ORDERS_VIEW_ALL)
+    orders_manage = AccessRule("permission", permission=Permission.ORDERS_MANAGE)
+    orders_status = AccessRule("permission", permission=Permission.ORDERS_UPDATE_STATUS)
+    orders_cancel = AccessRule("permission", permission=Permission.ORDERS_CANCEL)
+    settings_manage = AccessRule("permission", permission=Permission.SETTINGS_MANAGE)
     assert table == {
         ("GET", "/health"): public,
         ("GET", "/api/v1/health"): public,
@@ -125,6 +131,19 @@ def test_route_access_table(settings: Settings) -> None:
         ("PATCH", "/api/v1/customers/{customer_id}"): customers_manage,
         ("POST", "/api/v1/customers/{customer_id}/archive"): customers_manage,
         ("POST", "/api/v1/customers/{customer_id}/unarchive"): customers_manage,
+        ("GET", "/api/v1/customers/{customer_id}/orders"): orders_view_all,
+        ("GET", "/api/v1/orders"): orders_view,
+        ("POST", "/api/v1/orders"): orders_manage,
+        ("GET", "/api/v1/orders/{order_id}"): orders_view,
+        ("PATCH", "/api/v1/orders/{order_id}"): orders_manage,
+        ("POST", "/api/v1/orders/{order_id}/lines"): orders_manage,
+        ("PATCH", "/api/v1/orders/{order_id}/lines/{line_id}"): orders_manage,
+        ("POST", "/api/v1/orders/{order_id}/lines/{line_id}/remove"): orders_manage,
+        ("POST", "/api/v1/orders/{order_id}/status"): orders_status,
+        ("POST", "/api/v1/orders/{order_id}/cancel"): orders_cancel,
+        ("GET", "/api/v1/orders/{order_id}/history"): orders_view,
+        ("GET", "/api/v1/settings/order-number-code"): orders_manage,
+        ("PUT", "/api/v1/settings/order-number-code"): settings_manage,
     }
 
 
@@ -138,11 +157,16 @@ def test_role_permissions_match_the_agreed_boundaries() -> None:
         "customers.manage",
         "orders.view",
         "orders.manage",
+        "orders.view_all",
+        "orders.update_status",
+        "orders.cancel",
         "payments.record",
         "receipts.issue",
     }
+    # Operators: all OPEN orders (no orders.view_all), move statuses, no editing or cancelling.
     assert {p.value for p in ROLE_PERMISSIONS[Role.OPERATOR]} == {
         "orders.view",
+        "orders.update_status",
         "documents.manage",
         "print_queue.manage",
         "printing.run",

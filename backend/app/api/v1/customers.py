@@ -20,6 +20,7 @@ from typing import Annotated
 from fastapi import APIRouter, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 
+from backend.app.api.v1.orders import OrderListResponse, list_response
 from backend.app.api.v1.service_errors import translate_service_errors
 from backend.app.auth.dependencies import require
 from backend.app.auth.roles import Permission
@@ -28,6 +29,7 @@ from backend.app.core.errors import ApiError
 from backend.app.db.session import Database
 from backend.app.models.customer import FULL_NAME_MAX_LENGTH, PHONE_MAX_LENGTH, Customer
 from backend.app.services import customers as customer_service
+from backend.app.services import orders as order_service
 
 router = APIRouter(prefix="/customers", tags=["customers"])
 
@@ -185,3 +187,23 @@ def unarchive_customer(
     _no_store(response)
     with translate_service_errors():
         return _out(customer_service.unarchive_customer(_database(request), auth, customer_id))
+
+
+@router.get("/{customer_id}/orders", response_model=OrderListResponse)
+def customer_orders(
+    customer_id: uuid.UUID,
+    request: Request,
+    response: Response,
+    limit: Annotated[int, Query(ge=1, le=order_service.MAX_PAGE_SIZE)] = order_service.DEFAULT_PAGE_SIZE,
+    offset: Annotated[int, Query(ge=0, le=1_000_000)] = 0,
+    auth: AuthContext = require(Permission.ORDERS_VIEW_ALL),
+) -> OrderListResponse:
+    """A customer's order history, newest first (all statuses)."""
+    _no_store(response)
+    database = _database(request)
+    with translate_service_errors():
+        order_service.ensure_customer_exists(database, customer_id)
+        page = order_service.list_orders(
+            database, auth.permissions, customer_id=customer_id, limit=limit, offset=offset
+        )
+    return list_response(page, auth.permissions, limit, offset)

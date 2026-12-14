@@ -52,9 +52,15 @@ class Permission(StrEnum):
     ORDERS_MANAGE = "orders.manage"
     PAYMENTS_RECORD = "payments.record"
     RECEIPTS_ISSUE = "receipts.issue"
-    # Shared: cashier and operator both view orders. Which orders an operator
-    # sees ("relevant" orders) is a Phase 5 decision.
+    ORDERS_CANCEL = "orders.cancel"
+    # Without this, orders.view shows OPEN orders only (owner's decision for
+    # operators: all open orders). With it: also collected and cancelled
+    # orders, and customers' order histories.
+    ORDERS_VIEW_ALL = "orders.view_all"
+    # Shared by front desk and operators.
     ORDERS_VIEW = "orders.view"
+    # Move an order between received, in progress and ready for pickup.
+    ORDERS_UPDATE_STATUS = "orders.update_status"
     # Production
     DOCUMENTS_MANAGE = "documents.manage"
     PRINT_QUEUE_MANAGE = "print_queue.manage"
@@ -68,7 +74,10 @@ ROLE_PERMISSIONS: dict[Role, frozenset[Permission]] = {
             Permission.CUSTOMERS_VIEW,
             Permission.CUSTOMERS_MANAGE,
             Permission.ORDERS_VIEW,
+            Permission.ORDERS_VIEW_ALL,
             Permission.ORDERS_MANAGE,
+            Permission.ORDERS_UPDATE_STATUS,
+            Permission.ORDERS_CANCEL,
             Permission.PAYMENTS_RECORD,
             Permission.RECEIPTS_ISSUE,
         }
@@ -76,6 +85,7 @@ ROLE_PERMISSIONS: dict[Role, frozenset[Permission]] = {
     Role.OPERATOR: frozenset(
         {
             Permission.ORDERS_VIEW,
+            Permission.ORDERS_UPDATE_STATUS,
             Permission.DOCUMENTS_MANAGE,
             Permission.PRINT_QUEUE_MANAGE,
             Permission.PRINTING_RUN,

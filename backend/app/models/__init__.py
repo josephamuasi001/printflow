@@ -10,6 +10,10 @@ from backend.app.models.audit_log import AUDIT_LOG_TRIGGERS, AuditLog
 from backend.app.models.customer import Customer
 from backend.app.models.employee import Employee
 from backend.app.models.employee_session import EmployeeSession
+from backend.app.models.order import Order
+from backend.app.models.order_event import ORDER_EVENT_TRIGGERS, OrderEvent
+from backend.app.models.order_line import OrderLine
+from backend.app.models.order_number_sequence import OrderNumberSequence
 
 # Tables whose integrity depends on SQLite triggers. Every migration (before
 # it commits) and every startup (readiness check) verifies that each table
@@ -17,6 +21,18 @@ from backend.app.models.employee_session import EmployeeSession
 PROTECTED_TABLE_TRIGGERS: dict[str, frozenset[str]] = {
     "app_metadata": PROTECTION_TRIGGERS,
     "audit_log": AUDIT_LOG_TRIGGERS,
+    "order_events": ORDER_EVENT_TRIGGERS,
 }
 
-__all__ = ["PROTECTED_TABLE_TRIGGERS", "AppMetadata", "AuditLog", "Customer", "Employee", "EmployeeSession"]
+__all__ = [
+    "PROTECTED_TABLE_TRIGGERS",
+    "AppMetadata",
+    "AuditLog",
+    "Customer",
+    "Employee",
+    "EmployeeSession",
+    "Order",
+    "OrderEvent",
+    "OrderLine",
+    "OrderNumberSequence",
+]
