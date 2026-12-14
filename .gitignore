@@ -1,0 +1,42 @@
+# --- Python virtual environments ---
+.venv/
+venv/
+env/
+
+# --- Python caches ---
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# --- Python / PyInstaller build output ---
+build/
+dist/
+*.spec
+*.egg-info/
+
+# --- Frontend (Node / Vite) ---
+node_modules/
+
+# --- Tauri / Rust ---
+target/
+src-tauri/target/
+src-tauri/gen/
+
+# --- Local data and secrets ---
+*.db
+*.sqlite
+*.sqlite3
+*.db-journal
+data/
+.env
+.env.*
+
+# --- Logs ---
+*.log
+
+# --- OS / editor clutter ---
+Thumbs.db
+Desktop.ini
+.DS_Store
