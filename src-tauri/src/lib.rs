@@ -1,7 +1,41 @@
+mod backend;
+mod desktop_log;
+
+use std::sync::Arc;
+
+use tauri::{Manager, RunEvent};
+
+use backend::BackendManager;
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let app = tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .setup(|app| {
+            // %APPDATA%\com.printflow.app - never the installation folder.
+            let data_dir = app.path().app_data_dir()?;
+            match desktop_log::init(&data_dir.join("logs")) {
+                Ok(path) => desktop_log::info(&format!("PrintFlow {} starting; log file {}", env!("CARGO_PKG_VERSION"), path.display())),
+                Err(e) => eprintln!("PrintFlow: could not open desktop log: {e}"),
+            }
+
+            let manager = Arc::new(BackendManager::new(app.handle().clone(), data_dir));
+            app.manage(Arc::clone(&manager));
+            manager.launch();
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![backend::get_backend_info, backend::restart_backend])
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application");
+
+    app.run(|app_handle, event| {
+        // Normal exit: stop the backend gracefully. (If PrintFlow crashes
+        // instead, the Windows Job Object kills the backend.)
+        if let RunEvent::Exit = event {
+            if let Some(manager) = app_handle.try_state::<Arc<BackendManager>>() {
+                manager.shutdown();
+            }
+            desktop_log::info("PrintFlow exited");
+        }
+    });
 }
