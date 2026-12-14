@@ -727,6 +727,91 @@ body {
   white-space: nowrap;
 }
 
+/* --- Customers (Phase 5) -------------------------------------------------- */
+
+.search-box {
+  position: relative;
+  flex: 1 1 320px;
+  max-width: 440px;
+}
+
+.search-box__icon {
+  position: absolute;
+  top: 50%;
+  left: 12px;
+  color: var(--color-muted);
+  transform: translateY(-50%);
+  pointer-events: none;
+}
+
+.search-box input {
+  width: 100%;
+  padding: 9px 12px 9px 36px;
+  font: inherit;
+  color: var(--color-text);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+}
+
+.search-box input:focus {
+  outline: 3px solid var(--color-primary);
+  outline-offset: 1px;
+  border-color: var(--color-primary);
+}
+
+.pager {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 12px;
+}
+
+.pager p {
+  margin: 0;
+}
+
+.pager .button {
+  margin-top: 0;
+}
+
+.panel > .badges {
+  margin-bottom: 12px;
+}
+
+.warning__title {
+  margin: 0 0 4px;
+  font-weight: 600;
+}
+
+.warning p:last-child {
+  margin-bottom: 0;
+}
+
+.plain-list {
+  margin: 0 0 8px;
+  padding: 0;
+  list-style: none;
+}
+
+.inline-link {
+  padding: 0;
+  font: inherit;
+  font-weight: 600;
+  color: var(--color-primary);
+  background: none;
+  border: none;
+  cursor: pointer;
+  text-decoration: underline;
+}
+
+.inline-link:focus-visible {
+  outline: 3px solid var(--color-primary);
+  outline-offset: 2px;
+}
+
 @media (max-width: 760px) {
   .dashboard {
     flex-direction: column;

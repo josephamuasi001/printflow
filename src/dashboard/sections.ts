@@ -61,7 +61,7 @@ export interface Section {
 
 export const SECTIONS: readonly Section[] = [
   { id: "overview", label: "Dashboard", icon: LayoutDashboard, permission: null, group: "work", summary: "Start page.", ready: true },
-  { id: "customers", label: "Customers", icon: Users, permission: "customers.view", group: "work", summary: "Customer records.", ready: false },
+  { id: "customers", label: "Customers", icon: Users, permission: "customers.view", group: "work", summary: "Customer records.", ready: true },
   { id: "orders", label: "Orders", icon: ClipboardList, permission: "orders.view", group: "work", summary: "Customer orders and their progress.", ready: false },
   { id: "payments", label: "Payments & receipts", icon: ReceiptText, permission: "payments.record", group: "work", summary: "Record payments and issue receipts.", ready: false },
   { id: "documents", label: "Documents", icon: FileText, permission: "documents.manage", group: "work", summary: "Documents to be printed.", ready: false },

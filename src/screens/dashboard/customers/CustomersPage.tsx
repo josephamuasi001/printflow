@@ -1,0 +1,265 @@
+import { ChevronLeft, ChevronRight, RefreshCw, Search, UserPlus } from "lucide-react";
+import { useCallback, useEffect, useState } from "react";
+
+import type { Employee } from "../../../api/auth";
+import { ApiError } from "../../../api/client";
+import {
+  listCustomers,
+  PAGE_SIZE,
+  SEARCH_MAX_LENGTH,
+  type CustomerPage,
+  type CustomerRecord,
+  type SamePhoneCustomer,
+} from "../../../api/customers";
+import { describeError, FormError, type ErrorView } from "../../../components/Form";
+import { formatDateTime } from "../../../utils/format";
+import { CustomerDetail } from "./CustomerDetail";
+import { CustomerForm } from "./CustomerForm";
+
+interface Props {
+  currentEmployee: Employee;
+  refreshMe: () => Promise<void>;
+}
+
+type View =
+  | { kind: "list" }
+  | { kind: "create" }
+  | { kind: "detail"; id: string; record?: CustomerRecord; message?: string; samePhone?: SamePhoneCustomer[] };
+
+/** Wait this long after the last keystroke before searching. */
+const SEARCH_DELAY_MS = 300;
+
+/**
+ * Customer records: search, add, open, edit, archive. Every action is a call
+ * to /api/v1/customers, where the backend checks the permission and the
+ * rules; this screen explains the answers.
+ */
+export function CustomersPage({ currentEmployee, refreshMe }: Props) {
+  const canManage = currentEmployee.permissions.includes("customers.manage");
+  const [view, setView] = useState<View>({ kind: "list" });
+
+  // The list keeps its search, page and options while a customer is open.
+  const [query, setQuery] = useState("");
+  const [searched, setSearched] = useState("");
+  const [includeArchived, setIncludeArchived] = useState(false);
+  const [offset, setOffset] = useState(0);
+  const [page, setPage] = useState<CustomerPage | null>(null);
+  const [loadError, setLoadError] = useState<ErrorView | null>(null);
+  const [reloadCount, setReloadCount] = useState(0);
+
+  /**
+   * A 403 "forbidden" means this employee lost the permission meanwhile (an
+   * admin changed their role), so reload "me": the sidebar then hides this
+   * section.
+   */
+  const explain = useCallback(
+    (error: unknown): ErrorView => {
+      if (error instanceof ApiError && error.status === 403 && error.code === "forbidden") {
+        void refreshMe();
+      }
+      return describeError(error);
+    },
+    [refreshMe],
+  );
+
+  // Search shortly after typing stops, and start again from the first page.
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setSearched(query.trim());
+      setOffset(0);
+    }, SEARCH_DELAY_MS);
+    return () => window.clearTimeout(timer);
+  }, [query]);
+
+  const onList = view.kind === "list";
+  useEffect(() => {
+    if (!onList) return;
+    // Cancel the previous request so an older, slower answer cannot replace a newer one.
+    const controller = new AbortController();
+    listCustomers({ query: searched, includeArchived, offset }, controller.signal).then(
+      (result) => {
+        setPage(result);
+        setLoadError(null);
+      },
+      (error: unknown) => {
+        if (error instanceof DOMException && error.name === "AbortError") return;
+        setLoadError(explain(error));
+      },
+    );
+    return () => controller.abort();
+  }, [onList, searched, includeArchived, offset, reloadCount, explain]);
+
+  const reload = useCallback(() => setReloadCount((count) => count + 1), []);
+  const openCustomer = useCallback((id: string, record?: CustomerRecord) => setView({ kind: "detail", id, record }), []);
+
+  if (view.kind === "create") {
+    return (
+      <section className="panel narrow">
+        <h2>Add customer</h2>
+        <CustomerForm
+          explain={explain}
+          onSaved={(result) =>
+            setView({
+              kind: "detail",
+              id: result.customer.id,
+              record: result.customer,
+              message: "Customer added.",
+              samePhone: result.same_phone,
+            })
+          }
+          onCancel={() => setView({ kind: "list" })}
+        />
+      </section>
+    );
+  }
+
+  if (view.kind === "detail") {
+    return (
+      <CustomerDetail
+        key={view.id}
+        customerId={view.id}
+        record={view.record}
+        message={view.message}
+        samePhone={view.samePhone}
+        canManage={canManage}
+        explain={explain}
+        onOpenCustomer={(id) => openCustomer(id)}
+        onChanged={reload}
+        onBack={() => setView({ kind: "list" })}
+      />
+    );
+  }
+
+  const first = page && page.total > 0 ? page.offset + 1 : 0;
+  const last = page ? page.offset + page.customers.length : 0;
+  const pending = query.trim() !== searched;
+
+  return (
+    <>
+      <div className="toolbar">
+        <div className="search-box">
+          <Search aria-hidden="true" size={16} className="search-box__icon" />
+          <label htmlFor="customer_search" className="visually-hidden">
+            Search customers
+          </label>
+          <input
+            id="customer_search"
+            type="search"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            placeholder="Search by name or phone number"
+            maxLength={SEARCH_MAX_LENGTH}
+            autoComplete="off"
+            spellCheck={false}
+            autoFocus
+          />
+        </div>
+        {canManage && (
+          <button type="button" className="button button--icon" onClick={() => setView({ kind: "create" })}>
+            <UserPlus aria-hidden="true" size={16} />
+            Add customer
+          </button>
+        )}
+        <button type="button" className="button button--secondary button--icon" onClick={reload}>
+          <RefreshCw aria-hidden="true" size={16} />
+          Refresh
+        </button>
+        <label className="checkbox toolbar__end">
+          <input
+            type="checkbox"
+            checked={includeArchived}
+            onChange={(event) => {
+              setIncludeArchived(event.target.checked);
+              setOffset(0);
+            }}
+          />
+          Show archived
+        </label>
+      </div>
+
+      <FormError error={loadError} />
+
+      {page === null && !loadError && (
+        <p className="muted" role="status">
+          Loading customers…
+        </p>
+      )}
+
+      {page !== null && page.total === 0 && (
+        <p className="muted" role="status">
+          {searched
+            ? `No customers match "${searched}".`
+            : includeArchived
+              ? "No customers yet."
+              : "No active customers yet."}
+          {canManage && " Use Add customer to create one."}
+        </p>
+      )}
+
+      {page !== null && page.total > 0 && (
+        <>
+          <div className="table-wrap">
+            <table className="table">
+              <thead>
+                <tr>
+                  <th scope="col">Name</th>
+                  <th scope="col">Phone number</th>
+                  <th scope="col">Status</th>
+                  <th scope="col">Added</th>
+                  <th scope="col">
+                    <span className="visually-hidden">Actions</span>
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {page.customers.map((record) => (
+                  <tr key={record.id} className={record.is_active ? undefined : "table__row--inactive"}>
+                    <td>{record.full_name}</td>
+                    <td>{record.phone}</td>
+                    <td>{record.is_active ? <span className="badge badge--ok">Active</span> : <span className="badge">Archived</span>}</td>
+                    <td>{formatDateTime(record.created_at)}</td>
+                    <td className="table__actions">
+                      <button
+                        type="button"
+                        className="button button--secondary button--small"
+                        onClick={() => openCustomer(record.id, record)}
+                      >
+                        Open
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+
+          <div className="pager">
+            <p className="muted" role="status">
+              {pending ? "Searching…" : `Showing ${first}-${last} of ${page.total}`}
+            </p>
+            <div className="button-row">
+              <button
+                type="button"
+                className="button button--secondary button--small button--icon"
+                disabled={page.offset === 0}
+                onClick={() => setOffset(Math.max(0, page.offset - PAGE_SIZE))}
+              >
+                <ChevronLeft aria-hidden="true" size={16} />
+                Previous
+              </button>
+              <button
+                type="button"
+                className="button button--secondary button--small button--icon"
+                disabled={last >= page.total}
+                onClick={() => setOffset(page.offset + PAGE_SIZE)}
+              >
+                Next
+                <ChevronRight aria-hidden="true" size={16} />
+              </button>
+            </div>
+          </div>
+        </>
+      )}
+    </>
+  );
+}

@@ -21,6 +21,7 @@ const FIELD_NAMES: Record<string, string> = {
   recovery_code: "Recovery code",
   temporary_password: "Temporary password",
   role: "Role",
+  phone: "Phone number",
 };
 
 /** Turn any error into a message plus optional bullet points. */
@@ -76,7 +77,7 @@ interface FieldProps {
   label: string;
   value: string;
   onChange: (value: string) => void;
-  type?: "text" | "password";
+  type?: "text" | "password" | "tel" | "search";
   autoComplete: string;
   hint?: string;
   autoFocus?: boolean;

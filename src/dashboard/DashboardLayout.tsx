@@ -2,6 +2,7 @@ import { LogOut } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import type { Employee, SessionInfo } from "../api/auth";
+import { CustomersPage } from "../screens/dashboard/customers/CustomersPage";
 import { EmployeesPage } from "../screens/dashboard/EmployeesPage";
 import { MyAccountPage } from "../screens/dashboard/MyAccountPage";
 import { OverviewPage } from "../screens/dashboard/OverviewPage";
@@ -43,6 +44,8 @@ export function DashboardLayout({ employee, session, versionLabel, refreshMe, on
     switch (current) {
       case "overview":
         return <OverviewPage employee={employee} sections={sections} onOpen={setCurrent} />;
+      case "customers":
+        return <CustomersPage currentEmployee={employee} refreshMe={refreshMe} />;
       case "employees":
         return <EmployeesPage currentEmployee={employee} refreshMe={refreshMe} />;
       case "account":
