@@ -33,6 +33,7 @@ _STATUS_CODES: dict[int, str] = {
     413: "payload_too_large",
     422: "validation_error",
     500: "internal_error",
+    503: "service_unavailable",
 }
 
 

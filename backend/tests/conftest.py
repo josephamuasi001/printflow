@@ -10,6 +10,8 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from backend.app.core.config import Settings
+from backend.app.db.session import Database
+from backend.app.db.startup import prepare_database
 from backend.app.main import create_app
 
 TEST_TOKEN = "0123456789abcdef" * 4  # 64 hex characters
@@ -24,8 +26,16 @@ def settings(tmp_path: Path) -> Settings:
 
 
 @pytest.fixture
-def app(settings: Settings) -> FastAPI:
-    return create_app(settings, token=TEST_TOKEN, port=TEST_PORT)
+def database(settings: Settings) -> Iterator[Database]:
+    """A real, migrated database in the test's temporary folder."""
+    ready = prepare_database(settings.database_path, settings.backup_dir, app_version="test")
+    yield ready.database
+    ready.database.close()
+
+
+@pytest.fixture
+def app(settings: Settings, database: Database) -> FastAPI:
+    return create_app(settings, token=TEST_TOKEN, port=TEST_PORT, database=database)
 
 
 @pytest.fixture

@@ -6,9 +6,13 @@ on stdout, HTTP over 127.0.0.1, shutdown when stdin closes.
 
 from __future__ import annotations
 
+import hashlib
+import io
 import json
+import logging
 import os
 import queue
+import sqlite3
 import subprocess
 import sys
 import threading
@@ -20,6 +24,7 @@ from pathlib import Path
 import pytest
 
 from backend.tests.conftest import TEST_TOKEN
+from backend.tests.db_helpers import raw_query
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 STARTUP_TIMEOUT = 30.0
@@ -89,6 +94,7 @@ def test_handshake_then_authenticated_request(backend) -> None:  # type: ignore[
     status, body = _get(port, "/api/v1/health", TEST_TOKEN)
     assert status == 200
     assert body["status"] == "ok"
+    assert body["database"] == "ok"
 
     status, body = _get(port, "/api/v1/health", None)
     assert status == 401
@@ -125,3 +131,121 @@ def test_bad_token_exits_with_config_error(tmp_path: Path, token_line: str) -> N
     assert process.returncode == 2
     assert stdout == ""
     assert "API token" in stderr
+
+
+# --- database startup through the real process (Phase 3) ---------------------
+
+
+def _run_once(data_dir: Path) -> int:
+    """Start the backend, wait for the handshake, then shut it down cleanly."""
+    process = _start_backend(data_dir)
+    try:
+        assert process.stdin is not None and process.stdout is not None
+        process.stdin.write(TEST_TOKEN + "\n")
+        process.stdin.flush()
+        line = _read_line_with_timeout(process.stdout, STARTUP_TIMEOUT)
+        assert line.startswith("PRINTFLOW_READY "), f"unexpected handshake: {line!r}"
+        process.stdin.close()
+        return process.wait(timeout=SHUTDOWN_TIMEOUT)
+    finally:
+        if process.poll() is None:
+            process.kill()
+            process.wait(timeout=SHUTDOWN_TIMEOUT)
+        for stream in (process.stdin, process.stdout, process.stderr):
+            if stream and not stream.closed:
+                stream.close()
+
+
+def _database_file(data_dir: Path) -> Path:
+    return data_dir / "data" / "printflow.db"
+
+
+def test_restart_keeps_installation_id_and_data(tmp_path: Path) -> None:
+    data_dir = tmp_path / "data"
+    assert _run_once(data_dir) == 0
+    db = _database_file(data_dir)
+    first_id = raw_query(db, "SELECT value FROM app_metadata WHERE key = 'installation_id'")
+
+    # Some data written between runs, the way a later phase's API would.
+    connection = sqlite3.connect(db)
+    connection.execute(
+        "INSERT INTO app_metadata (key, value, created_at, updated_at) VALUES ('test_note', 'kept', 'x', 'x')"
+    )
+    connection.commit()
+    connection.close()
+
+    assert _run_once(data_dir) == 0
+    assert raw_query(db, "SELECT value FROM app_metadata WHERE key = 'installation_id'") == first_id
+    assert raw_query(db, "SELECT value FROM app_metadata WHERE key = 'test_note'") == [("kept",)]
+    # Clean shutdown folded the WAL into the main file.
+    wal = Path(f"{db}-wal")
+    assert not wal.exists() or wal.stat().st_size == 0
+    assert not (data_dir / "backups" / "pre-migration").exists()  # nothing to migrate, no backup
+
+
+def _start_expecting_exit(data_dir: Path) -> tuple[int, str, str]:
+    process = _start_backend(data_dir)
+    stdout, stderr = process.communicate(TEST_TOKEN + "\n", timeout=STARTUP_TIMEOUT)
+    return process.returncode, stdout, stderr
+
+
+def test_junk_database_file_exits_6_untouched(tmp_path: Path) -> None:
+    data_dir = tmp_path / "data"
+    db = _database_file(data_dir)
+    db.parent.mkdir(parents=True)
+    db.write_bytes(b"not a database " * 400)
+    before = hashlib.sha256(db.read_bytes()).hexdigest()
+
+    code, stdout, stderr = _start_expecting_exit(data_dir)
+
+    assert code == 6
+    assert stdout == ""  # no handshake: Tauri never reports Ready
+    assert "Database startup failed (exit code 6)" in stderr
+    assert hashlib.sha256(db.read_bytes()).hexdigest() == before
+
+
+def test_newer_database_exits_6(tmp_path: Path) -> None:
+    data_dir = tmp_path / "data"
+    assert _run_once(data_dir) == 0
+    db = _database_file(data_dir)
+    connection = sqlite3.connect(db)
+    connection.execute("UPDATE alembic_version SET version_num = '9999'")
+    connection.commit()
+    connection.close()
+
+    code, stdout, stderr = _start_expecting_exit(data_dir)
+
+    assert code == 6
+    assert stdout == ""
+    assert "newer than this PrintFlow version" in stderr
+    assert raw_query(db, "SELECT version_num FROM alembic_version") == [("9999",)]
+
+
+@pytest.mark.parametrize("exit_code", [4, 5, 6])
+def test_main_returns_database_exit_codes_without_binding_a_port(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, exit_code: int
+) -> None:
+    """Exit codes 4 and 5 need failing migrations or backups, which the real
+    process cannot be made to produce without test hooks in production code.
+    So this runs main() in-process with prepare_database replaced."""
+    from backend.app import __main__ as entry
+    from backend.app.db.startup import DatabaseStartupError
+
+    monkeypatch.setenv("PRINTFLOW_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setattr(entry.sys, "stdin", io.StringIO(TEST_TOKEN + "\n"))
+
+    def failing_prepare(*_args: object, **_kwargs: object) -> None:
+        raise DatabaseStartupError(exit_code, "simulated")
+
+    def must_not_bind() -> None:
+        raise AssertionError("socket bound despite database failure")
+
+    monkeypatch.setattr(entry, "prepare_database", failing_prepare)
+    monkeypatch.setattr(entry, "bind_loopback_socket", must_not_bind)
+    try:
+        assert entry.main() == exit_code
+    finally:
+        root = logging.getLogger()
+        for handler in list(root.handlers):
+            root.removeHandler(handler)
+            handler.close()
