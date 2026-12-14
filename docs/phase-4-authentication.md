@@ -31,13 +31,18 @@ in the backend checks role names.
 | `audit.view` | ✔ | | |
 | `customers.view`, `customers.manage` | ✔ | ✔ | |
 | `orders.manage` | ✔ | ✔ | |
+| `orders.view_all`, `orders.cancel` *(Phase 5)* | ✔ | ✔ | |
 | `payments.record`, `receipts.issue` | ✔ | ✔ | |
 | `orders.view` | ✔ | ✔ | ✔ |
+| `orders.update_status` *(Phase 5)* | ✔ | ✔ | ✔ |
 | `documents.manage` | ✔ | | ✔ |
 | `print_queue.manage`, `printing.run` | ✔ | | ✔ |
 
 Permissions for later phases are declared now so the whole map can be
-reviewed at once. Which orders an operator may see is a Phase 5 decision.
+reviewed at once. Phase 5 added `orders.view_all`, `orders.update_status` and
+`orders.cancel`; what they allow is explained in
+[phase-5-customers-orders.md](phase-5-customers-orders.md). Operators see open
+orders only, and customer names without phone numbers.
 
 **A role change applies immediately.** Permissions are read from the
 database on every request, so a demoted employee loses access on their very
@@ -70,6 +75,7 @@ or a rule different from this table:
 | `POST /api/v1/auth/password` | signed in (allowed while a password change is pending) |
 | `GET/POST /api/v1/employees`, `PATCH /api/v1/employees/{id}` | `employees.manage` |
 | `POST /api/v1/employees/{id}/reset-password`, `/deactivate`, `/reactivate`, `/unlock` | `employees.manage` |
+| Customer and order routes (Phase 5) | see [phase-5-customers-orders.md](phase-5-customers-orders.md), section 4 |
 
 "Public" means no employee session is needed; the API token is still
 required (except for `/health`).

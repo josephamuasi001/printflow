@@ -1,4 +1,4 @@
-import { ArrowLeft } from "lucide-react";
+import { ArrowLeft, ChevronLeft, ChevronRight, ClipboardPlus } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import {
@@ -8,8 +8,10 @@ import {
   type CustomerRecord,
   type SamePhoneCustomer,
 } from "../../../api/customers";
+import { listCustomerOrders, PAGE_SIZE, type OrderPage } from "../../../api/orders";
 import { FormError, Notice, type ErrorView } from "../../../components/Form";
-import { formatDateTime } from "../../../utils/format";
+import { copiesLabel, formatDate, formatDateTime, plural } from "../../../utils/format";
+import { OrderBadges } from "../orders/OrderStatusBadge";
 import { CustomerForm } from "./CustomerForm";
 
 interface Props {
@@ -24,6 +26,12 @@ interface Props {
   canManage: boolean;
   explain: (error: unknown) => ErrorView;
   onOpenCustomer: (id: string) => void;
+  /** orders.view_all: list this customer's orders (all statuses). */
+  canViewOrders: boolean;
+  /** orders.manage: start a new order for this customer. */
+  canCreateOrders: boolean;
+  onOpenOrder: (orderId: string) => void;
+  onNewOrder: (customer: CustomerRecord) => void;
   /** The customer changed: the list should reload when shown again. */
   onChanged: () => void;
   onBack: () => void;
@@ -38,6 +46,10 @@ export function CustomerDetail({
   canManage,
   explain,
   onOpenCustomer,
+  canViewOrders,
+  canCreateOrders,
+  onOpenOrder,
+  onNewOrder,
   onChanged,
   onBack,
 }: Props) {
@@ -116,8 +128,15 @@ export function CustomerDetail({
             </>
           )}
         </dl>
-        <p className="muted">This customer's orders will be listed here once the order screens are added.</p>
+        {canCreateOrders && record.is_active && (
+          <button type="button" className="button button--icon" onClick={() => onNewOrder(record)}>
+            <ClipboardPlus aria-hidden="true" size={16} />
+            New order for this customer
+          </button>
+        )}
       </section>
+
+      {canViewOrders && <CustomerOrders customerId={record.id} explain={explain} onOpenOrder={onOpenOrder} />}
 
       {canManage && record.is_active && (
         <section className="panel narrow">
@@ -222,6 +241,103 @@ function ArchivePanel({ record, explain, onUpdated }: ArchiveProps) {
       )}
 
       <FormError error={error} />
+    </section>
+  );
+}
+
+/** The customer's orders, newest first, every status. */
+function CustomerOrders({
+  customerId,
+  explain,
+  onOpenOrder,
+}: {
+  customerId: string;
+  explain: (error: unknown) => ErrorView;
+  onOpenOrder: (orderId: string) => void;
+}) {
+  const [offset, setOffset] = useState(0);
+  const [page, setPage] = useState<OrderPage | null>(null);
+  const [error, setError] = useState<ErrorView | null>(null);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    listCustomerOrders(customerId, offset, controller.signal).then(
+      (result) => {
+        setPage(result);
+        setError(null);
+      },
+      (caught: unknown) => {
+        if (caught instanceof DOMException && caught.name === "AbortError") return;
+        setError(explain(caught));
+      },
+    );
+    return () => controller.abort();
+  }, [customerId, offset, explain]);
+
+  const last = page ? page.offset + page.orders.length : 0;
+  return (
+    <section className="panel">
+      <h2>Orders</h2>
+      <FormError error={error} />
+      {page === null && !error && <p className="muted">Loading orders…</p>}
+      {page !== null && page.total === 0 && <p className="muted">No orders yet.</p>}
+      {page !== null && page.total > 0 && (
+        <>
+          <div className="table-wrap">
+            <table className="table">
+              <thead>
+                <tr>
+                  <th scope="col">Order number</th>
+                  <th scope="col">Status</th>
+                  <th scope="col">Work</th>
+                  <th scope="col">Collection</th>
+                  <th scope="col">Received</th>
+                  <th scope="col">
+                    <span className="visually-hidden">Actions</span>
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {page.orders.map((order) => (
+                  <tr key={order.id}>
+                    <td className="order-number">{order.order_number}</td>
+                    <td>
+                      <OrderBadges status={order.status} label={order.status_label} isUrgent={order.is_urgent} dueDate={order.due_date} />
+                    </td>
+                    <td>
+                      {plural(order.line_count, "line")}, {copiesLabel(order.total_copies)}
+                    </td>
+                    <td>{formatDate(order.due_date)}</td>
+                    <td>{formatDateTime(order.created_at)}</td>
+                    <td className="table__actions">
+                      <button type="button" className="button button--secondary button--small" onClick={() => onOpenOrder(order.id)}>
+                        Open
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          {page.total > PAGE_SIZE && (
+            <div className="pager">
+              <p className="muted">
+                Showing {page.offset + 1}-{last} of {page.total}
+              </p>
+              <div className="button-row">
+                <button type="button" className="button button--secondary button--small button--icon" disabled={page.offset === 0} onClick={() => setOffset(Math.max(0, page.offset - PAGE_SIZE))}>
+                  <ChevronLeft aria-hidden="true" size={16} />
+                  Previous
+                </button>
+                <button type="button" className="button button--secondary button--small button--icon" disabled={last >= page.total} onClick={() => setOffset(page.offset + PAGE_SIZE)}>
+                  Next
+                  <ChevronRight aria-hidden="true" size={16} />
+                </button>
+              </div>
+            </div>
+          )}
+        </>
+      )}
     </section>
   );
 }

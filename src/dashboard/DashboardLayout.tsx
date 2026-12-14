@@ -2,7 +2,9 @@ import { LogOut } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import type { Employee, SessionInfo } from "../api/auth";
+import type { CustomerRecord } from "../api/customers";
 import { CustomersPage } from "../screens/dashboard/customers/CustomersPage";
+import { OrdersPage, type OrdersRequest } from "../screens/dashboard/orders/OrdersPage";
 import { EmployeesPage } from "../screens/dashboard/EmployeesPage";
 import { MyAccountPage } from "../screens/dashboard/MyAccountPage";
 import { OverviewPage } from "../screens/dashboard/OverviewPage";
@@ -29,6 +31,18 @@ const GROUP_ORDER: SectionGroup[] = ["work", "admin", "personal"];
  */
 export function DashboardLayout({ employee, session, versionLabel, refreshMe, onSignOut }: Props) {
   const [current, setCurrent] = useState<SectionId>("overview");
+  // Opening a section (again) starts it fresh; another section can ask it to
+  // start on a particular order or customer.
+  const [visit, setVisit] = useState(0);
+  const [ordersRequest, setOrdersRequest] = useState<OrdersRequest | null>(null);
+  const [customerToOpen, setCustomerToOpen] = useState<string | null>(null);
+
+  function open(id: SectionId, request: { orders?: OrdersRequest; customerId?: string } = {}) {
+    setOrdersRequest(request.orders ?? null);
+    setCustomerToOpen(request.customerId ?? null);
+    setCurrent(id);
+    setVisit((count) => count + 1);
+  }
   const sections = visibleSections(employee);
 
   // If the employee's permissions shrink while a section is open (an admin
@@ -43,9 +57,30 @@ export function DashboardLayout({ employee, session, versionLabel, refreshMe, on
     if (!allowed) return null;
     switch (current) {
       case "overview":
-        return <OverviewPage employee={employee} sections={sections} onOpen={setCurrent} />;
+        return <OverviewPage employee={employee} sections={sections} onOpen={(id) => open(id)} />;
       case "customers":
-        return <CustomersPage currentEmployee={employee} refreshMe={refreshMe} />;
+        return (
+          <CustomersPage
+            key={visit}
+            currentEmployee={employee}
+            refreshMe={refreshMe}
+            initialCustomerId={customerToOpen}
+            onOpenOrder={(orderId) => open("orders", { orders: { kind: "open", orderId } })}
+            onNewOrder={(customer: CustomerRecord) =>
+              open("orders", { orders: { kind: "new", customer: { id: customer.id, full_name: customer.full_name, phone: customer.phone } } })
+            }
+          />
+        );
+      case "orders":
+        return (
+          <OrdersPage
+            key={visit}
+            currentEmployee={employee}
+            refreshMe={refreshMe}
+            request={ordersRequest}
+            onOpenCustomer={(customerId) => open("customers", { customerId })}
+          />
+        );
       case "employees":
         return <EmployeesPage currentEmployee={employee} refreshMe={refreshMe} />;
       case "account":
@@ -76,7 +111,7 @@ export function DashboardLayout({ employee, session, versionLabel, refreshMe, on
                           type="button"
                           className={active ? "sidebar__link sidebar__link--active" : "sidebar__link"}
                           aria-current={active ? "page" : undefined}
-                          onClick={() => setCurrent(section.id)}
+                          onClick={() => open(section.id)}
                         >
                           <Icon aria-hidden="true" size={18} />
                           <span>{section.label}</span>

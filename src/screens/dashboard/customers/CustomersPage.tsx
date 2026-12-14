@@ -19,6 +19,10 @@ import { CustomerForm } from "./CustomerForm";
 interface Props {
   currentEmployee: Employee;
   refreshMe: () => Promise<void>;
+  /** Open this customer first (asked for from an order). */
+  initialCustomerId?: string | null;
+  onOpenOrder: (orderId: string) => void;
+  onNewOrder: (customer: CustomerRecord) => void;
 }
 
 type View =
@@ -34,9 +38,11 @@ const SEARCH_DELAY_MS = 300;
  * to /api/v1/customers, where the backend checks the permission and the
  * rules; this screen explains the answers.
  */
-export function CustomersPage({ currentEmployee, refreshMe }: Props) {
+export function CustomersPage({ currentEmployee, refreshMe, initialCustomerId = null, onOpenOrder, onNewOrder }: Props) {
   const canManage = currentEmployee.permissions.includes("customers.manage");
-  const [view, setView] = useState<View>({ kind: "list" });
+  const canViewOrders = currentEmployee.permissions.includes("orders.view_all");
+  const canCreateOrders = currentEmployee.permissions.includes("orders.manage");
+  const [view, setView] = useState<View>(() => (initialCustomerId ? { kind: "detail", id: initialCustomerId } : { kind: "list" }));
 
   // The list keeps its search, page and options while a customer is open.
   const [query, setQuery] = useState("");
@@ -124,6 +130,10 @@ export function CustomersPage({ currentEmployee, refreshMe }: Props) {
         canManage={canManage}
         explain={explain}
         onOpenCustomer={(id) => openCustomer(id)}
+        canViewOrders={canViewOrders}
+        canCreateOrders={canCreateOrders}
+        onOpenOrder={onOpenOrder}
+        onNewOrder={onNewOrder}
         onChanged={reload}
         onBack={() => setView({ kind: "list" })}
       />

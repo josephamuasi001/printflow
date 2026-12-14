@@ -22,6 +22,16 @@ const FIELD_NAMES: Record<string, string> = {
   temporary_password: "Temporary password",
   role: "Role",
   phone: "Phone number",
+  description: "Description",
+  copies: "Copies",
+  colour_mode: "Colour",
+  notes: "Notes",
+  due_date: "Collection date",
+  walk_in_name: "Walk-in name",
+  customer_notes: "Customer notes",
+  reason: "Reason",
+  code: "Shop code",
+  version: "Version",
 };
 
 /** Turn any error into a message plus optional bullet points. */
