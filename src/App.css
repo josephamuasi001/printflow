@@ -1,116 +1,143 @@
-.logo.vite:hover {
-  filter: drop-shadow(0 0 2em #747bff);
-}
+/* PrintFlow base styles. System fonts only: no external font services
+   (offline-first). No inline styles anywhere: the CSP blocks them. */
 
-.logo.react:hover {
-  filter: drop-shadow(0 0 2em #61dafb);
-}
 :root {
-  font-family: Inter, Avenir, Helvetica, Arial, sans-serif;
+  --color-bg: #f5f6f8;
+  --color-surface: #ffffff;
+  --color-text: #1b1f24;
+  --color-muted: #5b6470;
+  --color-border: #d9dde3;
+  --color-primary: #2257d6;
+  --color-primary-hover: #1a46b0;
+  --color-ok: #1f8f4e;
+  --color-warn: #c98a00;
+  --color-error: #c0392b;
+  --color-error-bg: #fdf1f0;
+  --radius: 8px;
+
+  font-family: "Segoe UI", system-ui, -apple-system, Arial, sans-serif;
   font-size: 16px;
-  line-height: 24px;
-  font-weight: 400;
-
-  color: #0f0f0f;
-  background-color: #f6f6f6;
-
-  font-synthesis: none;
-  text-rendering: optimizeLegibility;
+  line-height: 1.5;
+  color: var(--color-text);
+  background-color: var(--color-bg);
   -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
-  -webkit-text-size-adjust: 100%;
-}
-
-.container {
-  margin: 0;
-  padding-top: 10vh;
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  text-align: center;
-}
-
-.logo {
-  height: 6em;
-  padding: 1.5em;
-  will-change: filter;
-  transition: 0.75s;
-}
-
-.logo.tauri:hover {
-  filter: drop-shadow(0 0 2em #24c8db);
-}
-
-.row {
-  display: flex;
-  justify-content: center;
-}
-
-a {
-  font-weight: 500;
-  color: #646cff;
-  text-decoration: inherit;
-}
-
-a:hover {
-  color: #535bf2;
-}
-
-h1 {
-  text-align: center;
-}
-
-input,
-button {
-  border-radius: 8px;
-  border: 1px solid transparent;
-  padding: 0.6em 1.2em;
-  font-size: 1em;
-  font-weight: 500;
-  font-family: inherit;
-  color: #0f0f0f;
-  background-color: #ffffff;
-  transition: border-color 0.25s;
-  box-shadow: 0 2px 2px rgba(0, 0, 0, 0.2);
-}
-
-button {
-  cursor: pointer;
-}
-
-button:hover {
-  border-color: #396cd8;
-}
-button:active {
-  border-color: #396cd8;
-  background-color: #e8e8e8;
-}
-
-input,
-button {
-  outline: none;
-}
-
-#greet-input {
-  margin-right: 5px;
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
-    color: #f6f6f6;
-    background-color: #2f2f2f;
+    --color-bg: #16191d;
+    --color-surface: #1f2328;
+    --color-text: #e8eaed;
+    --color-muted: #9aa3ad;
+    --color-border: #343a42;
+    --color-primary: #5b8cff;
+    --color-primary-hover: #7aa2ff;
+    --color-error-bg: #2b1d1c;
   }
+}
 
-  a:hover {
-    color: #24c8db;
-  }
+* {
+  box-sizing: border-box;
+}
 
-  input,
-  button {
-    color: #ffffff;
-    background-color: #0f0f0f98;
+body {
+  margin: 0;
+}
+
+.app {
+  max-width: 640px;
+  margin: 0 auto;
+  padding: 48px 24px;
+}
+
+.app__header h1 {
+  margin: 0 0 24px;
+  font-size: 1.75rem;
+}
+
+/* --- Backend status card ------------------------------------------------ */
+
+.status-card {
+  display: flex;
+  gap: 16px;
+  align-items: flex-start;
+  padding: 20px;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+}
+
+.status-card--error {
+  background: var(--color-error-bg);
+  border-color: var(--color-error);
+}
+
+.status-card h2 {
+  margin: 0 0 4px;
+  font-size: 1.1rem;
+}
+
+.status-card p {
+  margin: 0 0 8px;
+  color: var(--color-muted);
+}
+
+.status-card__hint code {
+  word-break: break-all;
+}
+
+.status-dot {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  margin-top: 6px;
+  border-radius: 50%;
+}
+
+.status-dot--ok {
+  background: var(--color-ok);
+}
+
+.status-dot--error {
+  background: var(--color-error);
+}
+
+.status-dot--starting {
+  background: var(--color-warn);
+  animation: pulse 1.2s ease-in-out infinite;
+}
+
+@keyframes pulse {
+  50% {
+    opacity: 0.3;
   }
-  button:active {
-    background-color: #0f0f0f69;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .status-dot--starting {
+    animation: none;
   }
+}
+
+/* --- Buttons ------------------------------------------------------------- */
+
+.button {
+  margin-top: 8px;
+  padding: 8px 18px;
+  font: inherit;
+  font-weight: 600;
+  color: #ffffff;
+  background: var(--color-primary);
+  border: none;
+  border-radius: var(--radius);
+  cursor: pointer;
+}
+
+.button:hover {
+  background: var(--color-primary-hover);
+}
+
+.button:focus-visible {
+  outline: 3px solid var(--color-primary);
+  outline-offset: 2px;
 }
