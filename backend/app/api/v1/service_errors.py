@@ -12,6 +12,7 @@ from contextlib import contextmanager
 from backend.app.auth.passwords import HashingBusyError
 from backend.app.core.errors import ApiError
 from backend.app.services import auth as auth_service
+from backend.app.services import customers as customer_service
 from backend.app.services import employees as employee_service
 
 
@@ -62,4 +63,15 @@ def translate_service_errors() -> Iterator[None]:
     except employee_service.InvalidRoleError as error:
         raise ApiError(422, str(error), code="invalid_role") from None
     except employee_service.NotPermittedError:
+        raise ApiError(403, "You do not have permission to do this.", code="forbidden") from None
+    # --- customers ---
+    except customer_service.CustomerNotFoundError:
+        raise ApiError(404, "Customer not found.", code="not_found") from None
+    except customer_service.InvalidPhoneError as error:
+        raise ApiError(422, str(error), code="invalid_phone") from None
+    except customer_service.CustomerArchivedError:
+        raise ApiError(
+            409, "This customer is archived. Restore the customer before editing.", code="customer_archived"
+        ) from None
+    except customer_service.NotPermittedError:
         raise ApiError(403, "You do not have permission to do this.", code="forbidden") from None

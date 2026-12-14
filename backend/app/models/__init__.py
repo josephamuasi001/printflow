@@ -7,6 +7,7 @@ Base.metadata. Alembic compares that metadata with the migrations
 
 from backend.app.models.app_metadata import PROTECTION_TRIGGERS, AppMetadata
 from backend.app.models.audit_log import AUDIT_LOG_TRIGGERS, AuditLog
+from backend.app.models.customer import Customer
 from backend.app.models.employee import Employee
 from backend.app.models.employee_session import EmployeeSession
 
@@ -18,4 +19,4 @@ PROTECTED_TABLE_TRIGGERS: dict[str, frozenset[str]] = {
     "audit_log": AUDIT_LOG_TRIGGERS,
 }
 
-__all__ = ["PROTECTED_TABLE_TRIGGERS", "AppMetadata", "AuditLog", "Employee", "EmployeeSession"]
+__all__ = ["PROTECTED_TABLE_TRIGGERS", "AppMetadata", "AuditLog", "Customer", "Employee", "EmployeeSession"]

@@ -106,4 +106,9 @@ def setup_logging(log_dir: Path, level: str, secrets: list[str]) -> Path:
     # PRINTFLOW_LOG_LEVEL is.
     for name in ("sqlalchemy.engine", "sqlalchemy.pool", "sqlalchemy.orm"):
         logging.getLogger(name).setLevel(logging.WARNING)
+    # httpx/httpcore log every request's full URL, query string included (e.g.
+    # a customer search by phone number) at INFO/DEBUG. PrintFlow makes no
+    # outgoing HTTP requests today; this keeps it that way if one is added.
+    for name in ("httpx", "httpcore"):
+        logging.getLogger(name).setLevel(logging.WARNING)
     return log_file

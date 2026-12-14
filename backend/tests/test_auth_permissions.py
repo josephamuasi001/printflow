@@ -62,7 +62,7 @@ def test_every_route_has_exactly_one_access_marker(settings: Settings) -> None:
     for methods, path, dependant in routes:
         rules = _rules(dependant)
         assert len(rules) == 1, f"{sorted(methods)} {path} has {len(rules)} access markers"
-    assert len(routes) == 17  # 2 health, 8 auth, 7 employee-management routes
+    assert len(routes) == 23  # 2 health, 8 auth, 7 employee-management, 6 customer routes
 
 
 def test_marker_check_detects_unmarked_and_double_marked_routes(settings: Settings) -> None:
@@ -99,6 +99,8 @@ def test_route_access_table(settings: Settings) -> None:
     public = AccessRule("public")
     signed_in_any = AccessRule("authenticated", allow_password_change_pending=True)
     manage = AccessRule("permission", permission=Permission.EMPLOYEES_MANAGE)
+    customers_view = AccessRule("permission", permission=Permission.CUSTOMERS_VIEW)
+    customers_manage = AccessRule("permission", permission=Permission.CUSTOMERS_MANAGE)
     assert table == {
         ("GET", "/health"): public,
         ("GET", "/api/v1/health"): public,
@@ -117,6 +119,12 @@ def test_route_access_table(settings: Settings) -> None:
         ("POST", "/api/v1/employees/{employee_id}/deactivate"): manage,
         ("POST", "/api/v1/employees/{employee_id}/reactivate"): manage,
         ("POST", "/api/v1/employees/{employee_id}/unlock"): manage,
+        ("GET", "/api/v1/customers"): customers_view,
+        ("POST", "/api/v1/customers"): customers_manage,
+        ("GET", "/api/v1/customers/{customer_id}"): customers_view,
+        ("PATCH", "/api/v1/customers/{customer_id}"): customers_manage,
+        ("POST", "/api/v1/customers/{customer_id}/archive"): customers_manage,
+        ("POST", "/api/v1/customers/{customer_id}/unarchive"): customers_manage,
     }
 
 
