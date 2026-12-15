@@ -8,8 +8,8 @@ customer upload portal on the shop's Wi-Fi.
 |---|---|---|
 | M1 | Document core (backend): migration `0007`, storage, streaming upload, content checks in a separate process, integrity check, permissions, audit, dependency clean-up | (this commit) |
 | M2 | Preparation: background queue, images and text to PDF, previews, migration `0008` | (this commit) |
-| M3 | Portal backend | – |
-| M4 | Customer portal pages | – |
+| M3 | Portal backend: migration `0009`, portal listener, customer API, staff review API | committed |
+| M4 | Customer portal pages | (this commit) |
 | M5 | Staff screens and this document's final version | – |
 
 **Nothing is ever printed automatically.** Printing is Phase 8 and only ever
@@ -349,7 +349,53 @@ tokens.
 **Dependency**: `segno` 1.6.6 (BSD, pure Python, no dependencies) draws the
 QR code (approved by the owner).
 
-## 11. Known limitations and open decisions
+## 11. Customer portal pages (M4)
+
+Owner's decisions: plain HTML, CSS and JavaScript served by the portal
+app (no React, no build step, no new dependency, nothing from the
+internet); the header shows "Faya Consult" only; English only.
+
+Files: `backend/app/portal/static/` — `portal.html` (upload page),
+`track.html` (tracking page), `portal.css`, `common.js`, `portal.js`,
+`track.js`.
+
+| Address                   | Page |
+|---------------------------|------|
+| `/p/{key}/`               | Upload page (from the QR code). Wrong key or portal off: not found. |
+| `/p/{key}/#<token>`       | The same page, continuing a draft (survives a page reload). |
+| `/t/#<token>`             | Tracking page; bookmark it. Refreshes every minute. |
+| `/static/{file}`          | Only the four files above (a fixed list); nothing else on disk is reachable. |
+
+The upload page has four steps: details (name, phone), files (upload with
+progress, then service, options, sides, copies, pages when unknown,
+size in metres for banners, quantity for per-unit services, extras and a
+note per file), the estimate (from the server, always "not final", with
+unpriced files explained), and send. After sending it moves to the
+tracking page, which shows the reference, status, sent time, number of
+files, the estimate and, once accepted, the order number and order
+status, plus the shop's message if the request was not accepted. No file
+names, phone or payment status.
+
+Security:
+- Pages get their own CSP: `script-src 'self'`, `style-src 'self'`,
+  `connect-src 'self'`, no inline code, `form-action 'none'`,
+  `frame-ancestors 'none'`. API responses keep the deny-all CSP.
+- Server data is inserted with `textContent` only (a test checks that no
+  `innerHTML` is used).
+- Nothing is stored in the browser. The token stays in the `#fragment`
+  (never sent to the server, so never logged) and goes to the API in the
+  `X-Portal-Token` header.
+- Sizes typed in metres are turned into whole millimetres without
+  floating point; the page never calculates money.
+
+Testing: automated tests check that the pages and files are served, the
+CSP headers, the absence of inline code, and that wrong keys, unknown
+files and a switched-off portal get "not found"; the scripts pass a syntax
+check (`node --check`). The pages have **not yet been run in a browser**:
+headless Edge does not work in the development environment. Check them on
+a phone once M5 adds the staff screens that turn the portal on.
+
+## 12. Known limitations and open decisions
 
 - **Open decisions:**
   - **Retention:** how long originals are kept. Removal keeps the file.
@@ -361,8 +407,10 @@ QR code (approved by the owner).
   on that Wi-Fi who sees the traffic could read uploads. The hourly limit
   counts network addresses, which a determined person can change. Windows
   Defender Firewall asks once to allow PrintFlow on private networks when
-  the portal first starts. There are no customer pages yet (M4); the
-  limits are constants until a settings screen exists.
+  the portal first starts. The limits are constants until a settings
+  screen exists.
+- **Portal pages (M4)**: not yet tried in a real browser (see section 11).
+  The page files must be included when the app is packaged (Phase 11).
 - **PowerPoint 97-2003 macros** are stored inside the main stream and are
   not detected; PowerPoint does not run macros automatically when a file
   opens. **DDE fields** in Word files are not scanned; Office has disabled
