@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>Faya Consult – Send your files</title>
+  <link rel="stylesheet" href="/static/portal.css">
+  <script src="/static/common.js" defer></script>
+  <script src="/static/portal.js" defer></script>
+</head>
+<body>
+  <header class="top"><h1>Faya Consult</h1><p>Send your files for printing</p></header>
+  <main>
+    <p id="message" class="message" role="alert" hidden></p>
+
+    <section id="start" hidden>
+      <h2>1. Your details</h2>
+      <p class="hint">Staff use these to find your request at the counter.</p>
+      <form id="start-form" novalidate>
+        <label for="full-name">Full name</label>
+        <input id="full-name" name="full_name" autocomplete="name" maxlength="100" required>
+        <label for="phone">Phone number</label>
+        <input id="phone" name="phone" type="tel" autocomplete="tel" maxlength="30" required>
+        <button type="submit">Continue</button>
+      </form>
+    </section>
+
+    <section id="draft" hidden>
+      <p class="ref">Request <strong id="reference"></strong> · <span id="expires"></span></p>
+      <h2>2. Your files</h2>
+      <p class="hint" id="limits"></p>
+      <label class="file-pick" for="file-input">Add files</label>
+      <input id="file-input" type="file" multiple hidden>
+      <p id="progress" class="progress" hidden></p>
+      <ol id="files" class="files"></ol>
+
+      <h2>3. Estimate</h2>
+      <p id="estimate" class="estimate"></p>
+      <p class="hint">This is an estimate only. Staff check every request and confirm the final price at the counter.</p>
+
+      <h2>4. Send</h2>
+      <label for="send-message">Message for the shop (optional)</label>
+      <textarea id="send-message" maxlength="500" rows="3"></textarea>
+      <button id="send" type="button">Send to Faya Consult</button>
+    </section>
+
+    <section id="closed" hidden>
+      <h2>Uploads are not available</h2>
+      <p>Please ask at the counter.</p>
+    </section>
+  </main>
+  <template id="file-template">
+    <li class="file">
+      <p class="file-head"><strong class="file-name"></strong> <span class="file-facts"></span></p>
+      <label>Service<select class="service"></select></label>
+      <div class="options"></div>
+      <div class="sides-row" hidden><label>Sides<select class="sides"><option value="single">Single-sided</option><option value="double">Double-sided</option></select></label></div>
+      <div class="pages-row" hidden><label>Pages in this file<input class="pages" type="number" min="1" max="10000" inputmode="numeric"></label></div>
+      <div class="size-row" hidden><label>Width (m)<input class="width" inputmode="decimal"></label><label>Height (m)<input class="height" inputmode="decimal"></label></div>
+      <div class="quantity-row" hidden><label><span class="quantity-label">Quantity</span><input class="quantity" inputmode="decimal"></label></div>
+      <div class="copies-row"><label>Copies<input class="copies" type="number" min="1" max="10000" value="1" inputmode="numeric"></label></div>
+      <div class="addons"></div>
+      <label>Note about this file (optional)<input class="note" maxlength="500"></label>
+      <p class="file-estimate"></p>
+      <div class="file-actions"><button type="button" class="save">Save choices</button><button type="button" class="remove secondary">Remove</button></div>
+    </li>
+  </template>
+</body>
+</html>
