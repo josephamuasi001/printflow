@@ -7,7 +7,7 @@ customer upload portal on the shop's Wi-Fi.
 | Milestone | Content | Commit |
 |---|---|---|
 | M1 | Document core (backend): migration `0007`, storage, streaming upload, content checks in a separate process, integrity check, permissions, audit, dependency clean-up | (this commit) |
-| M2 | Preparation: images and text to PDF, previews | – |
+| M2 | Preparation: background queue, images and text to PDF, previews, migration `0008` | (this commit) |
 | M3 | Portal backend | – |
 | M4 | Customer portal pages | – |
 | M5 | Staff screens and this document's final version | – |
@@ -37,7 +37,7 @@ by staff action.
 | `ready` | Can be used as it is | PDF |
 | `pending_conversion` | PrintFlow will make the PDF itself (M2) | JPG, PNG, TXT |
 | `needs_preparation` | Staff prepare the PDF | DOC, DOCX, XLS, XLSX, PPT, PPTX, RTF |
-| `conversion_failed` | Reserved for M2 | – |
+| `conversion_failed` | Automatic preparation failed; staff can retry | JPG, PNG, TXT |
 
 ## 2. Where files are stored
 
@@ -216,7 +216,51 @@ pip install --no-deps -r requirements.txt
 `requirements.txt` pins every package, including indirect ones. `pip check`
 now reports PyMuPDF's five unused requirements as missing; that is expected.
 
-## 9. Known limitations and open decisions
+## 9. Preparation (M2)
+
+- **Queue:** one background thread, one document at a time, oldest first.
+  It starts with the backend and is woken by each upload. Waiting work is
+  picked up again after a restart.
+- **Per document:**
+  1. The original is verified first; a changed original is never converted.
+  2. Conversion runs in the separate checking process (`checker.py
+     --prepare`), with a **180-second** limit, in a private `work\` folder.
+     That folder is emptied at start-up.
+  3. The results are moved into place, and the row is updated and audited.
+- **Output:**
+  - JPG/PNG become one A4 page, oriented to match the image, scaled to fit
+    10 mm margins. JPEG data is embedded unchanged.
+  - TXT becomes Courier 10 pt on A4 with 15 mm margins. Long lines wrap and
+    a form feed starts a new page.
+  - PDFs are used as they are. Their print file is the original.
+  - These layouts are technical defaults. The paper actually used is chosen
+    when printing (Phase 8).
+- **Storage:** prepared PDFs are kept in `prepared\ab\<id>.pdf`, read-only
+  and separate from originals, with their own SHA-256 and size. PNG previews
+  of the first **20** pages (long side 1000 px) are kept in
+  `previews\ab\<id>\<n>.png`.
+- **Migration `0008`:**
+  - adds `prepared_key`, `prepared_sha256`, `prepared_size_bytes`,
+    `prepared_at`, `preview_pages` and `preparation_error` (`ADD COLUMN`
+    only);
+  - replaces `trg_documents_facts_fixed` with a version under which a
+    recorded prepared PDF can never be swapped.
+- **API:**
+  - `GET /documents/{id}/prepared` (`documents.view`): the print file,
+    verified and audited;
+  - `GET /documents/{id}/previews/{n}` (`documents.view`): a PNG, served
+    only after the file it shows is verified;
+  - `POST /documents/{id}/prepare` (`documents.manage`): retry a failed
+    preparation.
+  - New error code: `not_prepared`.
+- **Audit:** `document.prepared`, `document.preparation_failed`,
+  `document.preparation_retried`, and `document.downloaded` with
+  `{"file": "prepared"}`.
+- **Failures** are recorded once (status `conversion_failed` and an error
+  code). They are never retried in a loop. For a PDF, a preview failure
+  leaves it `ready`.
+
+## 10. Known limitations and open decisions
 
 - **Open decisions:**
   - **Retention:** how long originals are kept. Removal keeps the file.
@@ -231,6 +275,11 @@ now reports PyMuPDF's five unused requirements as missing; that is expected.
 - A file left in `originals` without a database row is possible only if
   the computer stops between the rename and the commit. It is harmless and
   can be found by a later clean-up.
+- Text files are set in the built-in Courier font, which covers Latin
+  characters only; other scripts print as "?".
+- Office and RTF files get no previews (there is no converter).
+- On shutdown a running conversion is abandoned and done again at the next
+  start.
 - The checking process has a time limit but no memory limit. Images are
   capped by size before decoding.
 - The packaged app (Phase 11) starts the checker as
