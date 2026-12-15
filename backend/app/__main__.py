@@ -42,6 +42,8 @@ from backend.app.core.logging_config import setup_logging
 from backend.app.core.security import is_valid_token_format
 from backend.app.db.startup import DatabaseStartupError, prepare_database
 from backend.app.main import create_app
+from backend.app.services.documents.checker import CHECK_FILE_FLAG
+from backend.app.services.documents.storage import clean_incoming
 
 HANDSHAKE_PREFIX = "PRINTFLOW_READY"
 GRACEFUL_SHUTDOWN_SECONDS = 5
@@ -125,6 +127,14 @@ def main() -> int:
         return EXIT_UNEXPECTED
     database = ready.database
 
+    # Uploads that were still arriving when PrintFlow last stopped.
+    try:
+        clean_incoming(settings.documents_dir)
+    except OSError:
+        logger.exception("Could not prepare the documents folder")
+        database.close()
+        return EXIT_CONFIG
+
     try:
         sock = bind_loopback_socket()
     except OSError:
@@ -162,4 +172,11 @@ def main() -> int:
 
 
 if __name__ == "__main__":
+    if len(sys.argv) > 1 and sys.argv[1] == CHECK_FILE_FLAG:
+        # The packaged app checks uploaded files by starting itself again in
+        # this mode (backend/app/services/documents/isolation.py). In
+        # development the checker module is started directly instead.
+        from backend.app.services.documents.checker import main as check_file
+
+        sys.exit(check_file(sys.argv[2:]))
     sys.exit(main())

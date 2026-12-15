@@ -84,6 +84,11 @@ class Settings(BaseModel):
         return self.data_dir / "backups"
 
     @property
+    def documents_dir(self) -> Path:
+        """Uploaded files (Phase 7); layout in backend/app/services/documents/storage.py."""
+        return self.data_dir / "documents"
+
+    @property
     def allowed_origins(self) -> list[str]:
         origins = list(PRODUCTION_ORIGINS)
         if self.environment == "development":
