@@ -354,3 +354,35 @@ def test_listener_starts_serves_and_stops(settings: Settings, database: Database
     # Windows retries a refused connection for about 2 s: refused or timed out.
     with pytest.raises((httpx.ConnectError, httpx.ConnectTimeout)):
         httpx.get(f"http://127.0.0.1:{port}/p/{'k' * 16}/api/catalogue", timeout=2)
+
+
+# --- the customer pages (M4) ----------------------------------------------------------------------
+
+
+def test_pages_and_assets_are_served_with_a_strict_policy(
+    client: TestClient, staff: Staff, portal: TestClient, key: str  # noqa: F811
+) -> None:
+    from backend.app.portal.app import PAGE_CSP, STATIC_DIR, STATIC_FILES
+
+    for path in (f"/p/{key}/", "/t/"):
+        page = portal.get(path)
+        assert page.status_code == 200 and page.headers["content-type"].startswith("text/html")
+        assert page.headers["content-security-policy"] == PAGE_CSP
+        assert "unsafe-inline" not in PAGE_CSP and "http" not in PAGE_CSP
+        html = page.text
+        assert "Faya Consult" in html
+        # No inline scripts, styles or event handlers (the CSP would block them anyway).
+        assert " style=" not in html and " onclick=" not in html and "<style" not in html
+        assert html.count("<script") == html.count('<script src="/static/')
+        for name in STATIC_FILES:
+            if f"/static/{name}" in html:
+                assert portal.get(f"/static/{name}").status_code == 200
+    asset = portal.get("/static/portal.js")
+    assert asset.headers["content-type"].startswith("text/javascript")
+    assert "innerHTML" not in "".join((STATIC_DIR / n).read_text(encoding="utf-8") for n in STATIC_FILES)
+    for bad in ("/static/portal.html", "/static/..%2Fapp.py", "/static/nothing.js", "/p/wrong/"):
+        assert portal.get(bad).status_code == 404, bad
+    assert portal.get(f"/p/{key}/api/catalogue").headers["content-security-policy"].startswith("default-src 'none';")
+
+    ok(client.put(f"{STAFF_PORTAL}/settings", json={"enabled": False, "host": HOST}, headers=staff.owner.headers))
+    assert portal.get(f"/p/{key}/").status_code == 404  # off: no upload page

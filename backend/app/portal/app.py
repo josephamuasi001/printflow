@@ -16,6 +16,9 @@ backend/app/services/portal/requests.py.
 | DELETE /p/{key}/api/request/files/{item_id}  | access key + request token |
 | POST   /p/{key}/api/request/submit           | access key + request token |
 | GET    /api/track                            | request token              |
+| GET    /p/{key}/                             | access key (upload page)   |
+| GET    /t/                                   | nothing (tracking page)    |
+| GET    /static/{file}                        | nothing (page assets)      |
 
 - Access key: the random part of the address in the QR code. A wrong key
   answers 404, like a page that does not exist.
@@ -23,8 +26,13 @@ backend/app/services/portal/requests.py.
   ``X-Portal-Token`` header (never in the address, so it never appears in
   logs). Tracking needs no access key: links keep working after the key is
   changed.
-- Every response: no-store, nosniff, no referrer, no framing, and a
-  Content-Security-Policy that allows nothing (the pages arrive in M4).
+- Every response: no-store, nosniff, no referrer, no framing. API
+  responses get a Content-Security-Policy that allows nothing; the HTML
+  pages (M4) one that allows only this server's own scripts, styles and
+  API: no inline code, no other sites.
+- The pages are plain HTML, CSS and JavaScript in ``static`` (owner's
+  decision: no build step, nothing loaded from the internet). The request
+  token stays in the address's #fragment, which is never sent to a server.
 - The Host header must be exactly ``<portal address>:<port>``.
 - Logs show the route's pattern (``/p/{key}/api/request``), never the key,
   the token, names, phone numbers or file names.
@@ -39,10 +47,12 @@ import time
 import uuid
 from collections.abc import Callable
 from datetime import datetime
+from pathlib import Path
 from typing import Annotated, Any
 
 import anyio
 from fastapi import APIRouter, Depends, FastAPI, Header, Request
+from fastapi.responses import FileResponse
 from fastapi import Path as Path_
 from pydantic import BaseModel, ConfigDict, Field, StrictInt
 from starlette.datastructures import Headers, MutableHeaders
@@ -64,12 +74,25 @@ from backend.app.services.portal import settings as portal_settings
 logger = logging.getLogger("printflow.portal")
 
 TOKEN_HEADER = "X-Portal-Token"
+API_CSP = "default-src 'none'; frame-ancestors 'none'"
+PAGE_CSP = (
+    "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; "
+    "form-action 'none'; base-uri 'none'; frame-ancestors 'none'"
+)
 SECURITY_HEADERS = {
     "Cache-Control": "no-store",
     "X-Content-Type-Options": "nosniff",
     "Referrer-Policy": "no-referrer",
     "X-Frame-Options": "DENY",
-    "Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'",
+}
+
+STATIC_DIR = Path(__file__).parent / "static"
+# Only these files are ever served (no paths from the request reach the disk).
+STATIC_FILES = {
+    "portal.css": "text/css; charset=utf-8",
+    "common.js": "text/javascript; charset=utf-8",
+    "portal.js": "text/javascript; charset=utf-8",
+    "track.js": "text/javascript; charset=utf-8",
 }
 
 
@@ -96,6 +119,8 @@ class PortalGuardMiddleware:
                 headers = MutableHeaders(scope=message)
                 for name, value in SECURITY_HEADERS.items():
                     headers[name] = value
+                is_page = headers.get("content-type", "").startswith("text/html")
+                headers["Content-Security-Policy"] = PAGE_CSP if is_page else API_CSP
                 headers["X-Request-ID"] = request_id
             await send(message)
 
@@ -155,6 +180,7 @@ class SubmitRequest(_Body):
 class ChoiceOut(BaseModel):
     key: str
     label: str
+    is_standard: bool
     width_mm: int | None
     height_mm: int | None
     is_custom_size: bool
@@ -367,6 +393,7 @@ def create_portal_app(
                                 ChoiceOut(
                                     key=c.key,
                                     label=c.label,
+                                    is_standard=c.is_standard,
                                     width_mm=c.width_mm,
                                     height_mm=c.height_mm,
                                     is_custom_size=c.is_custom_size,
@@ -469,6 +496,21 @@ def create_portal_app(
     def track(token: Token) -> TrackOut:
         with translate_service_errors():
             return _track_out(portal_requests.track(database, token))
+
+    @app.get("/p/{key}/", include_in_schema=False, dependencies=[Depends(access_key)])
+    def upload_page() -> FileResponse:
+        return FileResponse(STATIC_DIR / "portal.html", media_type="text/html; charset=utf-8")
+
+    @app.get("/t/", include_in_schema=False)
+    def track_page() -> FileResponse:
+        return FileResponse(STATIC_DIR / "track.html", media_type="text/html; charset=utf-8")
+
+    @app.get("/static/{name}", include_in_schema=False)
+    def asset(name: Annotated[str, Path_(max_length=40)]) -> FileResponse:
+        media_type = STATIC_FILES.get(name)
+        if media_type is None:
+            raise ApiError(404, "Not found", code="not_found")
+        return FileResponse(STATIC_DIR / name, media_type=media_type)
 
     app.include_router(keyed)
     app.add_middleware(PortalGuardMiddleware, allowed_host=f"{host}:{port}")
