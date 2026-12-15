@@ -68,6 +68,7 @@ export function OrdersPage({ currentEmployee, refreshMe, request, onOpenCustomer
   const canSeePrices = permissions.includes("pricing.view");
   const canSeeDocuments = permissions.includes("documents.view");
   const canManageDocuments = permissions.includes("documents.manage");
+  const canPrint = permissions.includes("printing.run");
 
   const [view, setView] = useState<View>(() => initialView(request));
   const [query, setQuery] = useState("");
@@ -178,7 +179,7 @@ export function OrdersPage({ currentEmployee, refreshMe, request, onOpenCustomer
         onChanged={reload}
         onBack={() => setView({ kind: "list" })}
         pricing={pricing}
-        documents={canSeeDocuments ? { canManage: canManageDocuments } : undefined}
+        documents={canSeeDocuments ? { canManage: canManageDocuments, canPrint } : undefined}
       />
     );
   }

@@ -47,6 +47,27 @@ export interface VerifyResult {
   result: "ok" | "missing" | "changed";
 }
 
+export interface PrintAttempt {
+  id: string;
+  document_id: string;
+  order_id: string;
+  employee: EmployeeRef;
+  outcome: "pending" | "submitted" | "printed" | "cancelled" | "failed";
+  printer_name: string | null;
+  submitted_at: string | null;
+  confirmed_at: string | null;
+  reason: string | null;
+  created_at: string;
+}
+
+export interface PrintQueueItem {
+  document: DocumentRecord;
+  order_number: string;
+  order_status: string;
+  order_status_label: string;
+  attempts: PrintAttempt[];
+}
+
 /** Same limits as backend/app/models/document.py. */
 export const MAX_FILE_BYTES = 100 * 1024 * 1024;
 export const REASON_MAX_LENGTH = 500;
@@ -74,7 +95,7 @@ export function downloadOriginal(documentId: string): Promise<Blob> {
   return apiFile(`${BASE}/${id(documentId)}/file`);
 }
 
-/** The print-ready PDF (prepared, or the checked PDF itself). */
+/** The separately stored, fingerprint-verified prepared PDF. */
 export function downloadPrintFile(documentId: string): Promise<Blob> {
   return apiFile(`${BASE}/${id(documentId)}/prepared`);
 }
@@ -95,14 +116,51 @@ export function retryPreparation(documentId: string): Promise<DocumentRecord> {
   return apiRequest(`${BASE}/${id(documentId)}/prepare`, { method: "POST" });
 }
 
-/** A print-ready file exists: a checked PDF, or a PDF PrintFlow made. */
+const PRINT_JOBS = "/api/v1/print-jobs";
+
+export async function listPrintQueue(): Promise<PrintQueueItem[]> {
+  const result = await apiRequest<{ documents: PrintQueueItem[] }>(PRINT_JOBS);
+  return result.documents;
+}
+
+export function createPrintAttempt(documentId: string): Promise<PrintAttempt> {
+  return apiRequest(PRINT_JOBS, { method: "POST", body: { document_id: documentId } });
+}
+
+export function downloadAttemptFile(attemptId: string): Promise<Blob> {
+  return apiFile(`${PRINT_JOBS}/${id(attemptId)}/file`);
+}
+
+export function reportPrintSubmission(
+  attemptId: string,
+  printerName: string | null,
+  manuallyConfirmed: boolean,
+): Promise<PrintAttempt> {
+  return apiRequest(`${PRINT_JOBS}/${id(attemptId)}/submitted`, {
+    method: "POST",
+    body: { printer_name: printerName, manually_confirmed: manuallyConfirmed },
+  });
+}
+
+export function confirmPrintOutcome(
+  attemptId: string,
+  outcome: "printed" | "cancelled" | "failed",
+  reason?: string,
+): Promise<PrintAttempt> {
+  return apiRequest(`${PRINT_JOBS}/${id(attemptId)}/confirm`, {
+    method: "POST",
+    body: { outcome, reason },
+  });
+}
+
+/** A print file exists only after a separately fingerprinted prepared PDF was recorded. */
 export function hasPrintFile(document: DocumentRecord): boolean {
-  return document.prepared_at !== null || (document.type === "pdf" && document.status === "ready");
+  return document.prepared_at !== null && document.status === "ready";
 }
 
 /** Preparation still running or waiting in the queue. */
 export function isPreparing(document: DocumentRecord): boolean {
   if (document.removed) return false;
   if (document.status === "pending_conversion") return true;
-  return document.status === "ready" && document.preview_pages === 0 && document.preparation_error === null && document.prepared_at === null && document.type === "pdf";
+  return document.status === "ready" && document.preparation_error === null && document.prepared_at === null;
 }

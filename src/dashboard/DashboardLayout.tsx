@@ -11,6 +11,7 @@ import { OverviewPage } from "../screens/dashboard/OverviewPage";
 import { PlaceholderPage } from "../screens/dashboard/PlaceholderPage";
 import { PortalPage } from "../screens/dashboard/portal/PortalPage";
 import { PricingPage } from "../screens/dashboard/pricing/PricingPage";
+import { PrintQueuePage } from "../screens/dashboard/documents/PrintQueuePage";
 import { canSee, GROUP_LABELS, sectionById, visibleSections, type SectionGroup, type SectionId } from "./sections";
 
 interface Props {
@@ -94,6 +95,16 @@ export function DashboardLayout({ employee, session, versionLabel, refreshMe, on
         );
       case "pricing":
         return <PricingPage key={visit} currentEmployee={employee} refreshMe={refreshMe} />;
+      case "documents":
+      case "print-queue":
+        return (
+          <PrintQueuePage
+            key={visit}
+            currentEmployee={employee}
+            refreshMe={refreshMe}
+            mode={current}
+          />
+        );
       case "employees":
         return <EmployeesPage currentEmployee={employee} refreshMe={refreshMe} />;
       case "account":

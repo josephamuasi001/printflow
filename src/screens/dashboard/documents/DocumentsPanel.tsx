@@ -1,10 +1,9 @@
-import { Download, Eye, FileDown, RefreshCw, ShieldCheck, Trash2, Upload } from "lucide-react";
+import { Download, Eye, Printer, RefreshCw, ShieldCheck, Trash2, Upload } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 
 import {
   ACCEPTED_EXTENSIONS,
   downloadOriginal,
-  downloadPrintFile,
   hasPrintFile,
   isPreparing,
   listDocuments,
@@ -17,16 +16,19 @@ import {
   type DocumentRecord,
 } from "../../../api/documents";
 import { FormError, Notice, type ErrorView } from "../../../components/Form";
-import { formatBytes, pdfName, saveFile } from "../../../utils/files";
+import { formatBytes, saveFile } from "../../../utils/files";
 import { formatDateTime, plural } from "../../../utils/format";
 import { DocumentPreview } from "./DocumentPreview";
+import { PrintDocumentDialog } from "./PrintDocumentDialog";
 
 interface Props {
   orderId: string;
+  orderNumber: string;
   /** The order is received, in progress or ready for pickup. */
   orderIsOpen: boolean;
   /** documents.manage: upload, remove, retry preparation. */
   canManage: boolean;
+  canPrint: boolean;
   explain: (error: unknown) => ErrorView;
 }
 
@@ -40,12 +42,12 @@ const STATUS_BADGES: Record<string, string> = {
 };
 
 /**
- * An order's documents (Phase 7). The backend checks every upload in a
+ * An order's documents (Phase 7) and explicit print action (Phase 8). The backend checks every upload in a
  * separate process, keeps the original unchanged and prepares print-ready
  * PDFs and previews in the background; this panel refreshes itself while
  * that runs. Nothing is printed or opened automatically.
  */
-export function DocumentsPanel({ orderId, orderIsOpen, canManage, explain }: Props) {
+export function DocumentsPanel({ orderId, orderNumber, orderIsOpen, canManage, canPrint, explain }: Props) {
   const [documents, setDocuments] = useState<DocumentRecord[] | null>(null);
   const [showRemoved, setShowRemoved] = useState(false);
   const [error, setError] = useState<ErrorView | null>(null);
@@ -53,6 +55,7 @@ export function DocumentsPanel({ orderId, orderIsOpen, canManage, explain }: Pro
   const [uploading, setUploading] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [previewing, setPreviewing] = useState<DocumentRecord | null>(null);
+  const [printing, setPrinting] = useState<DocumentRecord | null>(null);
   const [removing, setRemoving] = useState<DocumentRecord | null>(null);
   const input = useRef<HTMLInputElement>(null);
 
@@ -168,8 +171,9 @@ export function DocumentsPanel({ orderId, orderIsOpen, canManage, explain }: Pro
         )}
       </div>
       <p className="muted">
-        PDF, pictures, Word, Excel, PowerPoint, RTF or text, up to {MAX_FILE_BYTES / (1024 * 1024)} MB each. Pictures
-        and text files are turned into PDFs automatically; Office files must be prepared by staff.
+        PDF, pictures, Word, Excel, PowerPoint, RTF or text, up to {MAX_FILE_BYTES / (1024 * 1024)} MB each. PDFs
+        are copied into a verified print file; pictures and text files are turned into PDFs automatically; Office files
+        must be prepared by staff.
       </p>
       {uploading && <Notice>Uploading and checking {uploading}…</Notice>}
       {message && <Notice>{message}</Notice>}
@@ -208,8 +212,8 @@ export function DocumentsPanel({ orderId, orderIsOpen, canManage, explain }: Pro
                     )}
                   </td>
                   <td>
-                    <span className={STATUS_BADGES[document.status] ?? "badge"}>
-                      {isPreparing(document) ? "Preparing…" : document.status_label}
+                    <span className={document.preparation_error ? "badge badge--error" : STATUS_BADGES[document.status] ?? "badge"}>
+                      {document.preparation_error ? "Preparation failed" : isPreparing(document) ? "Preparing…" : document.status_label}
                     </span>
                     {document.preparation_error && <p className="muted">Reason: {document.preparation_error}</p>}
                   </td>
@@ -223,9 +227,10 @@ export function DocumentsPanel({ orderId, orderIsOpen, canManage, explain }: Pro
                       document={document}
                       busy={busyId === document.id}
                       canRemove={canManage && orderIsOpen && !document.removed}
-                      canRetry={canManage && document.status === "conversion_failed" && !document.removed}
+                      canRetry={canManage && document.preparation_error !== null && !document.removed}
+                      canPrint={canPrint && hasPrintFile(document) && !document.removed}
                       onPreview={() => setPreviewing(document)}
-                      onPrintFile={() => void run(document, async () => saveFile(await downloadPrintFile(document.id), pdfName(document.name)))}
+                      onPrint={() => setPrinting(document)}
                       onOriginal={() => void run(document, async () => saveFile(await downloadOriginal(document.id), document.name))}
                       onCheck={() => void check(document)}
                       onRetry={() => void run(document, () => retryPreparation(document.id), `${document.name} is queued again.`)}
@@ -266,6 +271,19 @@ export function DocumentsPanel({ orderId, orderIsOpen, canManage, explain }: Pro
           onClose={() => setPreviewing(null)}
         />
       )}
+      {printing && (
+        <PrintDocumentDialog
+          key={printing.id}
+          documentId={printing.id}
+          name={printing.name}
+          orderNumber={orderNumber}
+          explain={explain}
+          onClose={() => {
+            setPrinting(null);
+            void load();
+          }}
+        />
+      )}
     </section>
   );
 }
@@ -275,8 +293,9 @@ interface ActionProps {
   busy: boolean;
   canRemove: boolean;
   canRetry: boolean;
+  canPrint: boolean;
   onPreview: () => void;
-  onPrintFile: () => void;
+  onPrint: () => void;
   onOriginal: () => void;
   onCheck: () => void;
   onRetry: () => void;
@@ -293,10 +312,10 @@ export function DocumentActions(props: ActionProps) {
           Preview
         </button>
       )}
-      {hasPrintFile(document) && (
-        <button type="button" className="button button--secondary button--small button--icon" disabled={busy} onClick={props.onPrintFile}>
-          <FileDown aria-hidden="true" size={14} />
-          Print-ready PDF
+      {props.canPrint && (
+        <button type="button" className="button button--secondary button--small button--icon" disabled={busy} onClick={props.onPrint}>
+          <Printer aria-hidden="true" size={14} />
+          Print
         </button>
       )}
       <button type="button" className="button button--secondary button--small button--icon" disabled={busy} onClick={props.onOriginal}>

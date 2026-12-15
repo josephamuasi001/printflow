@@ -1,5 +1,6 @@
 mod backend;
 mod desktop_log;
+mod print_monitor;
 
 use std::sync::Arc;
 
@@ -11,6 +12,7 @@ use backend::BackendManager;
 pub fn run() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
+        .manage(print_monitor::PrintMonitor::default())
         .setup(|app| {
             // %LOCALAPPDATA%\com.printflow.app - never the installation folder.
             // Local, not Roaming: the database, documents and backups are
@@ -18,7 +20,11 @@ pub fn run() {
             // by Windows roaming profiles.
             let data_dir = app.path().app_local_data_dir()?;
             match desktop_log::init(&data_dir.join("logs")) {
-                Ok(path) => desktop_log::info(&format!("PrintFlow {} starting; log file {}", env!("CARGO_PKG_VERSION"), path.display())),
+                Ok(path) => desktop_log::info(&format!(
+                    "PrintFlow {} starting; log file {}",
+                    env!("CARGO_PKG_VERSION"),
+                    path.display()
+                )),
                 Err(e) => eprintln!("PrintFlow: could not open desktop log: {e}"),
             }
 
@@ -27,7 +33,12 @@ pub fn run() {
             manager.launch();
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![backend::get_backend_info, backend::restart_backend])
+        .invoke_handler(tauri::generate_handler![
+            backend::get_backend_info,
+            backend::restart_backend,
+            print_monitor::start_print_monitor,
+            print_monitor::finish_print_monitor
+        ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application");
 

@@ -1429,6 +1429,135 @@ body {
   word-break: break-word;
 }
 
+/* --- Phase 8: explicit prepared-PDF print handoff ------------------------- */
+
+.print-document-overlay {
+  position: fixed;
+  z-index: 1000;
+  inset: 0;
+  overflow: auto;
+  padding: 24px;
+  background: rgb(0 0 0 / 55%);
+}
+
+.print-document-dialog {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: min(100%, 1000px);
+  min-height: 80vh;
+  margin: 0 auto;
+  padding: 20px;
+  color: var(--color-text);
+  background: var(--color-surface);
+  border-radius: var(--radius);
+}
+
+.print-document-dialog__header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.print-document-dialog__header h2,
+.print-document-dialog__header p {
+  margin: 0;
+}
+
+.print-document-dialog__pdf {
+  flex: 1;
+  width: 100%;
+  min-height: 60vh;
+  border: 1px solid var(--color-border);
+  background: #fff;
+}
+
+.print-job-decision {
+  padding: 14px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+}
+
+.print-job-decision > p:first-child {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 0;
+}
+
+.print-history summary {
+  cursor: pointer;
+  color: var(--color-primary);
+}
+
+.print-history ul {
+  min-width: 240px;
+  padding-left: 18px;
+  color: var(--color-muted);
+}
+
+.print-history li + li {
+  margin-top: 6px;
+}
+
+.print-history__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 8px;
+  margin: 8px 0;
+  padding: 8px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+}
+
+.print-history__actions .field {
+  min-width: 180px;
+  margin: 0;
+}
+
+.queue-error {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--color-error);
+}
+
+@media print {
+  body.printing-document {
+    margin: 0;
+    background: #fff;
+  }
+
+  body.printing-document > #root {
+    display: none !important;
+  }
+
+  body.printing-document > .print-document-overlay {
+    position: static;
+    overflow: visible;
+    padding: 0;
+    background: #fff;
+  }
+
+  body.printing-document .print-document-dialog {
+    display: block;
+    width: 100%;
+    min-height: 0;
+    margin: 0;
+    padding: 0;
+    border-radius: 0;
+  }
+
+  body.printing-document .print-document-dialog__pdf {
+    width: 100%;
+    height: 100vh;
+    min-height: 0;
+    border: 0;
+  }
+}
+
 .preview__bar {
   display: flex;
   align-items: center;

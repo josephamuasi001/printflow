@@ -43,8 +43,8 @@ interface Props {
   onBack: () => void;
   /** Present when this employee may price lines (pricing.view). */
   pricing?: PricingContext;
-  /** Phase 7: present with documents.view; canManage = documents.manage (upload, remove). */
-  documents?: { canManage: boolean };
+  /** Phase 7/8: documents.view plus separate manage and print capabilities. */
+  documents?: { canManage: boolean; canPrint: boolean };
 }
 
 /**
@@ -211,8 +211,10 @@ export function OrderDetail({ orderId, message: initialMessage = null, canAddCus
       {documents && (
         <DocumentsPanel
           orderId={order.id}
+          orderNumber={order.order_number}
           orderIsOpen={OPEN_STATUSES.includes(order.status)}
           canManage={documents.canManage}
+          canPrint={documents.canPrint}
           explain={explain}
         />
       )}
