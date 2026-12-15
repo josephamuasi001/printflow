@@ -1,16 +1,17 @@
 # PrintFlow – Phase 7: Documents and the customer upload portal
 
 Phase 7 lets staff attach customers' files to orders, checks every file
-safely, and (in later milestones) prepares files for printing and adds a
-customer upload portal on the shop's Wi-Fi.
+safely, prepares print-ready PDFs and previews, and adds a customer upload
+portal on the shop's Wi-Fi with staff review. This is the phase's final
+document.
 
 | Milestone | Content | Commit |
 |---|---|---|
 | M1 | Document core (backend): migration `0007`, storage, streaming upload, content checks in a separate process, integrity check, permissions, audit, dependency clean-up | (this commit) |
 | M2 | Preparation: background queue, images and text to PDF, previews, migration `0008` | (this commit) |
 | M3 | Portal backend: migration `0009`, portal listener, customer API, staff review API | committed |
-| M4 | Customer portal pages | (this commit) |
-| M5 | Staff screens and this document's final version | – |
+| M4 | Customer portal pages | committed |
+| M5 | Staff screens (order documents, customer portal) and this document's final version | (this commit) |
 
 **Nothing is ever printed automatically.** Printing is Phase 8 and only ever
 by staff action.
@@ -395,7 +396,71 @@ check (`node --check`). The pages have **not yet been run in a browser**:
 headless Edge does not work in the development environment. Check them on
 a phone once M5 adds the staff screens that turn the portal on.
 
-## 12. Known limitations and open decisions
+## 12. Staff screens (M5)
+
+React screens in the PrintFlow window; every action is checked again by
+the backend, the screens only hide what a role cannot do.
+
+**Documents on each order** (`src/screens/dashboard/documents/`). Under an
+order's lines, for everyone with `documents.view`:
+- the list (name, type, size, pages, status, who added it and when;
+  removed documents on request);
+- **Preview** (the first 20 pages, page by page), **Print-ready PDF**
+  (the prepared PDF, or the PDF itself), **Original** (exactly as
+  received), **Check file** (fingerprint check);
+- with `documents.manage` (operators, Owner/Admin) on open orders: **Add
+  files** (several at once, each checked by the backend), **Remove** (with
+  a reason; the file is kept) and **Try again** after a failed
+  preparation.
+The list refreshes every 3 seconds while a file is being prepared.
+
+**Customer portal section** (`src/screens/dashboard/portal/`, sidebar
+"Customer portal", `portal.review`):
+- **Requests**: waiting / being reviewed / accepted / not accepted,
+  refreshing every 30 seconds. A request shows the customer's name and
+  phone as typed, message, estimate ("not final"), each file with the
+  customer's choice and estimate (or why it is unpriced), previews and
+  downloads. **Start review**; **Accept and create order** (existing
+  customer, with same-phone suggestions and search; new customer record
+  with `customers.manage`; or walk-in) with one line per file, priced
+  with the customer's choice or left unpriced with a colour, plus
+  collection date and urgency; **Do not accept** with a message for the
+  customer. After accepting, **Open order** goes to the new order.
+- **QR code** (reviewers) / **Set up and QR code** (Owner/Admin): status
+  (running, off, or on but not running with the reason); the settings
+  (on/off, this PC's address chosen from the addresses found, port);
+  the QR code with its address and **Save QR code (SVG)**; **New access
+  key** (asks first: every printed code stops working).
+- **Services offered** (Owner/Admin): a tick box per service.
+
+How files reach the screen without weakening the window's CSP: previews
+and the QR code are fetched with the session and shown as `data:` URLs
+(the CSP already allows `img-src 'self' data:`); downloads use the
+window's normal download (a temporary in-memory link), so they go to
+the Downloads folder. No new Tauri plugin or permission was added.
+
+Testing: TypeScript check and production build pass. The frontend has no
+automated UI tests; the screens were **not** run in the PrintFlow window
+during development (no way to drive the window here), so the first run
+must be checked by hand (see the checklist below).
+
+**First-run checklist (owner):**
+1. Start PrintFlow (the database moves to 0009 with a backup first).
+2. Pricing: enter and publish real prices.
+3. Customer portal, Services offered: tick the services customers may
+   choose.
+4. Router: give this PC a fixed address (DHCP reservation).
+5. Customer portal, Set up: choose the address, turn the portal on, save;
+   allow PrintFlow when Windows Firewall asks.
+6. From a phone on the shop's Wi-Fi, open the address under the QR code:
+   send a request with a PDF and a picture, check the estimate, open the
+   tracking page.
+7. In PrintFlow: open the request, preview the files, accept it; check the
+   order, its documents, a download, and that the phone's tracking page
+   shows the order number.
+8. Only then print the QR code.
+
+## 13. Known limitations and open decisions
 
 - **Open decisions:**
   - **Retention:** how long originals are kept. Removal keeps the file.
@@ -409,8 +474,15 @@ a phone once M5 adds the staff screens that turn the portal on.
   Defender Firewall asks once to allow PrintFlow on private networks when
   the portal first starts. The limits are constants until a settings
   screen exists.
-- **Portal pages (M4)**: not yet tried in a real browser (see section 11).
-  The page files must be included when the app is packaged (Phase 11).
+- **Not yet run by a person**: the portal pages (M4) in a phone browser
+  and the staff screens (M5) in the PrintFlow window. Use the first-run
+  checklist in section 12. Downloads rely on the window's built-in
+  download handling; if they do not appear in the Downloads folder, a save
+  dialog (a Tauri plugin, a new dependency) is the fallback, to be
+  approved first.
+- The page files must be included when the app is packaged (Phase 11).
+- The sidebar's "Documents" section stays a placeholder until printing
+  (Phase 8): documents live on their orders.
 - **PowerPoint 97-2003 macros** are stored inside the main stream and are
   not detected; PowerPoint does not run macros automatically when a file
   opens. **DDE fields** in Word files are not scanned; Office has disabled
