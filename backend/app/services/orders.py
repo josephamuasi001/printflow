@@ -611,9 +611,20 @@ def ensure_customer_exists(database: Database, customer_id: uuid.UUID) -> None:
 # --- creating --------------------------------------------------------------------------------------
 
 
-def create_order(
-    database: Database,
-    actor: AuthContext,
+@dataclass(frozen=True)
+class NewOrder:
+    """A validated new order (see ``prepare_order``)."""
+
+    lines: list[LineInput]
+    customer_id: uuid.UUID | None
+    walk_in_name: str | None
+    customer_notes: str | None
+    due_date: date | None
+    is_urgent: bool
+    now: datetime
+
+
+def prepare_order(
     *,
     lines: list[LineInput],
     customer_id: uuid.UUID | None = None,
@@ -621,7 +632,8 @@ def create_order(
     customer_notes: str | None = None,
     due_date: date | None = None,
     is_urgent: bool = False,
-) -> OrderDetail:
+) -> NewOrder:
+    """Check a new order's input before any transaction starts."""
     if not lines:
         raise OrderInputError("no_lines", "Add at least one document or piece of work.")
     if len(lines) > MAX_ACTIVE_LINES:
@@ -635,62 +647,93 @@ def create_order(
     notes = _clean_customer_notes(customer_notes)
     now = clock.utc_now()
     due = _clean_due_date(due_date, now.date())
+    return NewOrder(clean_lines, customer_id, walk_in, notes, due, is_urgent, now)
 
+
+def insert_order(
+    session: Session, acting: Employee, permissions: Collection[Permission], new: NewOrder
+) -> Order:
+    """Create a prepared order inside the caller's transaction (also used by
+    the customer upload portal's acceptance, Phase 7 M3). ``acting`` must
+    already have been checked for orders.manage in this transaction."""
+    if any(line.pricing is not None for line in new.lines):
+        _require_pricing(permissions)
+    if new.customer_id is not None:
+        _active_customer(session, new.customer_id)
+    versions = _Versions(session)
+    prices = [_price_new(session, versions, line) for line in new.lines]
+    year, code, seq, number = order_numbers.next_number(session, new.now)
+    order = Order(
+        order_number=number,
+        number_year=year,
+        number_code=code,
+        number_seq=seq,
+        customer_id=new.customer_id,
+        walk_in_name=new.walk_in_name,
+        status=RECEIVED,
+        status_changed_at=new.now,
+        is_urgent=new.is_urgent,
+        due_date=new.due_date,
+        customer_notes=new.customer_notes,
+        created_by_employee_id=acting.id,
+        version=1,
+    )
+    session.add(order)
+    session.flush()
+    for line_no, (line, (priced, colour)) in enumerate(zip(new.lines, prices, strict=True), start=1):
+        row = OrderLine(
+            order_id=order.id,
+            line_no=line_no,
+            description=line.description,
+            copies=line.copies,
+            colour_mode=colour,
+            notes=line.notes,
+        )
+        if priced is not None:
+            order_pricing.apply_price(row, priced)
+        session.add(row)
+    _refresh_totals(session, order)
+    _event(
+        session,
+        order,
+        acting,
+        "created",
+        new.now,
+        to_status=RECEIVED,
+        details={
+            "lines": len(new.lines),
+            "priced_lines": sum(1 for priced, _colour in prices if priced is not None),
+            "walk_in": new.customer_id is None,
+            "is_urgent": new.is_urgent,
+            "due_date": _iso(new.due_date),
+        },
+    )
+    session.flush()
+    return order
+
+
+def create_order(
+    database: Database,
+    actor: AuthContext,
+    *,
+    lines: list[LineInput],
+    customer_id: uuid.UUID | None = None,
+    walk_in_name: str | None = None,
+    customer_notes: str | None = None,
+    due_date: date | None = None,
+    is_urgent: bool = False,
+) -> OrderDetail:
+    new = prepare_order(
+        lines=lines,
+        customer_id=customer_id,
+        walk_in_name=walk_in_name,
+        customer_notes=customer_notes,
+        due_date=due_date,
+        is_urgent=is_urgent,
+    )
     with database.transaction() as session:
         acting, permissions = _fresh_actor(session, actor, Permission.ORDERS_MANAGE)
-        if any(line.pricing is not None for line in clean_lines):
-            _require_pricing(permissions)
-        if customer_id is not None:
-            _active_customer(session, customer_id)
-        versions = _Versions(session)
-        prices = [_price_new(session, versions, line) for line in clean_lines]
-        year, code, seq, number = order_numbers.next_number(session, now)
-        order = Order(
-            order_number=number,
-            number_year=year,
-            number_code=code,
-            number_seq=seq,
-            customer_id=customer_id,
-            walk_in_name=walk_in,
-            status=RECEIVED,
-            status_changed_at=now,
-            is_urgent=is_urgent,
-            due_date=due,
-            customer_notes=notes,
-            created_by_employee_id=acting.id,
-            version=1,
-        )
-        session.add(order)
-        session.flush()
-        for line_no, (line, (priced, colour)) in enumerate(zip(clean_lines, prices, strict=True), start=1):
-            row = OrderLine(
-                order_id=order.id,
-                line_no=line_no,
-                description=line.description,
-                copies=line.copies,
-                colour_mode=colour,
-                notes=line.notes,
-            )
-            if priced is not None:
-                order_pricing.apply_price(row, priced)
-            session.add(row)
-        _refresh_totals(session, order)
-        _event(
-            session,
-            order,
-            acting,
-            "created",
-            now,
-            to_status=RECEIVED,
-            details={
-                "lines": len(clean_lines),
-                "priced_lines": sum(1 for priced, _colour in prices if priced is not None),
-                "walk_in": customer_id is None,
-                "is_urgent": is_urgent,
-                "due_date": _iso(due),
-            },
-        )
-        session.flush()
+        order = insert_order(session, acting, permissions, new)
         return _detail(session, order)
 
 

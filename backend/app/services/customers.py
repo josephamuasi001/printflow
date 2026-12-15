@@ -201,14 +201,30 @@ def create_customer(
     phone_text, digits = normalise_phone(phone)
     with database.transaction() as session:
         acting = _check_actor(session, actor)
-        customer = Customer(
-            full_name=name, phone=phone_text, phone_digits=digits, created_by_employee_id=acting.id
-        )
-        session.add(customer)
-        session.flush()
-        _record(session, acting, "customer.created", customer)
+        customer = insert_customer(session, acting, name, phone_text, digits)
         same = _same_phone(session, digits, customer.id)
     return customer, same
+
+
+def insert_customer(session: Session, acting: Employee, name: str, phone_text: str, digits: str) -> Customer:
+    """Add a validated customer inside the caller's transaction (also used
+    when staff accept a portal request, Phase 7 M3). ``acting`` must already
+    have been checked with ``check_actor``."""
+    customer = Customer(full_name=name, phone=phone_text, phone_digits=digits, created_by_employee_id=acting.id)
+    session.add(customer)
+    session.flush()
+    _record(session, acting, "customer.created", customer)
+    return customer
+
+
+def check_actor(session: Session, actor: AuthContext) -> Employee:
+    """The acting employee, reloaded, if they may manage customers."""
+    return _check_actor(session, actor)
+
+
+def same_phone(session: Session, digits: str) -> list[Customer]:
+    """Active customers whose phone number ends with the same 9 digits."""
+    return _same_phone(session, digits, None)
 
 
 def update_customer(
