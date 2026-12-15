@@ -8,6 +8,7 @@ Base.metadata. Alembic compares that metadata with the migrations
 from backend.app.models.app_metadata import PROTECTION_TRIGGERS, AppMetadata
 from backend.app.models.audit_log import AUDIT_LOG_TRIGGERS, AuditLog
 from backend.app.models.customer import Customer
+from backend.app.models.document import DOCUMENT_TRIGGERS, Document
 from backend.app.models.employee import Employee
 from backend.app.models.employee_session import EmployeeSession
 from backend.app.models.order import Order
@@ -37,6 +38,9 @@ PROTECTED_TABLE_TRIGGERS: dict[str, frozenset[str]] = {
     **PRICE_LIST_TRIGGERS,
     # Adjustments can only be voided, never changed or deleted.
     "order_adjustments": ORDER_ADJUSTMENT_TRIGGERS,
+    # Phase 7: documents are removed, never deleted, and their facts
+    # (type, size, fingerprint, storage place) never change.
+    "documents": DOCUMENT_TRIGGERS,
 }
 
 __all__ = [
@@ -44,6 +48,7 @@ __all__ = [
     "AppMetadata",
     "AuditLog",
     "Customer",
+    "Document",
     "Employee",
     "EmployeeSession",
     "Order",
