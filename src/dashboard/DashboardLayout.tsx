@@ -9,6 +9,7 @@ import { EmployeesPage } from "../screens/dashboard/EmployeesPage";
 import { MyAccountPage } from "../screens/dashboard/MyAccountPage";
 import { OverviewPage } from "../screens/dashboard/OverviewPage";
 import { PlaceholderPage } from "../screens/dashboard/PlaceholderPage";
+import { PricingPage } from "../screens/dashboard/pricing/PricingPage";
 import { canSee, GROUP_LABELS, sectionById, visibleSections, type SectionGroup, type SectionId } from "./sections";
 
 interface Props {
@@ -81,6 +82,8 @@ export function DashboardLayout({ employee, session, versionLabel, refreshMe, on
             onOpenCustomer={(customerId) => open("customers", { customerId })}
           />
         );
+      case "pricing":
+        return <PricingPage key={visit} currentEmployee={employee} refreshMe={refreshMe} />;
       case "employees":
         return <EmployeesPage currentEmployee={employee} refreshMe={refreshMe} />;
       case "account":

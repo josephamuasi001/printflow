@@ -1115,3 +1115,198 @@ body {
     grid-template-columns: 1fr;
   }
 }
+
+/* --- Pricing (Phase 6) ---------------------------------------------------- */
+
+.tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-bottom: 16px;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.tabs__tab {
+  padding: 8px 14px;
+  border: none;
+  border-bottom: 3px solid transparent;
+  background: none;
+  color: var(--color-muted);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.tabs__tab:hover {
+  color: var(--color-text);
+}
+
+.tabs__tab--active {
+  color: var(--color-primary);
+  border-bottom-color: var(--color-primary);
+}
+
+.table--compact th,
+.table--compact td {
+  padding: 6px 10px;
+}
+
+.table__amount {
+  text-align: right;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.table .table__amount {
+  text-align: right;
+}
+
+.table tfoot th,
+.table tfoot td {
+  border-bottom: none;
+}
+
+.table__total th,
+.table__total td {
+  font-weight: 700;
+  color: var(--color-text);
+  border-top: 2px solid var(--color-border);
+}
+
+.subpanel--archived,
+.item-list__item--archived {
+  opacity: 0.7;
+}
+
+.item-list {
+  list-style: none;
+  margin: 8px 0;
+  padding: 0;
+}
+
+.item-list__item {
+  padding: 8px 0;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.item-list__item:last-child {
+  border-bottom: none;
+}
+
+.item-heading,
+.item-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.item-heading {
+  justify-content: space-between;
+}
+
+.item-row__label {
+  flex: 1 1 auto;
+}
+
+.item-row__input {
+  flex: 1 1 12rem;
+  min-width: 0;
+}
+
+.item-row__actions {
+  display: flex;
+  gap: 6px;
+}
+
+.inline-add {
+  margin-top: 10px;
+}
+
+.inline-add__row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: flex-end;
+}
+
+.inline-add__row .field {
+  margin-bottom: 0;
+}
+
+.field--short input {
+  max-width: 8rem;
+}
+
+.components-list {
+  margin: 4px 0 0;
+  padding-left: 1.2rem;
+  color: var(--color-muted);
+  font-size: 0.9rem;
+}
+
+.rate-section {
+  margin: 0 0 16px;
+  padding: 12px 16px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+}
+
+.rate-section legend {
+  padding: 0 6px;
+  font-weight: 600;
+}
+
+.rate-grid {
+  display: grid;
+  gap: 6px;
+}
+
+.rate-grid__row,
+.tier-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.rate-grid__label {
+  flex: 0 0 14rem;
+  max-width: 100%;
+}
+
+.rate-grid__currency,
+.rate-grid__unit {
+  color: var(--color-muted);
+  font-size: 0.9rem;
+}
+
+.rate-grid__input,
+.tier-row input {
+  width: 7rem;
+}
+
+.problems summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.price-group + .price-group {
+  margin-top: 12px;
+}
+
+.price-group h3 {
+  margin: 8px 0 4px;
+  font-size: 0.95rem;
+  color: var(--color-muted);
+}
+
+.calc-result {
+  margin-top: 18px;
+}
+
+.calc-result h3 {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
