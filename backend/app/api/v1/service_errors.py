@@ -16,6 +16,19 @@ from backend.app.services import customers as customer_service
 from backend.app.services import employees as employee_service
 from backend.app.services import order_numbers
 from backend.app.services import orders as order_service
+from backend.app.services.money import MoneyInputError
+from backend.app.services.pricing import common as pricing_common
+from backend.app.services.pricing import engine as pricing_engine
+
+_PRICING_NOT_FOUND = {
+    "service": "Service not found.",
+    "option": "Option not found.",
+    "choice": "Choice not found.",
+    "addon": "Extra not found.",
+    "price_list": "Price list not found.",
+    "draft": "There is no draft price list. Start one first.",
+    "current": "No price list has been published yet.",
+}
 
 
 @contextmanager
@@ -108,3 +121,20 @@ def translate_service_errors() -> Iterator[None]:
         raise ApiError(
             409, "All 999,999 order numbers for this year are used.", code="order_numbers_exhausted"
         ) from None
+    # --- pricing ---
+    except pricing_common.NotPermittedError:
+        raise ApiError(403, "You do not have permission to do this.", code="forbidden") from None
+    except pricing_common.NotFoundError as error:
+        code = "no_published_price_list" if error.what == "current" else "not_found"
+        raise ApiError(404, _PRICING_NOT_FOUND.get(error.what, "Not found."), code=code) from None
+    except pricing_common.PricingRuleError as error:
+        raise ApiError(error.status, error.message, code=error.code) from None
+    except pricing_common.PriceProblemsError as error:
+        details = [{"code": p.code, "message": p.message} for p in error.problems]
+        raise ApiError(422, error.message, code=error.code, details=details) from None
+    except pricing_engine.PricingInputError as error:
+        raise ApiError(422, error.message, code=error.code) from None
+    except pricing_engine.NotOfferedError as error:
+        raise ApiError(422, error.message, code="not_offered") from None
+    except MoneyInputError as error:
+        raise ApiError(422, str(error), code="invalid_amount") from None

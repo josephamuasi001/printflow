@@ -33,6 +33,7 @@ in the backend checks role names.
 | `orders.manage` | ✔ | ✔ | |
 | `orders.view_all`, `orders.cancel` *(Phase 5)* | ✔ | ✔ | |
 | `payments.record`, `receipts.issue` | ✔ | ✔ | |
+| `pricing.view` *(Phase 6)* | ✔ | ✔ | |
 | `orders.view` | ✔ | ✔ | ✔ |
 | `orders.update_status` *(Phase 5)* | ✔ | ✔ | ✔ |
 | `documents.manage` | ✔ | | ✔ |
@@ -42,7 +43,10 @@ Permissions for later phases are declared now so the whole map can be
 reviewed at once. Phase 5 added `orders.view_all`, `orders.update_status` and
 `orders.cancel`; what they allow is explained in
 [phase-5-customers-orders.md](phase-5-customers-orders.md). Operators see open
-orders only, and customer names without phone numbers.
+orders only, and customer names without phone numbers. Phase 6 added
+`pricing.view`: see the service catalogue and the current published prices,
+calculate prices and see the cashier discount limit. Changing services,
+prices and pricing settings stays `pricing.manage` (Owner/Admin only).
 
 **A role change applies immediately.** Permissions are read from the
 database on every request, so a demoted employee loses access on their very

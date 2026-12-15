@@ -57,7 +57,7 @@ def test_new_database_is_empty_then_current(db_path: Path) -> None:
     try:
         status = inspect_schema(database.engine)
         assert status.state is SchemaState.EMPTY
-        assert status.pending == ["0001", "0002", "0003", "0004"]
+        assert status.pending == ["0001", "0002", "0003", "0004", "0005"]
         apply_migrations(db_path)
         status = inspect_schema(database.engine)
         assert (status.state, status.current, status.head) == (SchemaState.CURRENT, HEAD, HEAD)

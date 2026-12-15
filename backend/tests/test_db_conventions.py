@@ -71,7 +71,8 @@ def _add(database: Database, **values: object) -> Item:
 
 def test_real_schema_has_only_the_reviewed_tables() -> None:
     """Phase 3 created app_metadata; Phase 4 added employees, sessions and the
-    audit log; Phase 5 adds customers (M1) and orders (M2). Update deliberately per phase."""
+    audit log; Phase 5 adds customers (M1) and orders (M2); Phase 6 M1 adds the
+    service catalogue and versioned price lists. Update deliberately per phase."""
     import backend.app.models  # noqa: F401  (registers all models)
 
     assert set(Base.metadata.tables) == {
@@ -84,6 +85,14 @@ def test_real_schema_has_only_the_reviewed_tables() -> None:
         "order_lines",
         "order_events",
         "order_number_sequences",
+        "services",
+        "service_options",
+        "service_choices",
+        "service_addons",
+        "price_list_versions",
+        "price_list_service_terms",
+        "price_rates",
+        "price_list_taxes",
     }
     assert Base.metadata.naming_convention == NAMING_CONVENTION
 

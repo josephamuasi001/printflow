@@ -14,6 +14,14 @@ from backend.app.models.order import Order
 from backend.app.models.order_event import ORDER_EVENT_TRIGGERS, OrderEvent
 from backend.app.models.order_line import OrderLine
 from backend.app.models.order_number_sequence import OrderNumberSequence
+from backend.app.models.price_list import (
+    PRICE_LIST_TRIGGERS,
+    PriceListServiceTerms,
+    PriceListTax,
+    PriceListVersion,
+    PriceRate,
+)
+from backend.app.models.service import CATALOGUE_TRIGGERS, Service, ServiceAddon, ServiceChoice, ServiceOption
 
 # Tables whose integrity depends on SQLite triggers. Every migration (before
 # it commits) and every startup (readiness check) verifies that each table
@@ -22,6 +30,10 @@ PROTECTED_TABLE_TRIGGERS: dict[str, frozenset[str]] = {
     "app_metadata": PROTECTION_TRIGGERS,
     "audit_log": AUDIT_LOG_TRIGGERS,
     "order_events": ORDER_EVENT_TRIGGERS,
+    # Phase 6: catalogue keys never change and catalogue rows are archived,
+    # not deleted; published price lists can never change.
+    **CATALOGUE_TRIGGERS,
+    **PRICE_LIST_TRIGGERS,
 }
 
 __all__ = [
@@ -35,4 +47,12 @@ __all__ = [
     "OrderEvent",
     "OrderLine",
     "OrderNumberSequence",
+    "PriceListServiceTerms",
+    "PriceListTax",
+    "PriceListVersion",
+    "PriceRate",
+    "Service",
+    "ServiceAddon",
+    "ServiceChoice",
+    "ServiceOption",
 ]

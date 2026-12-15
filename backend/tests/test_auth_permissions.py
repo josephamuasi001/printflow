@@ -62,7 +62,8 @@ def test_every_route_has_exactly_one_access_marker(settings: Settings) -> None:
     for methods, path, dependant in routes:
         rules = _rules(dependant)
         assert len(rules) == 1, f"{sorted(methods)} {path} has {len(rules)} access markers"
-    assert len(routes) == 36  # 2 health, 8 auth, 7 employees, 7 customers, 10 orders, 2 settings
+    # 2 health, 8 auth, 7 employees, 7 customers, 10 orders, 4 settings, 24 pricing
+    assert len(routes) == 62
 
 
 def test_marker_check_detects_unmarked_and_double_marked_routes(settings: Settings) -> None:
@@ -107,6 +108,8 @@ def test_route_access_table(settings: Settings) -> None:
     orders_status = AccessRule("permission", permission=Permission.ORDERS_UPDATE_STATUS)
     orders_cancel = AccessRule("permission", permission=Permission.ORDERS_CANCEL)
     settings_manage = AccessRule("permission", permission=Permission.SETTINGS_MANAGE)
+    pricing_view = AccessRule("permission", permission=Permission.PRICING_VIEW)
+    pricing_manage = AccessRule("permission", permission=Permission.PRICING_MANAGE)
     assert table == {
         ("GET", "/health"): public,
         ("GET", "/api/v1/health"): public,
@@ -144,6 +147,32 @@ def test_route_access_table(settings: Settings) -> None:
         ("GET", "/api/v1/orders/{order_id}/history"): orders_view,
         ("GET", "/api/v1/settings/order-number-code"): orders_manage,
         ("PUT", "/api/v1/settings/order-number-code"): settings_manage,
+        ("GET", "/api/v1/settings/pricing"): pricing_view,
+        ("PUT", "/api/v1/settings/pricing"): pricing_manage,
+        ("GET", "/api/v1/pricing/services"): pricing_view,
+        ("POST", "/api/v1/pricing/services"): pricing_manage,
+        ("GET", "/api/v1/pricing/services/{service_id}"): pricing_view,
+        ("PATCH", "/api/v1/pricing/services/{service_id}"): pricing_manage,
+        ("POST", "/api/v1/pricing/services/{service_id}/archive"): pricing_manage,
+        ("POST", "/api/v1/pricing/services/{service_id}/unarchive"): pricing_manage,
+        ("POST", "/api/v1/pricing/services/{service_id}/options"): pricing_manage,
+        ("PATCH", "/api/v1/pricing/options/{option_id}"): pricing_manage,
+        ("POST", "/api/v1/pricing/options/{option_id}/choices"): pricing_manage,
+        ("PATCH", "/api/v1/pricing/choices/{choice_id}"): pricing_manage,
+        ("POST", "/api/v1/pricing/services/{service_id}/addons"): pricing_manage,
+        ("PATCH", "/api/v1/pricing/addons/{addon_id}"): pricing_manage,
+        ("GET", "/api/v1/pricing/price-lists"): pricing_manage,
+        ("GET", "/api/v1/pricing/price-lists/current"): pricing_view,
+        ("POST", "/api/v1/pricing/price-lists/draft"): pricing_manage,
+        ("GET", "/api/v1/pricing/price-lists/draft"): pricing_manage,
+        ("PATCH", "/api/v1/pricing/price-lists/draft"): pricing_manage,
+        ("DELETE", "/api/v1/pricing/price-lists/draft"): pricing_manage,
+        ("PUT", "/api/v1/pricing/price-lists/draft/services/{service_id}"): pricing_manage,
+        ("PUT", "/api/v1/pricing/price-lists/draft/taxes"): pricing_manage,
+        ("POST", "/api/v1/pricing/price-lists/draft/publish"): pricing_manage,
+        ("POST", "/api/v1/pricing/price-lists/draft/calculate"): pricing_manage,
+        ("GET", "/api/v1/pricing/price-lists/{version_id}"): pricing_manage,
+        ("POST", "/api/v1/pricing/calculate"): pricing_view,
     }
 
 
@@ -162,6 +191,7 @@ def test_role_permissions_match_the_agreed_boundaries() -> None:
         "orders.cancel",
         "payments.record",
         "receipts.issue",
+        "pricing.view",  # Phase 6: see prices and calculate; never change them
     }
     # Operators: all OPEN orders (no orders.view_all), move statuses, no editing or cancelling.
     assert {p.value for p in ROLE_PERMISSIONS[Role.OPERATOR]} == {

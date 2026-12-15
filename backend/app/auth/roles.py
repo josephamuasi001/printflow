@@ -9,7 +9,7 @@ what to display; the backend checks again on every request.
 Agreed boundaries (Phase 4 review):
 
 - Owner/Admin: full access.
-- Cashier/Front desk: customers, orders, payments, receipts.
+- Cashier/Front desk: customers, orders, payments, receipts, viewing prices.
 - Operator: documents, print queue, printing, viewing orders.
 
 Not every print shop has this staff structure. Changing it means editing
@@ -53,6 +53,9 @@ class Permission(StrEnum):
     PAYMENTS_RECORD = "payments.record"
     RECEIPTS_ISSUE = "receipts.issue"
     ORDERS_CANCEL = "orders.cancel"
+    # See the service catalogue and current prices, and calculate prices
+    # (Phase 6). Changing them is pricing.manage (Owner/Admin only).
+    PRICING_VIEW = "pricing.view"
     # Without this, orders.view shows OPEN orders only (owner's decision for
     # operators: all open orders). With it: also collected and cancelled
     # orders, and customers' order histories.
@@ -80,6 +83,7 @@ ROLE_PERMISSIONS: dict[Role, frozenset[Permission]] = {
             Permission.ORDERS_CANCEL,
             Permission.PAYMENTS_RECORD,
             Permission.RECEIPTS_ISSUE,
+            Permission.PRICING_VIEW,
         }
     ),
     Role.OPERATOR: frozenset(
