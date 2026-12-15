@@ -16,6 +16,7 @@ from backend.app.models.order_adjustment import ORDER_ADJUSTMENT_TRIGGERS, Order
 from backend.app.models.order_event import ORDER_EVENT_TRIGGERS, OrderEvent
 from backend.app.models.order_line import OrderLine
 from backend.app.models.order_number_sequence import OrderNumberSequence
+from backend.app.models.payment import PAYMENT_TRIGGERS, Payment
 from backend.app.models.portal import PORTAL_TRIGGERS, PortalSubmission, PortalSubmissionItem
 from backend.app.models.print_attempt import PRINT_ATTEMPT_TRIGGERS, PrintAttempt
 from backend.app.models.price_list import (
@@ -47,6 +48,8 @@ PROTECTED_TABLE_TRIGGERS: dict[str, frozenset[str]] = {
     # cannot change after submission and a decision is final.
     **PORTAL_TRIGGERS,
     "print_attempts": PRINT_ATTEMPT_TRIGGERS,
+    # Phase 9: payments are append-only; corrections happen outside the ledger.
+    "payments": PAYMENT_TRIGGERS,
 }
 
 __all__ = [
@@ -62,6 +65,7 @@ __all__ = [
     "OrderEvent",
     "OrderLine",
     "OrderNumberSequence",
+    "Payment",
     "PortalSubmission",
     "PortalSubmissionItem",
     "PrintAttempt",

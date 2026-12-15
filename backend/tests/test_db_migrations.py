@@ -68,6 +68,7 @@ def test_new_database_is_empty_then_current(db_path: Path) -> None:
             "0008",
             "0009",
             "0010",
+            "0011",
         ]
         apply_migrations(db_path)
         status = inspect_schema(database.engine)

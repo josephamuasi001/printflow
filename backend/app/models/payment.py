@@ -1,0 +1,56 @@
+"""Immutable payment records and printable receipt identifiers (Phase 9)."""
+
+from __future__ import annotations
+
+import uuid
+from datetime import datetime
+
+from sqlalchemy import CheckConstraint, ForeignKey, Index, String, UniqueConstraint
+from sqlalchemy.orm import Mapped, mapped_column
+
+from backend.app.db import clock
+from backend.app.db.base import Base
+from backend.app.db.mixins import UUIDPrimaryKeyMixin
+from backend.app.db.types import Pesewas, UTCDateTime, UUIDType
+
+PAYMENT_METHODS = ("cash", "mobile_money", "bank_transfer")
+PAYMENT_TRIGGERS: frozenset[str] = frozenset({"trg_payments_no_update", "trg_payments_no_delete"})
+
+
+def _now() -> datetime:
+    return clock.utc_now()
+
+
+class Payment(UUIDPrimaryKeyMixin, Base):
+    __tablename__ = "payments"
+    __table_args__ = (
+        CheckConstraint("method IN ('cash', 'mobile_money', 'bank_transfer')", name="method_valid"),
+        CheckConstraint("received_pesewas BETWEEN 1 AND 999999999", name="received_range"),
+        CheckConstraint("change_pesewas BETWEEN 0 AND received_pesewas", name="change_range"),
+        CheckConstraint(
+            "applied_pesewas BETWEEN 1 AND received_pesewas AND "
+            "received_pesewas = applied_pesewas + change_pesewas",
+            name="amounts_add_up",
+        ),
+        CheckConstraint("method = 'cash' OR change_pesewas = 0", name="change_is_cash_only"),
+        CheckConstraint("balance_after_pesewas >= 0", name="balance_nonnegative"),
+        CheckConstraint("length(receipt_number) BETWEEN 1 AND 60", name="receipt_number_length"),
+        UniqueConstraint("receipt_number"),
+        UniqueConstraint("idempotency_key"),
+        Index("ix_payments_order_created", "order_id", "created_at"),
+    )
+
+    order_id: Mapped[uuid.UUID] = mapped_column(
+        UUIDType, ForeignKey("orders.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    employee_id: Mapped[uuid.UUID] = mapped_column(
+        UUIDType, ForeignKey("employees.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    method: Mapped[str] = mapped_column(String(20), nullable=False)
+    received_pesewas: Mapped[int] = mapped_column(Pesewas, nullable=False)
+    change_pesewas: Mapped[int] = mapped_column(Pesewas, nullable=False, default=0)
+    applied_pesewas: Mapped[int] = mapped_column(Pesewas, nullable=False)
+    balance_after_pesewas: Mapped[int] = mapped_column(Pesewas, nullable=False)
+    receipt_number: Mapped[str] = mapped_column(String(60), nullable=False)
+    idempotency_key: Mapped[uuid.UUID] = mapped_column(UUIDType, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, nullable=False, default=_now)

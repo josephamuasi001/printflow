@@ -21,6 +21,7 @@ from backend.app.services.documents import detect as document_detect
 from backend.app.services.documents import records as document_records
 from backend.app.services.documents import storage as document_storage
 from backend.app.services import printing as printing_service
+from backend.app.services import payments as payment_service
 from backend.app.services.money import MoneyInputError
 from backend.app.services.portal import PortalError
 from backend.app.services.pricing import common as pricing_common
@@ -182,4 +183,7 @@ def translate_service_errors() -> Iterator[None]:
         ) from None
     # --- staff printing ---
     except printing_service.PrintJobError as error:
+        raise ApiError(error.status, error.message, code=error.code) from None
+    # --- payments and receipts ---
+    except payment_service.PaymentError as error:
         raise ApiError(error.status, error.message, code=error.code) from None

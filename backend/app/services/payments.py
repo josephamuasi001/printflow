@@ -1,0 +1,286 @@
+"""Staff-recorded payments and audited, in-app receipts (Phase 9)."""
+
+from __future__ import annotations
+
+import uuid
+from dataclasses import dataclass
+
+from sqlalchemy import func, or_, select
+from sqlalchemy.orm import Session
+
+from backend.app.auth.roles import Permission
+from backend.app.auth.sessions import AuthContext
+from backend.app.db import clock
+from backend.app.db.session import Database
+from backend.app.db.types import new_id
+from backend.app.models.customer import Customer
+from backend.app.models.employee import Employee
+from backend.app.models.order import CANCELLED, OPEN_STATUSES, Order
+from backend.app.models.payment import PAYMENT_METHODS, Payment
+from backend.app.services import audit, money, orders as order_service
+
+DEFAULT_PAGE_SIZE = 50
+MAX_PAGE_SIZE = 100
+SEARCH_MAX_LENGTH = 100
+METHOD_LABELS = {
+    "cash": "Cash",
+    "mobile_money": "Mobile Money",
+    "bank_transfer": "Bank transfer",
+}
+
+
+class PaymentError(Exception):
+    def __init__(self, code: str, message: str, status: int = 409) -> None:
+        super().__init__(message)
+        self.code = code
+        self.message = message
+        self.status = status
+
+
+@dataclass(frozen=True)
+class PaymentEntry:
+    payment: Payment
+    employee_name: str
+
+
+@dataclass(frozen=True)
+class PaymentOrder:
+    order_id: uuid.UUID
+    order_number: str
+    status: str
+    customer_name: str | None
+    total_pesewas: int | None
+    paid_pesewas: int
+    balance_due_pesewas: int | None
+
+
+@dataclass(frozen=True)
+class PaymentHistory:
+    order: PaymentOrder
+    payments: list[PaymentEntry]
+
+
+@dataclass(frozen=True)
+class PaymentPage:
+    orders: list[PaymentOrder]
+    total: int
+
+
+@dataclass(frozen=True)
+class Receipt:
+    payment: Payment
+    employee_name: str
+    order: PaymentOrder
+    customer_name: str | None
+
+
+def _paid_total(session: Session, order_id: uuid.UUID) -> int:
+    return int(
+        session.scalar(
+            select(func.coalesce(func.sum(Payment.applied_pesewas), 0)).where(Payment.order_id == order_id)
+        )
+        or 0
+    )
+
+
+def _order_summary(
+    session: Session,
+    order: Order,
+    paid: int | None = None,
+    customer: Customer | None = None,
+) -> PaymentOrder:
+    if order.customer_id and customer is None:
+        customer = session.get(Customer, order.customer_id)
+    paid_amount = _paid_total(session, order.id) if paid is None else paid
+    total = order.total_pesewas
+    balance = None if total is None else max(total - paid_amount, 0)
+    return PaymentOrder(
+        order_id=order.id,
+        order_number=order.order_number,
+        status=order.status,
+        customer_name=customer.full_name if customer else order.walk_in_name,
+        total_pesewas=total,
+        paid_pesewas=paid_amount,
+        balance_due_pesewas=balance,
+    )
+
+
+def _payment_history(session: Session, order: Order) -> PaymentHistory:
+    rows = session.execute(
+        select(Payment, Employee.full_name)
+        .join(Employee, Employee.id == Payment.employee_id)
+        .where(Payment.order_id == order.id)
+        .order_by(Payment.created_at, Payment.id)
+    ).all()
+    return PaymentHistory(
+        order=_order_summary(session, order),
+        payments=[PaymentEntry(payment, employee_name) for payment, employee_name in rows],
+    )
+
+
+def _visible_order_for(session: Session, actor: AuthContext, order_id: uuid.UUID) -> tuple[Employee, Order]:
+    acting, permissions = order_service._fresh_actor(session, actor, Permission.PAYMENTS_RECORD)
+    return acting, order_service._visible_order(session, order_id, permissions)
+
+
+def get_order_payments(database: Database, actor: AuthContext, order_id: uuid.UUID) -> PaymentHistory:
+    with database.read() as session:
+        _acting, order = _visible_order_for(session, actor, order_id)
+        return _payment_history(session, order)
+
+
+def list_orders_due(
+    database: Database,
+    actor: AuthContext,
+    *,
+    query: str | None = None,
+    limit: int = DEFAULT_PAGE_SIZE,
+    offset: int = 0,
+) -> PaymentPage:
+    if not 1 <= limit <= MAX_PAGE_SIZE or offset < 0:
+        raise PaymentError("invalid_page", "The requested page is invalid.", 422)
+    text = " ".join((query or "").split())
+    if len(text) > SEARCH_MAX_LENGTH:
+        raise PaymentError("query_too_long", "Search text is too long.", 422)
+    paid = (
+        select(func.coalesce(func.sum(Payment.applied_pesewas), 0))
+        .where(Payment.order_id == Order.id)
+        .scalar_subquery()
+    )
+    conditions = [Order.status != CANCELLED, Order.total_pesewas.is_not(None), Order.total_pesewas > paid]
+    if text:
+        conditions.append(
+            or_(
+                Order.order_number.contains(text.upper(), autoescape=True),
+                Order.walk_in_name.contains(text, autoescape=True),
+                Customer.full_name.contains(text, autoescape=True),
+            )
+        )
+    with database.read() as session:
+        _acting, permissions = order_service._fresh_actor(session, actor, Permission.PAYMENTS_RECORD)
+        if Permission.ORDERS_VIEW_ALL not in permissions:
+            conditions.append(Order.status.in_(OPEN_STATUSES))
+        base = select(Order.id).outerjoin(Customer, Customer.id == Order.customer_id).where(*conditions)
+        total = int(session.scalar(select(func.count()).select_from(base.subquery())) or 0)
+        rows = session.execute(
+            select(Order, Customer, paid)
+            .outerjoin(Customer, Customer.id == Order.customer_id)
+            .where(*conditions)
+            .order_by(Order.due_date.is_(None), Order.due_date, Order.created_at, Order.id)
+            .limit(limit)
+            .offset(offset)
+        ).all()
+        return PaymentPage(
+            orders=[
+                _order_summary(session, order, int(paid_amount), customer)
+                for order, customer, paid_amount in rows
+            ],
+            total=total,
+        )
+
+
+def record_payment(
+    database: Database,
+    actor: AuthContext,
+    order_id: uuid.UUID,
+    *,
+    method: str,
+    amount: object,
+    idempotency_key: uuid.UUID,
+) -> PaymentHistory:
+    if method not in PAYMENT_METHODS:
+        raise PaymentError("invalid_method", "Choose Cash, Mobile Money, or bank transfer.", 422)
+    received = money.parse_amount(amount, what="payment amount")
+    if received <= 0:
+        raise PaymentError("invalid_amount", "The payment must be more than GH₵0.00.", 422)
+
+    with database.transaction() as session:
+        acting, order = _visible_order_for(session, actor, order_id)
+        existing = session.scalar(select(Payment).where(Payment.idempotency_key == idempotency_key))
+        if existing is not None:
+            if (
+                existing.order_id != order.id
+                or existing.employee_id != acting.id
+                or existing.method != method
+                or existing.received_pesewas != received
+            ):
+                raise PaymentError(
+                    "idempotency_conflict",
+                    "This payment request key was already used with different details. Reload the order before retrying.",
+                )
+            return _payment_history(session, order)
+        if order.status == CANCELLED:
+            raise PaymentError("order_cancelled", "Payments cannot be recorded on a cancelled order.")
+        if order.total_pesewas is None:
+            raise PaymentError("order_not_priced", "Price every line before recording a payment.")
+        balance = order.total_pesewas - _paid_total(session, order.id)
+        if balance <= 0:
+            raise PaymentError("already_paid", "This order has no balance due.")
+        if received > balance and method != "cash":
+            raise PaymentError(
+                "noncash_overpayment",
+                "Mobile Money and bank-transfer payments cannot exceed the remaining balance.",
+            )
+        applied = min(received, balance)
+        change = received - applied
+        payment_id = new_id()
+        payment = Payment(
+            id=payment_id,
+            order_id=order.id,
+            employee_id=acting.id,
+            method=method,
+            received_pesewas=received,
+            change_pesewas=change,
+            applied_pesewas=applied,
+            balance_after_pesewas=balance - applied,
+            receipt_number=f"PF-R-{payment_id.hex.upper()}",
+            idempotency_key=idempotency_key,
+            created_at=clock.utc_now(),
+        )
+        session.add(payment)
+        session.flush()
+        audit.record(
+            session,
+            action="payment.recorded",
+            outcome="success",
+            actor_employee_id=acting.id,
+            target_type="payment",
+            target_id=payment.id,
+            details={
+                "order_id": str(order.id),
+                "method": method,
+                "received_pesewas": received,
+                "change_pesewas": change,
+                "applied_pesewas": applied,
+                "balance_after_pesewas": payment.balance_after_pesewas,
+            },
+        )
+        return _payment_history(session, order)
+
+
+def issue_receipt(database: Database, actor: AuthContext, payment_id: uuid.UUID) -> Receipt:
+    with database.transaction() as session:
+        acting, permissions = order_service._fresh_actor(session, actor, Permission.RECEIPTS_ISSUE)
+        payment = session.get(Payment, payment_id)
+        if payment is None:
+            raise PaymentError("not_found", "Payment not found.", 404)
+        order = order_service._visible_order(session, payment.order_id, permissions)
+        employee = session.get(Employee, payment.employee_id)
+        if employee is None:
+            raise PaymentError("not_found", "Payment not found.", 404)
+        customer = session.get(Customer, order.customer_id) if order.customer_id else None
+        audit.record(
+            session,
+            action="receipt.issued",
+            outcome="success",
+            actor_employee_id=acting.id,
+            target_type="payment",
+            target_id=payment.id,
+            details={"order_id": str(order.id), "receipt_number": payment.receipt_number, "channel": "in_app"},
+        )
+        return Receipt(
+            payment=payment,
+            employee_name=employee.full_name,
+            order=_order_summary(session, order),
+            customer_name=customer.full_name if customer else order.walk_in_name,
+        )

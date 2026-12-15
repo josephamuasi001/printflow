@@ -71,6 +71,7 @@ from backend.app.models.order import (
 from backend.app.models.order_event import OrderEvent
 from backend.app.models.order_adjustment import OrderAdjustment
 from backend.app.models.order_line import COLOUR_MODES, DESCRIPTION_MAX_LENGTH, MAX_COPIES, NOTES_MAX_LENGTH, OrderLine
+from backend.app.models.payment import Payment
 from backend.app.models.price_list import PriceListVersion
 from backend.app.models.service import PRINTING
 from backend.app.services import audit, order_numbers, order_pricing
@@ -371,6 +372,16 @@ def _active_lines(session: Session, order_id: uuid.UUID) -> list[OrderLine]:
             .order_by(OrderLine.line_no)
         )
     )
+
+
+def _ensure_total_editable(session: Session, order: Order) -> None:
+    has_payment = session.scalar(select(Payment.id).where(Payment.order_id == order.id).limit(1))
+    if has_payment is not None:
+        raise OrderInputError(
+            "payment_locks_price",
+            "This order has a payment, so changes that affect its total are locked.",
+            status=409,
+        )
 
 
 # --- prices (Phase 6) -------------------------------------------------------------------------------
@@ -817,6 +828,7 @@ def add_line(
         _check_version(order, version)
         if len(_active_lines(session, order.id)) >= MAX_ACTIVE_LINES:
             raise OrderInputError("too_many_lines", f"An order can have at most {MAX_ACTIVE_LINES} lines.")
+        _ensure_total_editable(session, order)
         if clean.pricing is not None:
             _require_pricing(permissions)
         priced, colour = _price_new(session, _Versions(session), clean)
@@ -946,6 +958,8 @@ def update_line(
             details.pop("service_changed", None)
 
         if details:
+            if {"copies", "colour_mode", "priced", "price_changed", "service_changed"} & details.keys():
+                _ensure_total_editable(session, order)
             details["line_no"] = line.line_no
             _refresh_totals(session, order)
             _bump(order)
@@ -968,6 +982,7 @@ def remove_line(
             raise OrderInputError(
                 "last_line", "An order needs at least one line. Cancel the order instead.", status=409
             )
+        _ensure_total_editable(session, order)
         line.removed_at = now
         _refresh_totals(session, order)
         _bump(order)

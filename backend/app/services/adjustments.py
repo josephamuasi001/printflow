@@ -112,6 +112,7 @@ def add_adjustment(
         if not order.is_open:
             raise order_service.OrderClosedError()
         order_service._check_version(order, version)
+        order_service._ensure_total_editable(session, order)
         if order.total_pesewas is None or order.subtotal_pesewas is None:
             raise OrderNotPricedError()
 
@@ -185,6 +186,7 @@ def void_adjustment(
         if not order.is_open:
             raise order_service.OrderClosedError()
         order_service._check_version(order, version)
+        order_service._ensure_total_editable(session, order)
         adjustment = session.get(OrderAdjustment, adjustment_id, populate_existing=True)
         if adjustment is None or adjustment.order_id != order.id:
             raise AdjustmentNotFoundError()
