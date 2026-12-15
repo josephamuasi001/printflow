@@ -243,6 +243,8 @@ class ServiceOut(BaseModel):
     description: str | None
     sort_order: int
     archived: bool
+    # Phase 7 M3: offered on the customer upload portal (set by portal.manage).
+    portal_visible: bool
     options: list[OptionOut]
     addons: list[AddonOut]
 
@@ -380,6 +382,7 @@ def _service_out(rows: ServiceRows) -> ServiceOut:
         description=service.description,
         sort_order=service.sort_order,
         archived=service.is_archived,
+        portal_visible=service.portal_visible,
         options=[
             OptionOut(
                 id=entry.option.id,

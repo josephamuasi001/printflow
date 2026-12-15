@@ -6,7 +6,8 @@ Rules (Phase 7 M1):
   OPEN orders only (received, in progress, ready for pickup): like order
   lines, a collected or cancelled order no longer changes.
 - Who sees a document is who sees its order: without ``orders.view_all``
-  (operators) only documents of open orders exist.
+  (operators) only documents of open orders exist. A portal document not
+  yet on an order is seen by staff with ``portal.review`` (Phase 7 M3).
 - Removal needs a reason (3-500 characters). The file is kept on disk;
   deleting files waits for the owner's retention decision.
 - Everything that changes something is audited in the same transaction.
@@ -134,8 +135,15 @@ def _open_order(session: Session, order_id: uuid.UUID, permissions: Collection[P
 
 def _visible_document(session: Session, document_id: uuid.UUID, permissions: Collection[Permission]) -> Document:
     document = session.get(Document, document_id, populate_existing=True)
-    if document is None or document.order_id is None:
+    if document is None:
         raise DocumentNotFoundError()
+    if document.order_id is None:
+        # A portal document before its request is accepted (Phase 7 M3).
+        from backend.app.services.portal.review import visible_portal_document
+
+        if not visible_portal_document(session, document, permissions):
+            raise DocumentNotFoundError()
+        return document
     order = session.get(Order, document.order_id)
     if order is None or not order_service._may_see(order, permissions):
         raise DocumentNotFoundError()
@@ -386,7 +394,12 @@ def remove_document(database: Database, actor: AuthContext, document_id: uuid.UU
         document = _visible_document(session, document_id, permissions)
         if document.is_removed:
             raise DocumentRemovedError()
-        assert document.order_id is not None
+        if document.order_id is None:
+            raise DocumentInputError(
+                "portal_request_document",
+                "This file belongs to a portal request that is not accepted yet. Reject the request instead.",
+                status=409,
+            )
         _open_order(session, document.order_id, permissions)
         document.removed_at = clock.utc_now()
         document.removed_by_employee_id = acting.id

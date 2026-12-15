@@ -73,6 +73,11 @@ class Permission(StrEnum):
     # Documents (Phase 7). View: see an order's documents and their files
     # (only for orders the employee can see). Manage: upload and remove.
     DOCUMENTS_VIEW = "documents.view"
+    # Customer upload portal (Phase 7 M3). Review: see customers' requests
+    # and their files, accept (creates the order) or reject. Manage: turn the
+    # portal on or off, its address and access key, which services it offers.
+    PORTAL_REVIEW = "portal.review"
+    PORTAL_MANAGE = "portal.manage"
     # Production
     DOCUMENTS_MANAGE = "documents.manage"
     PRINT_QUEUE_MANAGE = "print_queue.manage"
@@ -97,6 +102,8 @@ ROLE_PERMISSIONS: dict[Role, frozenset[Permission]] = {
             # Phase 7: see documents. Uploading (documents.manage) for
             # cashiers is an open owner's decision; not granted.
             Permission.DOCUMENTS_VIEW,
+            # Phase 7 M3 (owner's decision): cashiers review portal requests.
+            Permission.PORTAL_REVIEW,
         }
     ),
     Role.OPERATOR: frozenset(

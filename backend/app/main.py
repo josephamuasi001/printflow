@@ -50,6 +50,8 @@ def create_app(settings: Settings, *, token: str, port: int, database: Database 
     app.state.database = database
     # Set by backend/app/__main__.py; absent in tests (they run the queue directly).
     app.state.preparation_worker = None
+    # The customer upload portal's listener (Phase 7 M3); also set by __main__.
+    app.state.portal_server = None
 
     register_error_handlers(app)
 

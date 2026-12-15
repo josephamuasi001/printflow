@@ -14,6 +14,10 @@ Layout under ``<data dir>\\documents\\``::
                                        document is prepared again.
     work\\<random>\\                     preparation in progress. Emptied at
                                        every startup.
+    portal\\<item id hex>               a file in a customer's portal request
+                                       that is not submitted yet (M3). Moved
+                                       into ``originals`` at submission;
+                                       deleted when the draft expires.
 
 File names on disk contain only random ids: the name a file had when it was
 uploaded (which may contain a customer's name) is kept in the database only.
@@ -39,14 +43,17 @@ INCOMING = "incoming"
 PREPARED = "prepared"
 PREVIEWS = "previews"
 WORK = "work"
+PORTAL = "portal"
 
 _STORAGE_KEY = re.compile(r"originals/[0-9a-f]{2}/[0-9a-f]{32}|prepared/[0-9a-f]{2}/[0-9a-f]{32}\.pdf")
 
 # Uploads are refused when the disk would be left with less free space than
 # this, so a full disk never stops the database, its write-ahead log or its
-# backups from working. A technical safety margin, not a business limit (the
-# portal's own floor is an open owner's decision).
+# backups from working. A technical safety margin, not a business limit.
 MIN_FREE_BYTES_AFTER_UPLOAD = 1024 * 1024 * 1024  # 1 GiB
+# Customer portal uploads stop earlier (owner's decision, Phase 7 M3): staff
+# uploads keep working when customers can no longer upload.
+PORTAL_MIN_FREE_BYTES = 5 * 1024 * 1024 * 1024  # 5 GiB
 
 
 class StorageError(RuntimeError):
@@ -89,10 +96,12 @@ def new_incoming_path(documents_dir: Path) -> Path:
     return incoming_dir(documents_dir) / f"{secrets.token_hex(16)}.part"
 
 
-def check_free_space(documents_dir: Path, needed_bytes: int) -> None:
+def check_free_space(documents_dir: Path, needed_bytes: int, *, keep_free: int | None = None) -> None:
+    """``keep_free``: the floor to keep (default: MIN_FREE_BYTES_AFTER_UPLOAD)."""
     ensure_folders(documents_dir)
+    floor = MIN_FREE_BYTES_AFTER_UPLOAD if keep_free is None else keep_free
     free = shutil.disk_usage(documents_dir).free
-    if free - needed_bytes < MIN_FREE_BYTES_AFTER_UPLOAD:
+    if free - needed_bytes < floor:
         raise DiskFullError()
 
 
@@ -209,3 +218,31 @@ def replace_previews(documents_dir: Path, made: Path, document_id: uuid.UUID) ->
 def clean_work(documents_dir: Path) -> None:
     """Startup: delete preparation work left by a crash."""
     remove_tree(documents_dir / WORK)
+
+
+# --- Phase 7 M3: customer portal drafts -------------------------------------------------------
+
+
+def portal_draft_path(documents_dir: Path, item_id: uuid.UUID) -> Path:
+    folder = documents_dir / PORTAL
+    folder.mkdir(parents=True, exist_ok=True)
+    return folder / item_id.hex
+
+
+def clean_portal_drafts(documents_dir: Path, keep: set[uuid.UUID]) -> int:
+    """Delete draft files whose item no longer exists (``keep``: the ids of
+    items in drafts). Only plain files named by an id hex are touched."""
+    folder = documents_dir / PORTAL
+    if not folder.is_dir():
+        return 0
+    wanted = {item_id.hex for item_id in keep}
+    removed = 0
+    for entry in folder.iterdir():
+        if entry.is_file() and not entry.is_symlink() and re.fullmatch(r"[0-9a-f]{32}", entry.name):
+            if entry.name not in wanted:
+                try:
+                    discard(entry)
+                    removed += 1
+                except OSError:
+                    logger.warning("Could not delete an abandoned portal file")
+    return removed

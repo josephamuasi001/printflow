@@ -63,7 +63,7 @@ def test_every_route_has_exactly_one_access_marker(settings: Settings) -> None:
         rules = _rules(dependant)
         assert len(rules) == 1, f"{sorted(methods)} {path} has {len(rules)} access markers"
     # 2 health, 8 auth, 7 employees, 7 customers, 13 orders, 4 settings, 24 pricing
-    assert len(routes) == 74
+    assert len(routes) == 84
 
 
 def test_marker_check_detects_unmarked_and_double_marked_routes(settings: Settings) -> None:
@@ -113,6 +113,8 @@ def test_route_access_table(settings: Settings) -> None:
     pricing_manage = AccessRule("permission", permission=Permission.PRICING_MANAGE)
     documents_view = AccessRule("permission", permission=Permission.DOCUMENTS_VIEW)
     documents_manage = AccessRule("permission", permission=Permission.DOCUMENTS_MANAGE)
+    portal_review = AccessRule("permission", permission=Permission.PORTAL_REVIEW)
+    portal_manage = AccessRule("permission", permission=Permission.PORTAL_MANAGE)
     assert table == {
         ("GET", "/health"): public,
         ("GET", "/api/v1/health"): public,
@@ -190,6 +192,17 @@ def test_route_access_table(settings: Settings) -> None:
         ("GET", "/api/v1/documents/{document_id}/prepared"): documents_view,
         ("GET", "/api/v1/documents/{document_id}/previews/{page}"): documents_view,
         ("POST", "/api/v1/documents/{document_id}/prepare"): documents_manage,
+        # Phase 7 M3: customer upload portal (staff side)
+        ("GET", "/api/v1/portal/status"): portal_review,
+        ("GET", "/api/v1/portal/qr.svg"): portal_review,
+        ("PUT", "/api/v1/portal/settings"): portal_manage,
+        ("POST", "/api/v1/portal/settings/new-key"): portal_manage,
+        ("PUT", "/api/v1/portal/services/{service_id}"): portal_manage,
+        ("GET", "/api/v1/portal/requests"): portal_review,
+        ("GET", "/api/v1/portal/requests/{request_id}"): portal_review,
+        ("POST", "/api/v1/portal/requests/{request_id}/review"): portal_review,
+        ("POST", "/api/v1/portal/requests/{request_id}/accept"): portal_review,
+        ("POST", "/api/v1/portal/requests/{request_id}/reject"): portal_review,
     }
 
 
@@ -211,6 +224,7 @@ def test_role_permissions_match_the_agreed_boundaries() -> None:
         "pricing.view",  # Phase 6: see prices and calculate; never change them
         "orders.adjust",  # Phase 6 M2: percentage discounts within the cashier limit
         "documents.view",  # Phase 7 M1: see documents (uploading is an open decision)
+        "portal.review",  # Phase 7 M3: review customers' portal requests
     }
     # Operators: all OPEN orders (no orders.view_all), move statuses, no editing or cancelling.
     assert {p.value for p in ROLE_PERMISSIONS[Role.OPERATOR]} == {
@@ -229,6 +243,7 @@ def test_role_permissions_match_the_agreed_boundaries() -> None:
         "backups.manage",
         "audit.view",
         "orders.adjust_unlimited",
+        "portal.manage",
     }
     for role in (Role.CASHIER, Role.OPERATOR):
         assert not admin_only & {p.value for p in ROLE_PERMISSIONS[role]}

@@ -21,6 +21,7 @@ from backend.app.services.documents import detect as document_detect
 from backend.app.services.documents import records as document_records
 from backend.app.services.documents import storage as document_storage
 from backend.app.services.money import MoneyInputError
+from backend.app.services.portal import PortalError
 from backend.app.services.pricing import common as pricing_common
 from backend.app.services.pricing import engine as pricing_engine
 
@@ -151,6 +152,9 @@ def translate_service_errors() -> Iterator[None]:
         raise ApiError(422, error.message, code="not_offered") from None
     except MoneyInputError as error:
         raise ApiError(422, str(error), code="invalid_amount") from None
+    # --- customer upload portal (Phase 7 M3) ---
+    except PortalError as error:
+        raise ApiError(error.status, error.message, code=error.code) from None
     # --- documents ---
     except document_records.DocumentNotFoundError:
         raise ApiError(404, "Document not found.", code="not_found") from None
