@@ -70,6 +70,9 @@ class Permission(StrEnum):
     ORDERS_VIEW = "orders.view"
     # Move an order between received, in progress and ready for pickup.
     ORDERS_UPDATE_STATUS = "orders.update_status"
+    # Documents (Phase 7). View: see an order's documents and their files
+    # (only for orders the employee can see). Manage: upload and remove.
+    DOCUMENTS_VIEW = "documents.view"
     # Production
     DOCUMENTS_MANAGE = "documents.manage"
     PRINT_QUEUE_MANAGE = "print_queue.manage"
@@ -91,12 +94,16 @@ ROLE_PERMISSIONS: dict[Role, frozenset[Permission]] = {
             Permission.RECEIPTS_ISSUE,
             Permission.PRICING_VIEW,
             Permission.ORDERS_ADJUST,
+            # Phase 7: see documents. Uploading (documents.manage) for
+            # cashiers is an open owner's decision; not granted.
+            Permission.DOCUMENTS_VIEW,
         }
     ),
     Role.OPERATOR: frozenset(
         {
             Permission.ORDERS_VIEW,
             Permission.ORDERS_UPDATE_STATUS,
+            Permission.DOCUMENTS_VIEW,
             Permission.DOCUMENTS_MANAGE,
             Permission.PRINT_QUEUE_MANAGE,
             Permission.PRINTING_RUN,

@@ -63,7 +63,7 @@ def test_every_route_has_exactly_one_access_marker(settings: Settings) -> None:
         rules = _rules(dependant)
         assert len(rules) == 1, f"{sorted(methods)} {path} has {len(rules)} access markers"
     # 2 health, 8 auth, 7 employees, 7 customers, 13 orders, 4 settings, 24 pricing
-    assert len(routes) == 65
+    assert len(routes) == 71
 
 
 def test_marker_check_detects_unmarked_and_double_marked_routes(settings: Settings) -> None:
@@ -111,6 +111,8 @@ def test_route_access_table(settings: Settings) -> None:
     settings_manage = AccessRule("permission", permission=Permission.SETTINGS_MANAGE)
     pricing_view = AccessRule("permission", permission=Permission.PRICING_VIEW)
     pricing_manage = AccessRule("permission", permission=Permission.PRICING_MANAGE)
+    documents_view = AccessRule("permission", permission=Permission.DOCUMENTS_VIEW)
+    documents_manage = AccessRule("permission", permission=Permission.DOCUMENTS_MANAGE)
     assert table == {
         ("GET", "/health"): public,
         ("GET", "/api/v1/health"): public,
@@ -177,6 +179,13 @@ def test_route_access_table(settings: Settings) -> None:
         ("POST", "/api/v1/pricing/price-lists/draft/calculate"): pricing_manage,
         ("GET", "/api/v1/pricing/price-lists/{version_id}"): pricing_manage,
         ("POST", "/api/v1/pricing/calculate"): pricing_view,
+        # Phase 7 M1: documents
+        ("GET", "/api/v1/documents"): documents_view,
+        ("POST", "/api/v1/documents"): documents_manage,
+        ("GET", "/api/v1/documents/{document_id}"): documents_view,
+        ("GET", "/api/v1/documents/{document_id}/file"): documents_view,
+        ("POST", "/api/v1/documents/{document_id}/verify"): documents_view,
+        ("POST", "/api/v1/documents/{document_id}/remove"): documents_manage,
     }
 
 
@@ -197,11 +206,13 @@ def test_role_permissions_match_the_agreed_boundaries() -> None:
         "receipts.issue",
         "pricing.view",  # Phase 6: see prices and calculate; never change them
         "orders.adjust",  # Phase 6 M2: percentage discounts within the cashier limit
+        "documents.view",  # Phase 7 M1: see documents (uploading is an open decision)
     }
     # Operators: all OPEN orders (no orders.view_all), move statuses, no editing or cancelling.
     assert {p.value for p in ROLE_PERMISSIONS[Role.OPERATOR]} == {
         "orders.view",
         "orders.update_status",
+        "documents.view",
         "documents.manage",
         "print_queue.manage",
         "printing.run",

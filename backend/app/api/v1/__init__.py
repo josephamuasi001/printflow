@@ -2,7 +2,7 @@
 
 from fastapi import APIRouter
 
-from backend.app.api.v1 import auth, customers, employees, health, orders, pricing, settings
+from backend.app.api.v1 import auth, customers, documents, employees, health, orders, pricing, settings
 
 router = APIRouter(prefix="/api/v1")
 router.include_router(health.router)
@@ -11,4 +11,5 @@ router.include_router(employees.router)
 router.include_router(customers.router)
 router.include_router(orders.router)
 router.include_router(pricing.router)
+router.include_router(documents.router)
 router.include_router(settings.router)

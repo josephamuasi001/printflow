@@ -17,6 +17,9 @@ from backend.app.services import customers as customer_service
 from backend.app.services import employees as employee_service
 from backend.app.services import order_numbers
 from backend.app.services import orders as order_service
+from backend.app.services.documents import detect as document_detect
+from backend.app.services.documents import records as document_records
+from backend.app.services.documents import storage as document_storage
 from backend.app.services.money import MoneyInputError
 from backend.app.services.pricing import common as pricing_common
 from backend.app.services.pricing import engine as pricing_engine
@@ -148,3 +151,25 @@ def translate_service_errors() -> Iterator[None]:
         raise ApiError(422, error.message, code="not_offered") from None
     except MoneyInputError as error:
         raise ApiError(422, str(error), code="invalid_amount") from None
+    # --- documents ---
+    except document_records.DocumentNotFoundError:
+        raise ApiError(404, "Document not found.", code="not_found") from None
+    except document_records.DocumentRemovedError:
+        raise ApiError(409, "This document has been removed.", code="document_removed") from None
+    except document_records.FileRefusedError as error:
+        raise ApiError(422, error.message, code=error.code) from None
+    except document_records.DocumentInputError as error:
+        raise ApiError(error.status, error.message, code=error.code) from None
+    except document_records.FileIntegrityError:
+        raise ApiError(
+            409,
+            "The stored file is missing or has changed since it was uploaded, so it cannot be used. "
+            "Upload the file again.",
+            code="file_integrity_failed",
+        ) from None
+    except document_detect.FileNameError as error:
+        raise ApiError(422, error.message, code=error.code) from None
+    except document_storage.DiskFullError:
+        raise ApiError(
+            507, "There is not enough free disk space for this file. Free some space and try again.", code="disk_full"
+        ) from None

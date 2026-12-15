@@ -20,6 +20,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from backend.app import __version__
 from backend.app.api.v1 import router as api_v1_router
+from backend.app.api.v1.documents import FILE_NAME_HEADER
 from backend.app.auth.dependencies import public
 from backend.app.auth.sessions import SESSION_HEADER
 from backend.app.core.config import LOOPBACK_HOST, Settings
@@ -68,7 +69,8 @@ def create_app(settings: Settings, *, token: str, port: int, database: Database 
         CORSMiddleware,
         allow_origins=settings.allowed_origins,
         allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
-        allow_headers=["Authorization", "Content-Type", SESSION_HEADER],
+        # X-File-Name: the uploaded file's name (Phase 7, /api/v1/documents).
+        allow_headers=["Authorization", "Content-Type", SESSION_HEADER, FILE_NAME_HEADER],
         expose_headers=["X-Request-ID"],
         allow_credentials=False,
     )

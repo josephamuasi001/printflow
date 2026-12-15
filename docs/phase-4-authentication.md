@@ -38,6 +38,7 @@ in the backend checks role names.
 | `orders.adjust_unlimited` *(Phase 6)* | ✔ | | |
 | `orders.view` | ✔ | ✔ | ✔ |
 | `orders.update_status` *(Phase 5)* | ✔ | ✔ | ✔ |
+| `documents.view` *(Phase 7)* | ✔ | ✔ | ✔ |
 | `documents.manage` | ✔ | | ✔ |
 | `print_queue.manage`, `printing.run` | ✔ | | ✔ |
 
@@ -344,5 +345,6 @@ dependency and needs approval.
   There is no self-service reset, by design: offline, single PC.
 - **Open business questions** for later phases:
   - Does the front desk upload documents? (Cashiers have no
-    `documents.manage`.)
+    `documents.manage`; Phase 7 M1 gave them `documents.view` only. Still
+    open.)
   - Which orders count as an operator's "relevant" orders? (Phase 5)
