@@ -56,9 +56,10 @@ The database itself refuses inconsistent rows with CHECK constraints, for
 example a cancelled order without a reason, a collected order without
 `collected_at`, or an order number that does not match its parts.
 
-**Phase 7** will attach documents to `order_lines.id`. **Phase 6** will add a
-service and the price charged to each line; lines created before Phase 6 will
-show "no price" rather than an invented one.
+**Phase 7** will attach documents to `order_lines.id`. **Phase 6** added a
+service and the price charged to each line, order totals and discounts; lines
+created before Phase 6 show "Not priced" rather than an invented price. See
+[phase-6-pricing.md](phase-6-pricing.md).
 
 ## 3. Order numbers
 
