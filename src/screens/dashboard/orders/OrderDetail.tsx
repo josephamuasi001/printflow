@@ -8,6 +8,7 @@ import {
   changeOrderStatus,
   getOrder,
   LIMITS,
+  OPEN_STATUSES,
   removeOrderLine,
   updateOrder,
   updateOrderLine,
@@ -23,6 +24,7 @@ import { formatPesewas } from "../../../utils/money";
 import { CustomerPicker, type CustomerChoice } from "./CustomerPicker";
 import { emptyPricing, pricingFromLine, toPricingInput } from "./LinePricingFields";
 import { emptyLine, LineFields, toLineInput, type DraftLine, type PricingContext } from "./OrderLinesEditor";
+import { DocumentsPanel } from "../documents/DocumentsPanel";
 import { OrderHistory } from "./OrderHistory";
 import { OrderPricePanel } from "./OrderPricePanel";
 import { OrderPriceSummary } from "./OrderPriceSummary";
@@ -41,6 +43,8 @@ interface Props {
   onBack: () => void;
   /** Present when this employee may price lines (pricing.view). */
   pricing?: PricingContext;
+  /** Phase 7: present with documents.view; canManage = documents.manage (upload, remove). */
+  documents?: { canManage: boolean };
 }
 
 /**
@@ -53,7 +57,7 @@ const CHANGED_ELSEWHERE =
   "Someone else changed this order a moment ago. The latest version is shown now; check it and try again.";
 
 /** One order: details, status buttons, lines, corrections and history. */
-export function OrderDetail({ orderId, message: initialMessage = null, canAddCustomers, explain, onOpenCustomer, onChanged, onBack, pricing }: Props) {
+export function OrderDetail({ orderId, message: initialMessage = null, canAddCustomers, explain, onOpenCustomer, onChanged, onBack, pricing, documents }: Props) {
   const [order, setOrder] = useState<Order | null>(null);
   const [showSummary, setShowSummary] = useState(false);
   const [message, setMessage] = useState<string | null>(initialMessage);
@@ -203,6 +207,14 @@ export function OrderDetail({ orderId, message: initialMessage = null, canAddCus
           <CustomerPanel key={`customer-${order.version}`} order={order} apply={apply} canAddCustomers={canAddCustomers} explain={explain} />
           <DetailsPanel key={`details-${order.version}`} order={order} apply={apply} />
         </>
+      )}
+      {documents && (
+        <DocumentsPanel
+          orderId={order.id}
+          orderIsOpen={OPEN_STATUSES.includes(order.status)}
+          canManage={documents.canManage}
+          explain={explain}
+        />
       )}
       <OrderHistory orderId={order.id} version={order.version} explain={explain} />
     </>

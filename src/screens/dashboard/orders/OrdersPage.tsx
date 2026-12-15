@@ -66,6 +66,8 @@ export function OrdersPage({ currentEmployee, refreshMe, request, onOpenCustomer
   const canSetCode = permissions.includes("settings.manage") && canCreate;
   // Prices (Phase 6): Owner/Admin and cashiers. Operators see none.
   const canSeePrices = permissions.includes("pricing.view");
+  const canSeeDocuments = permissions.includes("documents.view");
+  const canManageDocuments = permissions.includes("documents.manage");
 
   const [view, setView] = useState<View>(() => initialView(request));
   const [query, setQuery] = useState("");
@@ -176,6 +178,7 @@ export function OrdersPage({ currentEmployee, refreshMe, request, onOpenCustomer
         onChanged={reload}
         onBack={() => setView({ kind: "list" })}
         pricing={pricing}
+        documents={canSeeDocuments ? { canManage: canManageDocuments } : undefined}
       />
     );
   }
