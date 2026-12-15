@@ -22,10 +22,19 @@ This row records what the file is and where it is:
                                               kept safely, but staff prepare
                                               the PDF (no converter installed,
                                               owner's decision)
-                      ``conversion_failed``   reserved for Phase 7 M2
+                      ``conversion_failed``   automatic preparation failed
+                                              (staff may retry or prepare
+                                              the file themselves)
 - ``page_count``      known for PDFs; empty until known for other types.
 - ``analysis``        JSON facts found while checking the file, e.g. page
                       sizes in mm, image size in pixels, text encoding.
+- ``prepared_*``      the print-ready PDF made by PrintFlow (Phase 7 M2) for
+                      images and text files, stored separately from the
+                      original, with its own fingerprint. Empty for PDFs
+                      (the original is used as it is) and Office files.
+                      Once recorded it never changes (trigger).
+- ``preview_pages``   how many PNG page previews exist (the first pages).
+- ``preparation_error``  why automatic preparation failed (an error code).
 - ``source``          ``staff`` (uploaded in PrintFlow) or ``portal``
                       (customer upload portal, Phase 7 M3). A staff upload
                       always belongs to an order and records who uploaded it.
@@ -91,7 +100,7 @@ STATUS_LABELS = {
     READY: "Ready",
     PENDING_CONVERSION: "Waiting for conversion",
     NEEDS_PREPARATION: "Staff must prepare",
-    CONVERSION_FAILED: "Conversion failed",
+    CONVERSION_FAILED: "Preparation failed",
 }
 
 SOURCE_STAFF = "staff"
@@ -154,6 +163,13 @@ class Document(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         UUIDType, ForeignKey("employees.id", ondelete="RESTRICT"), nullable=True, index=True
     )
     removal_reason: Mapped[str | None] = mapped_column(String(REMOVAL_REASON_MAX_LENGTH), nullable=True)
+    # Phase 7 M2 (migration 0008)
+    prepared_key: Mapped[str | None] = mapped_column(String(STORAGE_KEY_MAX_LENGTH), nullable=True)
+    prepared_sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    prepared_size_bytes: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    prepared_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
+    preview_pages: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    preparation_error: Mapped[str | None] = mapped_column(String(40), nullable=True)
 
     @property
     def is_removed(self) -> bool:

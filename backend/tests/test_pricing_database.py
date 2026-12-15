@@ -55,8 +55,8 @@ def _hex(value: str) -> str:
 # --- migration ---------------------------------------------------------------------------------------
 
 
-def test_head_is_0007() -> None:
-    assert HEAD == "0007"  # Phase 7 M1: documents
+def test_head_is_0008() -> None:
+    assert HEAD == "0008"  # Phase 7 M2: document preparation
 
 
 def test_migration_creates_tables_but_no_services_or_prices(database: Database) -> None:
