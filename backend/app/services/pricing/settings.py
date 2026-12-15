@@ -32,7 +32,7 @@ class PricingSettings:
     cashier_discount_limit_bp: int
 
 
-def _read_limit(session: Session) -> int:
+def read_cashier_limit(session: Session) -> int:
     stored = session.get(AppMetadata, CASHIER_DISCOUNT_LIMIT_KEY)
     if stored is None:
         return DEFAULT_CASHIER_DISCOUNT_LIMIT_BP
@@ -46,7 +46,7 @@ def _read_limit(session: Session) -> int:
 
 def get_settings(database: Database) -> PricingSettings:
     with database.read() as session:
-        return PricingSettings(cashier_discount_limit_bp=_read_limit(session))
+        return PricingSettings(cashier_discount_limit_bp=read_cashier_limit(session))
 
 
 def set_cashier_discount_limit(database: Database, actor: AuthContext, basis_points: int) -> PricingSettings:
@@ -54,7 +54,7 @@ def set_cashier_discount_limit(database: Database, actor: AuthContext, basis_poi
         raise PricingRuleError("invalid_discount_limit", "The limit must be from 0 to 100 percent.")
     with database.transaction() as session:
         employee = fresh_actor(session, actor, Permission.PRICING_MANAGE)
-        previous = _read_limit(session)
+        previous = read_cashier_limit(session)
         if basis_points != previous:
             now = clock.utc_now()
             session.execute(

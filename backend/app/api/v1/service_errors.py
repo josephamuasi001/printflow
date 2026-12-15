@@ -11,6 +11,7 @@ from contextlib import contextmanager
 
 from backend.app.auth.passwords import HashingBusyError
 from backend.app.core.errors import ApiError
+from backend.app.services import adjustments as adjustment_service
 from backend.app.services import auth as auth_service
 from backend.app.services import customers as customer_service
 from backend.app.services import employees as employee_service
@@ -109,6 +110,24 @@ def translate_service_errors() -> Iterator[None]:
         raise ApiError(error.status, error.message, code=error.code) from None
     except order_service.NotPermittedError:
         raise ApiError(403, "You do not have permission to do this.", code="forbidden") from None
+    # --- discounts and surcharges ---
+    except adjustment_service.AdjustmentNotFoundError:
+        raise ApiError(404, "Adjustment not found.", code="not_found") from None
+    except adjustment_service.OrderNotPricedError:
+        raise ApiError(
+            409, "Price every line of this order before adding a discount or surcharge.", code="order_not_priced"
+        ) from None
+    except adjustment_service.ApprovalRequiredError as error:
+        raise ApiError(403, error.message, code="approval_required") from None
+    except adjustment_service.ApprovalFailedError:
+        # Same answer whatever went wrong (unknown user, wrong password,
+        # locked, not an Owner/Admin), like sign-in. 403, not 401: the
+        # cashier's own session is still valid.
+        raise ApiError(
+            403,
+            "The approval was not accepted. Check the Owner/Admin username and password.",
+            code="approval_failed",
+        ) from None
     except order_numbers.InvalidOrderNumberCodeError as error:
         raise ApiError(422, str(error), code="invalid_order_number_code") from None
     except order_numbers.OrderNumberCodeLockedError:

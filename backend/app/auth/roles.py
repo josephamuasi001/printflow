@@ -56,6 +56,12 @@ class Permission(StrEnum):
     # See the service catalogue and current prices, and calculate prices
     # (Phase 6). Changing them is pricing.manage (Owner/Admin only).
     PRICING_VIEW = "pricing.view"
+    # Discounts and surcharges on orders (Phase 6). With orders.adjust alone:
+    # percentage discounts up to the cashier limit (owner's decision: 10 %,
+    # configurable). orders.adjust_unlimited (Owner/Admin): any amount, fixed
+    # amounts and surcharges, and approving a cashier's larger adjustment.
+    ORDERS_ADJUST = "orders.adjust"
+    ORDERS_ADJUST_UNLIMITED = "orders.adjust_unlimited"
     # Without this, orders.view shows OPEN orders only (owner's decision for
     # operators: all open orders). With it: also collected and cancelled
     # orders, and customers' order histories.
@@ -84,6 +90,7 @@ ROLE_PERMISSIONS: dict[Role, frozenset[Permission]] = {
             Permission.PAYMENTS_RECORD,
             Permission.RECEIPTS_ISSUE,
             Permission.PRICING_VIEW,
+            Permission.ORDERS_ADJUST,
         }
     ),
     Role.OPERATOR: frozenset(

@@ -34,6 +34,8 @@ in the backend checks role names.
 | `orders.view_all`, `orders.cancel` *(Phase 5)* | ✔ | ✔ | |
 | `payments.record`, `receipts.issue` | ✔ | ✔ | |
 | `pricing.view` *(Phase 6)* | ✔ | ✔ | |
+| `orders.adjust` *(Phase 6)* | ✔ | ✔ | |
+| `orders.adjust_unlimited` *(Phase 6)* | ✔ | | |
 | `orders.view` | ✔ | ✔ | ✔ |
 | `orders.update_status` *(Phase 5)* | ✔ | ✔ | ✔ |
 | `documents.manage` | ✔ | | ✔ |
@@ -47,6 +49,12 @@ orders only, and customer names without phone numbers. Phase 6 added
 `pricing.view`: see the service catalogue and the current published prices,
 calculate prices and see the cashier discount limit. Changing services,
 prices and pricing settings stays `pricing.manage` (Owner/Admin only).
+Phase 6 Milestone 2 added `orders.adjust` (discounts on orders: percentages
+only, up to the cashier limit, 10 % by default) and `orders.adjust_unlimited`
+(Owner/Admin: any amount, fixed amounts and surcharges). A cashier's larger
+adjustment is approved by an Owner/Admin typing their own username and
+password, which is checked like sign-in (same lockout counter, every failure
+audited, nothing logged). Operators see no prices on orders.
 
 **A role change applies immediately.** Permissions are read from the
 database on every request, so a demoted employee loses access on their very

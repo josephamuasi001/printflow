@@ -19,6 +19,15 @@ Owner's decisions implemented here:
   descriptions: only which fields changed, plus non-personal facts (line
   numbers, copies, colour mode, statuses, dates, customer ids).
 
+Prices (Phase 6, see services/order_pricing.py): a line may be priced with a
+service from the catalogue (``LineInput.pricing``); it then stores a
+snapshot of its inputs and breakdown. Priced printing lines take their
+colour mode from the colour choice; other priced services have none.
+Corrections on the same service keep the line's original price list. Every
+change that affects lines recalculates the order's totals in the same
+transaction. Order history records only flags (priced, price_changed,
+service_changed), never amounts: operators can read it.
+
 Concurrency: every change states the order ``version`` it was based on; a
 mismatch means someone else changed the order first (OrderChangedError).
 Each change re-checks the acting employee's permissions inside its
@@ -60,8 +69,12 @@ from backend.app.models.order import (
     Order,
 )
 from backend.app.models.order_event import OrderEvent
+from backend.app.models.order_adjustment import OrderAdjustment
 from backend.app.models.order_line import COLOUR_MODES, DESCRIPTION_MAX_LENGTH, MAX_COPIES, NOTES_MAX_LENGTH, OrderLine
-from backend.app.services import audit, order_numbers
+from backend.app.models.price_list import PriceListVersion
+from backend.app.models.service import PRINTING
+from backend.app.services import audit, order_numbers, order_pricing
+from backend.app.services.order_pricing import LinePricingInput, PricedLine
 
 MAX_ACTIVE_LINES = 100
 STARTED_STATUSES = (IN_PROGRESS, READY_FOR_PICKUP)
@@ -175,10 +188,16 @@ def allowed_actions(order: Order, permissions: Collection[Permission]) -> Allowe
 
 @dataclass(frozen=True)
 class LineInput:
+    """One line. ``pricing`` (Phase 6) prices it with a service from the
+    catalogue; without it the line stays unpriced and needs a colour mode
+    (as in Phase 5). For priced printing lines the colour comes from the
+    service's colour choice; other services have no colour mode."""
+
     description: str
     copies: int
-    colour_mode: str
+    colour_mode: str | None = None
     notes: str | None = None
+    pricing: LinePricingInput | None = None
 
 
 def _clean_description(raw: str) -> str:
@@ -215,11 +234,14 @@ def _clean_colour_mode(value: str) -> str:
 
 
 def clean_line(line: LineInput) -> LineInput:
+    if line.colour_mode is None and line.pricing is None:
+        raise OrderInputError("invalid_colour_mode", "Choose black and white or colour.")
     return LineInput(
         description=_clean_description(line.description),
         copies=_clean_copies(line.copies),
-        colour_mode=_clean_colour_mode(line.colour_mode),
+        colour_mode=_clean_colour_mode(line.colour_mode) if line.colour_mode is not None else None,
         notes=_clean_optional(line.notes, code="invalid_notes", label="Line notes", max_length=NOTES_MAX_LENGTH, collapse=False),
+        pricing=line.pricing,
     )
 
 
@@ -351,6 +373,67 @@ def _active_lines(session: Session, order_id: uuid.UUID) -> list[OrderLine]:
     )
 
 
+# --- prices (Phase 6) -------------------------------------------------------------------------------
+
+
+def _require_pricing(permissions: Collection[Permission]) -> None:
+    if Permission.PRICING_VIEW not in permissions:
+        raise NotPermittedError()
+
+
+def _resolve_colour(given: str | None, priced: PricedLine) -> str | None:
+    """The colour mode stored on a priced line: from the colour choice for
+    printing; none for other services."""
+    if priced.service.pricing_method != PRINTING:
+        if given is not None:
+            raise OrderInputError(
+                "colour_mode_not_used", f"{priced.service.name} has no colour mode. Leave it empty."
+            )
+        return None
+    if priced.colour_mode is None:
+        return given  # a printing service without a colour option
+    if given is not None and given != priced.colour_mode:
+        raise OrderInputError(
+            "colour_mode_mismatch", "The colour mode does not match the colour chosen for the price."
+        )
+    return priced.colour_mode
+
+
+class _Versions:
+    """The current published price list, loaded once per transaction."""
+
+    def __init__(self, session: Session) -> None:
+        self._session = session
+        self._current: PriceListVersion | None = None
+
+    def current(self) -> PriceListVersion:
+        if self._current is None:
+            self._current = order_pricing.current_version(self._session)
+        return self._current
+
+
+def _price_new(session: Session, versions: _Versions, line: LineInput) -> tuple[PricedLine | None, str | None]:
+    """Price a new line (latest published price list). Returns the price
+    (None if unpriced) and the colour mode to store."""
+    if line.pricing is None:
+        return None, line.colour_mode
+    priced = order_pricing.price_line(
+        session, line.pricing, line.copies, version=versions.current(), correction=False
+    )
+    return priced, _resolve_colour(line.colour_mode, priced)
+
+
+def _refresh_totals(session: Session, order: Order) -> None:
+    try:
+        order_pricing.refresh_totals(session, order)
+    except order_pricing.TotalBelowZeroError:
+        raise OrderInputError(
+            "total_below_zero",
+            "This would make the order's total less than zero. Void a discount first.",
+            status=409,
+        ) from None
+
+
 # --- reading -------------------------------------------------------------------------------------
 
 
@@ -368,6 +451,8 @@ class OrderDetail:
     customer: Customer | None
     lines: list[OrderLine]  # all lines, removed ones included, by line number
     created_by: Employee
+    adjustments: list[OrderAdjustment]  # all, voided ones included, oldest first
+    employee_names: dict[uuid.UUID, str]  # who made, approved or voided adjustments
 
 
 @dataclass(frozen=True)
@@ -479,7 +564,25 @@ def _detail(session: Session, order: Order) -> OrderDetail:
     lines = list(session.scalars(select(OrderLine).where(OrderLine.order_id == order.id).order_by(OrderLine.line_no)))
     created_by = session.get(Employee, order.created_by_employee_id)
     assert created_by is not None
-    return OrderDetail(order=order, customer=customer, lines=lines, created_by=created_by)
+    adjustments = list(
+        session.scalars(
+            select(OrderAdjustment)
+            .where(OrderAdjustment.order_id == order.id)
+            .order_by(OrderAdjustment.created_at, OrderAdjustment.id)
+        )
+    )
+    people = {
+        person
+        for a in adjustments
+        for person in (a.employee_id, a.approved_by_employee_id, a.voided_by_employee_id, a.void_approved_by_employee_id)
+        if person is not None
+    }
+    names = (
+        {e.id: e.full_name for e in session.scalars(select(Employee).where(Employee.id.in_(people)))} if people else {}
+    )
+    return OrderDetail(
+        order=order, customer=customer, lines=lines, created_by=created_by, adjustments=adjustments, employee_names=names
+    )
 
 
 def get_order(database: Database, permissions: Collection[Permission], order_id: uuid.UUID) -> OrderDetail:
@@ -534,9 +637,13 @@ def create_order(
     due = _clean_due_date(due_date, now.date())
 
     with database.transaction() as session:
-        acting, _permissions = _fresh_actor(session, actor, Permission.ORDERS_MANAGE)
+        acting, permissions = _fresh_actor(session, actor, Permission.ORDERS_MANAGE)
+        if any(line.pricing is not None for line in clean_lines):
+            _require_pricing(permissions)
         if customer_id is not None:
             _active_customer(session, customer_id)
+        versions = _Versions(session)
+        prices = [_price_new(session, versions, line) for line in clean_lines]
         year, code, seq, number = order_numbers.next_number(session, now)
         order = Order(
             order_number=number,
@@ -555,17 +662,19 @@ def create_order(
         )
         session.add(order)
         session.flush()
-        for line_no, line in enumerate(clean_lines, start=1):
-            session.add(
-                OrderLine(
-                    order_id=order.id,
-                    line_no=line_no,
-                    description=line.description,
-                    copies=line.copies,
-                    colour_mode=line.colour_mode,
-                    notes=line.notes,
-                )
+        for line_no, (line, (priced, colour)) in enumerate(zip(clean_lines, prices, strict=True), start=1):
+            row = OrderLine(
+                order_id=order.id,
+                line_no=line_no,
+                description=line.description,
+                copies=line.copies,
+                colour_mode=colour,
+                notes=line.notes,
             )
+            if priced is not None:
+                order_pricing.apply_price(row, priced)
+            session.add(row)
+        _refresh_totals(session, order)
         _event(
             session,
             order,
@@ -575,6 +684,7 @@ def create_order(
             to_status=RECEIVED,
             details={
                 "lines": len(clean_lines),
+                "priced_lines": sum(1 for priced, _colour in prices if priced is not None),
                 "walk_in": customer_id is None,
                 "is_urgent": is_urgent,
                 "due_date": _iso(due),
@@ -664,17 +774,22 @@ def add_line(
         _check_version(order, version)
         if len(_active_lines(session, order.id)) >= MAX_ACTIVE_LINES:
             raise OrderInputError("too_many_lines", f"An order can have at most {MAX_ACTIVE_LINES} lines.")
+        if clean.pricing is not None:
+            _require_pricing(permissions)
+        priced, colour = _price_new(session, _Versions(session), clean)
         last = session.scalar(select(func.max(OrderLine.line_no)).where(OrderLine.order_id == order.id)) or 0
-        session.add(
-            OrderLine(
-                order_id=order.id,
-                line_no=last + 1,  # never reuses the number of a removed line
-                description=clean.description,
-                copies=clean.copies,
-                colour_mode=clean.colour_mode,
-                notes=clean.notes,
-            )
+        row = OrderLine(
+            order_id=order.id,
+            line_no=last + 1,  # never reuses the number of a removed line
+            description=clean.description,
+            copies=clean.copies,
+            colour_mode=colour,
+            notes=clean.notes,
         )
+        if priced is not None:
+            order_pricing.apply_price(row, priced)
+        session.add(row)
+        _refresh_totals(session, order)
         _bump(order)
         _event(
             session,
@@ -683,7 +798,7 @@ def add_line(
             "line_added",
             now,
             reason=clean_reason,
-            details={"line_no": last + 1, "copies": clean.copies, "colour_mode": clean.colour_mode},
+            details={"line_no": last + 1, "copies": clean.copies, "colour_mode": colour, "priced": priced is not None},
         )
         session.flush()
         return _detail(session, order)
@@ -710,7 +825,13 @@ def update_line(
     copies: int | None = None,
     colour_mode: str | None = None,
     notes: str | None = _UNSET,
+    pricing: LinePricingInput | None = None,
 ) -> OrderDetail:
+    """Correct a line. Prices (owner's decision): a correction on the SAME
+    service keeps the line's original price list; choosing another service
+    (or pricing an unpriced line) uses the latest published list. Changing
+    the copies of a priced line recalculates it with its stored choices and
+    original price list."""
     new_description = _clean_description(description) if description is not None else None
     new_copies = _clean_copies(copies) if copies is not None else None
     new_mode = _clean_colour_mode(colour_mode) if colour_mode is not None else None
@@ -722,27 +843,68 @@ def update_line(
     now = clock.utc_now()
     with database.transaction() as session:
         acting, permissions = _fresh_actor(session, actor, Permission.ORDERS_MANAGE)
+        if pricing is not None:
+            _require_pricing(permissions)
         order = _visible_order(session, order_id, permissions)
         clean_reason = _correction_reason(order, reason)
         _check_version(order, version)
         line = _line_of(session, order, line_id)
 
         details: dict[str, Any] = {}
+        target_copies = new_copies if new_copies is not None else line.copies
+
+        priced: PricedLine | None = None
+        if pricing is not None:
+            if line.is_priced and pricing.service_id == line.service_id:
+                priced = order_pricing.reprice_correction(session, line, pricing, target_copies)
+            else:
+                priced = order_pricing.price_line(
+                    session, pricing, target_copies, version=order_pricing.current_version(session), correction=False
+                )
+                details["service_changed"] = line.is_priced
+            target_mode = _resolve_colour(new_mode, priced)
+        elif line.is_priced:
+            if new_mode is not None and new_mode != line.colour_mode:
+                raise OrderInputError(
+                    "colour_mode_priced", "This line is priced: change the colour in its price choices instead."
+                )
+            target_mode = line.colour_mode
+            if target_copies != line.copies:
+                assert line.pricing_inputs is not None
+                stored = order_pricing.inputs_from_json(line.pricing_inputs)
+                priced = order_pricing.reprice_correction(session, line, stored, target_copies)
+        else:
+            target_mode = new_mode if new_mode is not None else line.colour_mode
+
         if new_description is not None and new_description != line.description:
             line.description = new_description
             details["description_changed"] = True
-        if new_copies is not None and new_copies != line.copies:
-            details["copies"] = _change(line.copies, new_copies)
-            line.copies = new_copies
-        if new_mode is not None and new_mode != line.colour_mode:
-            details["colour_mode"] = _change(line.colour_mode, new_mode)
-            line.colour_mode = new_mode
+        if target_copies != line.copies:
+            details["copies"] = _change(line.copies, target_copies)
+            line.copies = target_copies
+        if target_mode != line.colour_mode:
+            details["colour_mode"] = _change(line.colour_mode, target_mode)
+            line.colour_mode = target_mode
         if new_notes is not _UNSET and new_notes != line.notes:
             line.notes = new_notes
             details["notes_changed"] = True
+        if priced is not None:
+            unchanged = (
+                line.is_priced
+                and line.price_list_version_id == priced.version.id
+                and line.pricing_inputs == priced.inputs_json
+                and line.price_breakdown == priced.breakdown_json
+            )
+            if not unchanged:
+                # Flags only: amounts never go into the order history.
+                details["priced" if not line.is_priced else "price_changed"] = True
+                order_pricing.apply_price(line, priced)
+        if not details.get("service_changed"):
+            details.pop("service_changed", None)
 
         if details:
             details["line_no"] = line.line_no
+            _refresh_totals(session, order)
             _bump(order)
             _event(session, order, acting, "line_changed", now, reason=clean_reason, details=details)
             session.flush()
@@ -764,6 +926,7 @@ def remove_line(
                 "last_line", "An order needs at least one line. Cancel the order instead.", status=409
             )
         line.removed_at = now
+        _refresh_totals(session, order)
         _bump(order)
         _event(session, order, acting, "line_removed", now, reason=clean_reason, details={"line_no": line.line_no})
         session.flush()

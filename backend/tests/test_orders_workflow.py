@@ -63,7 +63,7 @@ def test_create_order_with_two_document_lines(client: TestClient, database: Data
     }
     (created,) = events(database, order["id"])
     assert (created.event_type, created.to_status, created.employee_id) == ("created", "received", staff.cashier.id)
-    assert details(created) == {"lines": 2, "walk_in": False, "is_urgent": True, "due_date": None}
+    assert details(created) == {"lines": 2, "priced_lines": 0, "walk_in": False, "is_urgent": True, "due_date": None}
 
 
 def test_walk_in_orders(client: TestClient, staff: Staff) -> None:
@@ -266,7 +266,7 @@ def test_history_lists_who_did_what(client: TestClient, staff: Staff) -> None:
         ("status_changed", "Esi Asante", None),
         ("status_changed", "Esi Asante", "Wrong document started"),
     ]
-    assert history[0]["details"] == {"lines": 2, "walk_in": True, "is_urgent": False, "due_date": None}
+    assert history[0]["details"] == {"lines": 2, "priced_lines": 0, "walk_in": True, "is_urgent": False, "due_date": None}
 
 
 def test_unknown_order(client: TestClient, staff: Staff) -> None:

@@ -320,19 +320,26 @@ def _whole(quantity: Decimal, what: str, maximum: int) -> int:
     return int(quantity)
 
 
-def _selected(service: ServiceDefinition, request: PriceRequest) -> dict[str, Choice]:
-    """Check the selections: one active choice for every active option, nothing else."""
+def _selected(service: ServiceDefinition, request: PriceRequest, allow_archived: bool = False) -> dict[str, Choice]:
+    """Check the selections: one active choice for every active option, nothing else.
+
+    ``allow_archived`` is for correcting work that was already priced (owner's
+    decision: a corrected line keeps its original price list): choices and
+    options archived since then are still accepted.
+    """
     active = {option.key: option for option in service.active_options}
-    unknown = sorted(set(request.selections) - set(active))
+    usable = {option.key: option for option in service.options} if allow_archived else active
+    unknown = sorted(set(request.selections) - set(usable))
     if unknown:
         raise PricingInputError("unknown_option", f"{service.name} has no option called {unknown[0]!r}.")
+    wanted = {**active, **{key: usable[key] for key in request.selections}}
     chosen: dict[str, Choice] = {}
-    for key, option in active.items():
+    for key, option in wanted.items():
         choice_key = request.selections.get(key)
         if choice_key is None:
             raise PricingInputError("choice_required", f"Choose the {option.label.lower()}.")
         choice = option.choice(choice_key)
-        if choice is None or choice.archived:
+        if choice is None or (choice.archived and not allow_archived):
             raise PricingInputError("unknown_choice", f"That {option.label.lower()} is not available.")
         chosen[key] = choice
     return chosen
@@ -415,7 +422,7 @@ def _option_keys(service: ServiceDefinition) -> list[str]:
 
 
 def _base_label(service: ServiceDefinition, chosen: Mapping[str, Choice]) -> str:
-    keys = _option_keys(service)
+    keys = [option.key for option in service.options if option.key in chosen]
     return f"{service.name}: {_labels(chosen, keys)}" if keys else service.name
 
 
@@ -495,7 +502,9 @@ def _metres(millimetres: int) -> str:
     return format(Decimal(millimetres) / 1000, "f").rstrip("0").rstrip(".") if millimetres % 1000 else str(millimetres // 1000)
 
 
-def _price_addons(service: ServiceDefinition, prices: ServicePrices, request: PriceRequest) -> list[Charge]:
+def _price_addons(
+    service: ServiceDefinition, prices: ServicePrices, request: PriceRequest, allow_archived: bool = False
+) -> list[Charge]:
     charges: list[Charge] = []
     seen: set[str] = set()
     for wanted in request.addons:
@@ -503,7 +512,7 @@ def _price_addons(service: ServiceDefinition, prices: ServicePrices, request: Pr
             raise PricingInputError("duplicate_addon", "Each extra can be added only once.")
         seen.add(wanted.key)
         addon = service.addon(wanted.key)
-        if addon is None or addon.archived:
+        if addon is None or (addon.archived and not allow_archived):
             raise PricingInputError("unknown_addon", "That extra is not available for this service.")
         rate = _find(prices, ADDON, {}, addon_key=addon.key)
         if rate is None:
@@ -533,9 +542,15 @@ def _price_addons(service: ServiceDefinition, prices: ServicePrices, request: Pr
     return charges
 
 
-def calculate(service: ServiceDefinition, prices: ServicePrices, request: PriceRequest) -> PriceResult:
-    """Price one piece of work. Raises PricingInputError or NotOfferedError."""
-    chosen = _selected(service, request)
+def calculate(
+    service: ServiceDefinition, prices: ServicePrices, request: PriceRequest, *, allow_archived: bool = False
+) -> PriceResult:
+    """Price one piece of work. Raises PricingInputError or NotOfferedError.
+
+    ``allow_archived=True`` only when correcting work already priced with an
+    older price list (choices and extras archived since stay usable).
+    """
+    chosen = _selected(service, request, allow_archived)
     # Refuse inputs the method does not use, rather than silently ignoring them.
     if service.method != AREA and (request.width_mm is not None or request.height_mm is not None):
         raise PricingInputError(
@@ -549,7 +564,7 @@ def calculate(service: ServiceDefinition, prices: ServicePrices, request: PriceR
         if service.method != TIERED and request.pages is not None:
             raise PricingInputError("pages_not_used", f"{service.name} is not priced by page count.")
         charges, facts = _price_other(service, prices, request, chosen)
-    charges.extend(_price_addons(service, prices, request))
+    charges.extend(_price_addons(service, prices, request, allow_archived))
 
     subtotal = sum(charge.amount_pesewas for charge in charges)
     if prices.minimum_charge_pesewas > subtotal:

@@ -62,8 +62,8 @@ def test_every_route_has_exactly_one_access_marker(settings: Settings) -> None:
     for methods, path, dependant in routes:
         rules = _rules(dependant)
         assert len(rules) == 1, f"{sorted(methods)} {path} has {len(rules)} access markers"
-    # 2 health, 8 auth, 7 employees, 7 customers, 10 orders, 4 settings, 24 pricing
-    assert len(routes) == 62
+    # 2 health, 8 auth, 7 employees, 7 customers, 13 orders, 4 settings, 24 pricing
+    assert len(routes) == 65
 
 
 def test_marker_check_detects_unmarked_and_double_marked_routes(settings: Settings) -> None:
@@ -107,6 +107,7 @@ def test_route_access_table(settings: Settings) -> None:
     orders_manage = AccessRule("permission", permission=Permission.ORDERS_MANAGE)
     orders_status = AccessRule("permission", permission=Permission.ORDERS_UPDATE_STATUS)
     orders_cancel = AccessRule("permission", permission=Permission.ORDERS_CANCEL)
+    orders_adjust = AccessRule("permission", permission=Permission.ORDERS_ADJUST)
     settings_manage = AccessRule("permission", permission=Permission.SETTINGS_MANAGE)
     pricing_view = AccessRule("permission", permission=Permission.PRICING_VIEW)
     pricing_manage = AccessRule("permission", permission=Permission.PRICING_MANAGE)
@@ -145,6 +146,9 @@ def test_route_access_table(settings: Settings) -> None:
         ("POST", "/api/v1/orders/{order_id}/status"): orders_status,
         ("POST", "/api/v1/orders/{order_id}/cancel"): orders_cancel,
         ("GET", "/api/v1/orders/{order_id}/history"): orders_view,
+        ("POST", "/api/v1/orders/{order_id}/adjustments"): orders_adjust,
+        ("POST", "/api/v1/orders/{order_id}/adjustments/{adjustment_id}/void"): orders_adjust,
+        ("GET", "/api/v1/orders/{order_id}/price-summary"): pricing_view,
         ("GET", "/api/v1/settings/order-number-code"): orders_manage,
         ("PUT", "/api/v1/settings/order-number-code"): settings_manage,
         ("GET", "/api/v1/settings/pricing"): pricing_view,
@@ -192,6 +196,7 @@ def test_role_permissions_match_the_agreed_boundaries() -> None:
         "payments.record",
         "receipts.issue",
         "pricing.view",  # Phase 6: see prices and calculate; never change them
+        "orders.adjust",  # Phase 6 M2: percentage discounts within the cashier limit
     }
     # Operators: all OPEN orders (no orders.view_all), move statuses, no editing or cancelling.
     assert {p.value for p in ROLE_PERMISSIONS[Role.OPERATOR]} == {
@@ -201,7 +206,15 @@ def test_role_permissions_match_the_agreed_boundaries() -> None:
         "print_queue.manage",
         "printing.run",
     }
-    admin_only = {"employees.manage", "settings.manage", "pricing.manage", "reports.view", "backups.manage", "audit.view"}
+    admin_only = {
+        "employees.manage",
+        "settings.manage",
+        "pricing.manage",
+        "reports.view",
+        "backups.manage",
+        "audit.view",
+        "orders.adjust_unlimited",
+    }
     for role in (Role.CASHIER, Role.OPERATOR):
         assert not admin_only & {p.value for p in ROLE_PERMISSIONS[role]}
 

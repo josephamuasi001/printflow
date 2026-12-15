@@ -282,7 +282,7 @@ def test_line_numbers_are_never_reused(client: TestClient, database: Database, s
     assert shown == [(1, "Document A", False), (3, "Transcript", False), (2, "Document B", True)]
     removed, added = events(database, order["id"])[1:]
     assert (removed.event_type, details(removed)) == ("line_removed", {"line_no": 2})
-    assert (added.event_type, details(added)) == ("line_added", {"line_no": 3, "copies": 4, "colour_mode": "colour"})
+    assert (added.event_type, details(added)) == ("line_added", {"line_no": 3, "copies": 4, "colour_mode": "colour", "priced": False})
 
 
 def test_line_changes(client: TestClient, database: Database, staff: Staff) -> None:

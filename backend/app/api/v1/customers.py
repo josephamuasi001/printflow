@@ -189,7 +189,7 @@ def unarchive_customer(
         return _out(customer_service.unarchive_customer(_database(request), auth, customer_id))
 
 
-@router.get("/{customer_id}/orders", response_model=OrderListResponse)
+@router.get("/{customer_id}/orders", response_model=OrderListResponse, response_model_exclude_unset=True)
 def customer_orders(
     customer_id: uuid.UUID,
     request: Request,

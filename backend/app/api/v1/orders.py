@@ -1,4 +1,4 @@
-"""Order routes: /api/v1/orders/... (Phase 5).
+"""Order routes: /api/v1/orders/... (Phase 5; prices Phase 6).
 
 | Route                                         | Permission            |
 |-----------------------------------------------|-----------------------|
@@ -12,11 +12,21 @@
 | POST   /orders/{id}/status                    | orders.update_status  |
 | POST   /orders/{id}/cancel                    | orders.cancel         |
 | GET    /orders/{id}/history                   | orders.view           |
+| POST   /orders/{id}/adjustments               | orders.adjust         |
+| POST   /orders/{id}/adjustments/{adj}/void    | orders.adjust         |
+| GET    /orders/{id}/price-summary             | pricing.view          |
 
 Viewers without ``orders.view_all`` (operators) see open orders only; a
 closed order answers 404 for them. Customer phone numbers are included only
 for viewers with ``customers.view``. The service layer re-checks every
 permission and rule inside its transaction.
+
+Prices (Phase 6): lines may carry ``pricing`` (a service and its choices);
+the backend calculates every amount. Prices, totals and adjustments appear
+in responses ONLY for viewers with ``pricing.view`` (owner's decision:
+operators see no prices). For everyone else those keys are absent, not
+empty (``response_model_exclude_unset``). Adding a priced line also needs
+``pricing.view`` (checked by the service).
 
 Changes carry the ``version`` the client loaded; a mismatch answers
 409 ``order_changed``. Responses are marked no-store (customer data).
@@ -24,30 +34,50 @@ Changes carry the ``version`` the client loaded; a mismatch answers
 
 from __future__ import annotations
 
+import json
 import re
 import uuid
 from collections.abc import Collection
 from datetime import date, datetime
+from decimal import Decimal
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Query, Request, Response
-from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, StrictBool, StrictInt
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, SecretStr, StrictBool, StrictInt
 
+from backend.app.api.v1.pricing import (
+    METRE_DECIMALS,
+    AddonChoiceIn,
+    ChargeOut,
+    KeyText,
+    NumberText,
+    TaxAmountOut,
+    _m2,
+    _metres_to_mm,
+    _plain,
+)
 from backend.app.api.v1.service_errors import translate_service_errors
+from backend.app.auth import policy
 from backend.app.auth.dependencies import require
 from backend.app.auth.roles import Permission
 from backend.app.auth.sessions import AuthContext
 from backend.app.core.errors import ApiError
 from backend.app.db.session import Database
 from backend.app.models.customer import Customer
-from backend.app.models.order import STATUS_LABELS
+from backend.app.models.order import STATUS_LABELS, Order
+from backend.app.models.order_adjustment import KIND_LABELS, PERCENT_DISCOUNT, OrderAdjustment
 from backend.app.models.order_line import COLOUR_MODE_LABELS, OrderLine
+from backend.app.services import adjustments as adjustment_service
+from backend.app.services import money, order_pricing
 from backend.app.services import orders as order_service
+from backend.app.services.pricing import engine
 
 router = APIRouter(prefix="/orders", tags=["orders"])
 
 StatusName = Literal["received", "in_progress", "ready_for_pickup", "collected", "cancelled"]
 ColourMode = Literal["black_white", "colour"]
+AdjustmentKind = Literal["percent_discount", "amount_discount", "surcharge"]
+Password = Annotated[SecretStr, Field(min_length=1, max_length=policy.PASSWORD_MAX_LENGTH)]
 # Generous transport limits; the service applies the exact rules with clear messages.
 ShortText = Annotated[str, Field(max_length=1000)]
 LongText = Annotated[str, Field(max_length=5000)]
@@ -74,11 +104,28 @@ class _Request(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
+class LinePricingIn(_Request):
+    """The service and choices a line is priced with. ``quantity`` is only for
+    per-unit services (pages scanned or typed...); other services use the
+    line's copies. Sizes are in metres, as text (e.g. "1.2")."""
+
+    service_id: uuid.UUID
+    selections: Annotated[dict[KeyText, KeyText], Field(max_length=20)] = {}
+    quantity: NumberText | StrictInt | None = None
+    pages: StrictInt | None = None
+    sides: Literal["single", "double"] | None = None
+    width_m: NumberText | None = None
+    height_m: NumberText | None = None
+    addons: Annotated[list[AddonChoiceIn], Field(max_length=20)] = []
+
+
 class LineIn(_Request):
     description: ShortText
     copies: StrictInt
-    colour_mode: ColourMode
+    # Required for unpriced lines; for priced lines it comes from the price choices.
+    colour_mode: ColourMode | None = None
     notes: LongText | None = None
+    pricing: LinePricingIn | None = None
 
 
 class CreateOrderRequest(_Request):
@@ -115,6 +162,7 @@ class UpdateLineRequest(_Request):
     copies: StrictInt | None = None
     colour_mode: ColourMode | None = None
     notes: LongText | None = None
+    pricing: LinePricingIn | None = None
 
 
 class VersionedRequest(_Request):
@@ -129,6 +177,30 @@ class StatusRequest(VersionedRequest):
 class CancelRequest(_Request):
     version: Version
     reason: ShortText
+
+
+class ApprovalIn(_Request):
+    """An Owner/Admin's own sign-in, typed on the cashier's screen to approve
+    an adjustment above the cashier's limit. Checked like sign-in; never
+    logged or stored."""
+
+    username: Annotated[str, Field(min_length=1, max_length=64)]
+    password: Password
+
+
+class AdjustmentRequest(_Request):
+    version: Version
+    kind: AdjustmentKind
+    percent: NumberText | StrictInt | None = None  # percent_discount, e.g. "10" or "7.5"
+    amount: NumberText | None = None  # amount_discount and surcharge, in cedis, e.g. "5.00"
+    reason: ShortText
+    approval: ApprovalIn | None = None
+
+
+class VoidAdjustmentRequest(_Request):
+    version: Version
+    reason: ShortText
+    approval: ApprovalIn | None = None
 
 
 # --- responses --------------------------------------------------------------------------------
@@ -147,15 +219,46 @@ class EmployeeRef(BaseModel):
     full_name: str
 
 
+class LinePricingOut(BaseModel):
+    """The choices the line was priced with (to show or correct them)."""
+
+    service_id: uuid.UUID
+    selections: dict[str, str]
+    quantity: str | None
+    pages: int | None
+    sides: str | None
+    width_m: str | None
+    height_m: str | None
+    addons: list[dict[str, str]]
+
+
+class LinePriceOut(BaseModel):
+    service_id: uuid.UUID
+    service_name: str
+    price_list_version_id: uuid.UUID
+    price_list_version_no: int
+    inputs: LinePricingOut
+    charges: list[ChargeOut]
+    subtotal_pesewas: int
+    subtotal: str
+    printed_sides: int | None
+    sheets: int | None
+    area_m2: str | None
+    billable_area_m2: str | None
+    priced_at: datetime
+
+
 class OrderLineOut(BaseModel):
     id: uuid.UUID
     line_no: int
     description: str
     copies: int
-    colour_mode: str
-    colour_mode_label: str
+    colour_mode: str | None
+    colour_mode_label: str | None
     notes: str | None
     removed_at: datetime | None
+    # Only for viewers with pricing.view (absent otherwise); null = not priced yet.
+    price: LinePriceOut | None = None
 
 
 class StatusOptionOut(BaseModel):
@@ -185,6 +288,9 @@ class OrderSummaryOut(BaseModel):
     version: int
     created_at: datetime
     updated_at: datetime
+    # Only for viewers with pricing.view (absent otherwise); null = not fully priced.
+    total_pesewas: int | None = None
+    total: str | None = None
 
 
 class OrderListResponse(BaseModel):
@@ -192,6 +298,43 @@ class OrderListResponse(BaseModel):
     total: int
     limit: int
     offset: int
+
+
+class AdjustmentOut(BaseModel):
+    id: uuid.UUID
+    kind: str
+    kind_label: str
+    basis_points: int | None
+    percent: str | None
+    amount_pesewas: int | None  # as entered (fixed amounts only)
+    # Effect on the order now: negative for discounts. Null once voided or
+    # while the order is not fully priced.
+    effect_pesewas: int | None
+    effect: str | None
+    reason: str
+    created_by: EmployeeRef
+    approved_by: EmployeeRef | None
+    created_at: datetime
+    voided_at: datetime | None
+    voided_by: EmployeeRef | None
+    void_reason: str | None
+    void_approved_by: EmployeeRef | None
+
+
+class OrderPricingOut(BaseModel):
+    is_priced: bool  # every active line priced; totals are null otherwise
+    unpriced_lines: int
+    subtotal_pesewas: int | None
+    subtotal: str | None
+    adjustments_pesewas: int | None
+    adjustments_total: str | None
+    taxes: list[TaxAmountOut]
+    tax_pesewas: int | None
+    total_pesewas: int | None
+    total: str | None
+    adjustments: list[AdjustmentOut]  # voided ones included
+    can_adjust: bool  # open, priced, and this viewer has orders.adjust
+    adjust_unlimited: bool  # no cashier limit for this viewer
 
 
 class OrderOut(BaseModel):
@@ -214,6 +357,8 @@ class OrderOut(BaseModel):
     updated_at: datetime
     lines: list[OrderLineOut]  # active lines first by number, then removed ones
     allowed: AllowedOut
+    # Only for viewers with pricing.view (absent otherwise).
+    pricing: OrderPricingOut | None = None
 
 
 class OrderEventOut(BaseModel):
@@ -231,6 +376,43 @@ class OrderHistoryResponse(BaseModel):
     events: list[OrderEventOut]
 
 
+class SummaryChargeOut(BaseModel):
+    label: str
+    quantity: str
+    unit: str
+    unit_price: str | None
+    amount: str
+
+
+class SummaryLineOut(BaseModel):
+    line_no: int
+    description: str
+    copies: int
+    service_name: str | None
+    charges: list[SummaryChargeOut]
+    subtotal: str | None
+
+
+class SummaryAdjustmentOut(BaseModel):
+    label: str  # "Discount (10 %)", "Discount", "Surcharge"; never the reason
+    amount: str  # signed: "-5.00" or "3.00"
+
+
+class PriceSummaryOut(BaseModel):
+    """What the customer may be told: no reasons, notes, phone numbers or
+    staff names."""
+
+    order_number: str
+    customer_name: str | None
+    status_label: str
+    is_priced: bool
+    lines: list[SummaryLineOut]
+    subtotal: str | None
+    adjustments: list[SummaryAdjustmentOut]
+    taxes: list[TaxAmountOut]
+    total: str | None
+
+
 # --- helpers ------------------------------------------------------------------------------------
 
 
@@ -246,22 +428,152 @@ def _customer_ref(customer: Customer | None, permissions: Collection[Permission]
     )
 
 
-def _line_out(line: OrderLine) -> OrderLineOut:
-    return OrderLineOut(
+def _shows_prices(permissions: Collection[Permission]) -> bool:
+    return Permission.PRICING_VIEW in permissions
+
+
+def _amount(pesewas: int | None) -> str | None:
+    return None if pesewas is None else money.format_amount(pesewas)
+
+
+def _mm_to_metres(mm: int | None) -> str | None:
+    return None if mm is None else _plain(Decimal(mm) / 1000)
+
+
+def _line_price_out(line: OrderLine) -> LinePriceOut | None:
+    breakdown = order_pricing.breakdown_of(line)
+    if breakdown is None or line.pricing_inputs is None:
+        return None
+    assert line.service_id and line.price_list_version_id and line.subtotal_pesewas is not None and line.priced_at
+    inputs = order_pricing.inputs_from_json(line.pricing_inputs)
+    return LinePriceOut(
+        service_id=line.service_id,
+        service_name=breakdown["service_name"],
+        price_list_version_id=line.price_list_version_id,
+        price_list_version_no=breakdown["price_list_version_no"],
+        inputs=LinePricingOut(
+            service_id=inputs.service_id,
+            selections=inputs.selections,
+            quantity=None if inputs.quantity is None else _plain(inputs.quantity),
+            pages=inputs.pages,
+            sides=inputs.sides,
+            width_m=_mm_to_metres(inputs.width_mm),
+            height_m=_mm_to_metres(inputs.height_mm),
+            addons=[{"key": a.key, "quantity": _plain(a.quantity)} for a in inputs.addons],
+        ),
+        charges=[
+            ChargeOut(
+                kind=c["kind"],
+                label=c["label"],
+                quantity=_plain(Decimal(c["quantity"])),
+                unit=c["unit"],
+                unit_price_pesewas=c["unit_price_pesewas"],
+                amount_pesewas=c["amount_pesewas"],
+                amount=money.format_amount(c["amount_pesewas"]),
+                includes=c["includes"],
+            )
+            for c in breakdown["charges"]
+        ],
+        subtotal_pesewas=line.subtotal_pesewas,
+        subtotal=money.format_amount(line.subtotal_pesewas),
+        printed_sides=breakdown["printed_sides"],
+        sheets=breakdown["sheets"],
+        area_m2=None if breakdown["area_mm2"] is None else _m2(breakdown["area_mm2"]),
+        billable_area_m2=None if breakdown["billable_area_mm2"] is None else _m2(breakdown["billable_area_mm2"]),
+        priced_at=line.priced_at,
+    )
+
+
+def _line_out(line: OrderLine, permissions: Collection[Permission]) -> OrderLineOut:
+    out = OrderLineOut(
         id=line.id,
         line_no=line.line_no,
         description=line.description,
         copies=line.copies,
         colour_mode=line.colour_mode,
-        colour_mode_label=COLOUR_MODE_LABELS[line.colour_mode],
+        colour_mode_label=COLOUR_MODE_LABELS[line.colour_mode] if line.colour_mode else None,
         notes=line.notes,
         removed_at=line.removed_at,
+    )
+    if _shows_prices(permissions):
+        out.price = _line_price_out(line)
+    return out
+
+
+def _taxes_out(order: Order) -> list[TaxAmountOut]:
+    if not order.tax_breakdown:
+        return []
+    return [
+        TaxAmountOut(
+            name=t["name"],
+            rate_basis_points=t["rate_basis_points"],
+            amount_pesewas=t["amount_pesewas"],
+            amount=money.format_amount(t["amount_pesewas"]),
+        )
+        for t in json.loads(order.tax_breakdown)
+    ]
+
+
+def _effect(order: Order, adjustment: OrderAdjustment) -> int | None:
+    if not adjustment.is_active or order.subtotal_pesewas is None:
+        return None
+    return order_pricing.adjustment_amount(adjustment, order.subtotal_pesewas)
+
+
+def _pricing_out(detail: order_service.OrderDetail, permissions: Collection[Permission]) -> OrderPricingOut:
+    order = detail.order
+    names = detail.employee_names
+
+    def ref(employee_id: uuid.UUID | None) -> EmployeeRef | None:
+        return None if employee_id is None else EmployeeRef(id=employee_id, full_name=names.get(employee_id, ""))
+
+    adjustments = []
+    for a in detail.adjustments:
+        effect = _effect(order, a)
+        created_by = ref(a.employee_id)
+        assert created_by is not None
+        adjustments.append(
+            AdjustmentOut(
+                id=a.id,
+                kind=a.kind,
+                kind_label=KIND_LABELS[a.kind],
+                basis_points=a.basis_points,
+                percent=None if a.basis_points is None else money.format_percent(a.basis_points),
+                amount_pesewas=a.amount_pesewas,
+                effect_pesewas=effect,
+                effect=_amount(effect),
+                reason=a.reason,
+                created_by=created_by,
+                approved_by=ref(a.approved_by_employee_id),
+                created_at=a.created_at,
+                voided_at=a.voided_at,
+                voided_by=ref(a.voided_by_employee_id),
+                void_reason=a.void_reason,
+                void_approved_by=ref(a.void_approved_by_employee_id),
+            )
+        )
+    active = [line for line in detail.lines if not line.is_removed]
+    is_priced = order.total_pesewas is not None
+    return OrderPricingOut(
+        is_priced=is_priced,
+        unpriced_lines=sum(1 for line in active if not line.is_priced),
+        subtotal_pesewas=order.subtotal_pesewas,
+        subtotal=_amount(order.subtotal_pesewas),
+        adjustments_pesewas=order.adjustments_pesewas,
+        adjustments_total=_amount(order.adjustments_pesewas),
+        taxes=_taxes_out(order),
+        tax_pesewas=order.tax_pesewas,
+        total_pesewas=order.total_pesewas,
+        total=_amount(order.total_pesewas),
+        adjustments=adjustments,
+        can_adjust=order.is_open and is_priced and Permission.ORDERS_ADJUST in permissions,
+        adjust_unlimited=Permission.ORDERS_ADJUST_UNLIMITED in permissions,
     )
 
 
 def summary_out(item: order_service.OrderSummary, permissions: Collection[Permission]) -> OrderSummaryOut:
     order = item.order
-    return OrderSummaryOut(
+    out = OrderSummaryOut(
         id=order.id,
         order_number=order.order_number,
         status=order.status,
@@ -276,13 +588,17 @@ def summary_out(item: order_service.OrderSummary, permissions: Collection[Permis
         created_at=order.created_at,
         updated_at=order.updated_at,
     )
+    if _shows_prices(permissions):
+        out.total_pesewas = order.total_pesewas
+        out.total = _amount(order.total_pesewas)
+    return out
 
 
 def _order_out(detail: order_service.OrderDetail, permissions: Collection[Permission]) -> OrderOut:
     order = detail.order
     allowed = order_service.allowed_actions(order, permissions)
     lines = sorted(detail.lines, key=lambda line: (line.is_removed, line.line_no))
-    return OrderOut(
+    out = OrderOut(
         id=order.id,
         order_number=order.order_number,
         status=order.status,
@@ -300,7 +616,7 @@ def _order_out(detail: order_service.OrderDetail, permissions: Collection[Permis
         version=order.version,
         created_at=order.created_at,
         updated_at=order.updated_at,
-        lines=[_line_out(line) for line in lines],
+        lines=[_line_out(line, permissions) for line in lines],
         allowed=AllowedOut(
             edit=allowed.edit,
             edit_requires_reason=allowed.edit_requires_reason,
@@ -311,6 +627,58 @@ def _order_out(detail: order_service.OrderDetail, permissions: Collection[Permis
             ],
         ),
     )
+    if _shows_prices(permissions):
+        out.pricing = _pricing_out(detail, permissions)
+    return out
+
+
+def _line_pricing(body: LinePricingIn | None) -> order_pricing.LinePricingInput | None:
+    """Turn the request into the service's input (text numbers parsed
+    exactly; never floats)."""
+    if body is None:
+        return None
+    quantity = (
+        None
+        if body.quantity is None
+        else money.parse_decimal(
+            body.quantity, what="quantity", max_decimals=2, minimum=Decimal("0.01"), maximum=Decimal(engine.MAX_QUANTITY)
+        )
+    )
+    addons = tuple(
+        engine.AddonRequest(
+            key=addon.key,
+            quantity=money.parse_decimal(
+                addon.quantity,
+                what="quantity of the extra",
+                max_decimals=METRE_DECIMALS,
+                minimum=Decimal("0.001"),
+                maximum=engine.MAX_ADDON_METRES * 10,
+            ),
+        )
+        for addon in body.addons
+    )
+    return order_pricing.LinePricingInput(
+        service_id=body.service_id,
+        selections=dict(body.selections),
+        pages=body.pages,
+        sides=body.sides,
+        width_mm=_metres_to_mm(body.width_m, "width"),
+        height_mm=_metres_to_mm(body.height_m, "height"),
+        quantity=quantity,
+        addons=addons,
+    )
+
+
+def _line_input(body: LineIn) -> order_service.LineInput:
+    return order_service.LineInput(
+        body.description, body.copies, body.colour_mode, body.notes, pricing=_line_pricing(body.pricing)
+    )
+
+
+def _approval(body: ApprovalIn | None) -> adjustment_service.Approval | None:
+    if body is None:
+        return None
+    return adjustment_service.Approval(username=body.username, password=body.password.get_secret_value())
 
 
 def _no_store(response: Response) -> None:
@@ -335,7 +703,7 @@ def list_response(
 # --- routes ---------------------------------------------------------------------------------------
 
 
-@router.get("", response_model=OrderListResponse)
+@router.get("", response_model=OrderListResponse, response_model_exclude_unset=True)
 def list_orders(
     request: Request,
     response: Response,
@@ -366,7 +734,7 @@ def list_orders(
     return list_response(page, auth.permissions, limit, offset)
 
 
-@router.post("", response_model=OrderOut, status_code=201)
+@router.post("", response_model=OrderOut, status_code=201, response_model_exclude_unset=True)
 def create_order(
     body: CreateOrderRequest, request: Request, response: Response, auth: AuthContext = require(Permission.ORDERS_MANAGE)
 ) -> OrderOut:
@@ -380,12 +748,12 @@ def create_order(
             customer_notes=body.customer_notes,
             due_date=body.due_date,
             is_urgent=body.is_urgent,
-            lines=[order_service.LineInput(l.description, l.copies, l.colour_mode, l.notes) for l in body.lines],
+            lines=[_line_input(line) for line in body.lines],
         )
     return _order_out(detail, auth.permissions)
 
 
-@router.get("/{order_id}", response_model=OrderOut)
+@router.get("/{order_id}", response_model=OrderOut, response_model_exclude_unset=True)
 def get_order(
     order_id: uuid.UUID, request: Request, response: Response, auth: AuthContext = require(Permission.ORDERS_VIEW)
 ) -> OrderOut:
@@ -394,7 +762,7 @@ def get_order(
         return _order_out(order_service.get_order(_database(request), auth.permissions, order_id), auth.permissions)
 
 
-@router.patch("/{order_id}", response_model=OrderOut)
+@router.patch("/{order_id}", response_model=OrderOut, response_model_exclude_unset=True)
 def update_order(
     order_id: uuid.UUID,
     body: UpdateOrderRequest,
@@ -418,7 +786,7 @@ def update_order(
     return _order_out(detail, auth.permissions)
 
 
-@router.post("/{order_id}/lines", response_model=OrderOut)
+@router.post("/{order_id}/lines", response_model=OrderOut, response_model_exclude_unset=True)
 def add_line(
     order_id: uuid.UUID,
     body: AddLineRequest,
@@ -432,14 +800,14 @@ def add_line(
             _database(request),
             auth,
             order_id,
-            order_service.LineInput(body.description, body.copies, body.colour_mode, body.notes),
+            _line_input(body),
             version=body.version,
             reason=body.reason,
         )
     return _order_out(detail, auth.permissions)
 
 
-@router.patch("/{order_id}/lines/{line_id}", response_model=OrderOut)
+@router.patch("/{order_id}/lines/{line_id}", response_model=OrderOut, response_model_exclude_unset=True)
 def update_line(
     order_id: uuid.UUID,
     line_id: uuid.UUID,
@@ -465,12 +833,13 @@ def update_line(
             description=body.description,
             copies=body.copies,
             colour_mode=body.colour_mode,
+            pricing=_line_pricing(body.pricing),
             **extra,
         )
     return _order_out(detail, auth.permissions)
 
 
-@router.post("/{order_id}/lines/{line_id}/remove", response_model=OrderOut)
+@router.post("/{order_id}/lines/{line_id}/remove", response_model=OrderOut, response_model_exclude_unset=True)
 def remove_line(
     order_id: uuid.UUID,
     line_id: uuid.UUID,
@@ -487,7 +856,7 @@ def remove_line(
     return _order_out(detail, auth.permissions)
 
 
-@router.post("/{order_id}/status", response_model=OrderOut)
+@router.post("/{order_id}/status", response_model=OrderOut, response_model_exclude_unset=True)
 def change_status(
     order_id: uuid.UUID,
     body: StatusRequest,
@@ -503,7 +872,7 @@ def change_status(
     return _order_out(detail, auth.permissions)
 
 
-@router.post("/{order_id}/cancel", response_model=OrderOut)
+@router.post("/{order_id}/cancel", response_model=OrderOut, response_model_exclude_unset=True)
 def cancel_order(
     order_id: uuid.UUID,
     body: CancelRequest,
@@ -523,8 +892,6 @@ def cancel_order(
 def order_history(
     order_id: uuid.UUID, request: Request, response: Response, auth: AuthContext = require(Permission.ORDERS_VIEW)
 ) -> OrderHistoryResponse:
-    import json
-
     _no_store(response)
     with translate_service_errors():
         entries = order_service.order_history(_database(request), auth.permissions, order_id)
@@ -542,4 +909,125 @@ def order_history(
             )
             for e in entries
         ]
+    )
+
+
+# --- adjustments and the customer's price summary (Phase 6) ----------------------------------------
+
+
+@router.post("/{order_id}/adjustments", response_model=OrderOut, response_model_exclude_unset=True)
+def add_adjustment(
+    order_id: uuid.UUID,
+    body: AdjustmentRequest,
+    request: Request,
+    response: Response,
+    auth: AuthContext = require(Permission.ORDERS_ADJUST),
+) -> OrderOut:
+    """A discount or surcharge with a reason. Above the cashier limit (and
+    for fixed amounts and surcharges) an Owner/Admin approves with their own
+    username and password in ``approval``; without it the answer is 403
+    ``approval_required``."""
+    _no_store(response)
+    with translate_service_errors():
+        values: dict[str, int | None]
+        if body.kind == PERCENT_DISCOUNT:
+            if body.amount is not None or body.percent is None:
+                raise ApiError(422, "Enter the discount as a percentage.", code="invalid_adjustment")
+            values = {"basis_points": money.parse_percent(body.percent)}
+        else:
+            if body.percent is not None or body.amount is None:
+                raise ApiError(422, "Enter the amount in cedis.", code="invalid_adjustment")
+            values = {"amount_pesewas": money.parse_amount(body.amount)}
+        detail = adjustment_service.add_adjustment(
+            _database(request),
+            auth,
+            order_id,
+            version=body.version,
+            kind=body.kind,
+            reason=body.reason,
+            approval=_approval(body.approval),
+            **values,
+        )
+    return _order_out(detail, auth.permissions)
+
+
+@router.post(
+    "/{order_id}/adjustments/{adjustment_id}/void", response_model=OrderOut, response_model_exclude_unset=True
+)
+def void_adjustment(
+    order_id: uuid.UUID,
+    adjustment_id: uuid.UUID,
+    body: VoidAdjustmentRequest,
+    request: Request,
+    response: Response,
+    auth: AuthContext = require(Permission.ORDERS_ADJUST),
+) -> OrderOut:
+    _no_store(response)
+    with translate_service_errors():
+        detail = adjustment_service.void_adjustment(
+            _database(request),
+            auth,
+            order_id,
+            adjustment_id,
+            version=body.version,
+            reason=body.reason,
+            approval=_approval(body.approval),
+        )
+    return _order_out(detail, auth.permissions)
+
+
+@router.get("/{order_id}/price-summary", response_model=PriceSummaryOut)
+def price_summary(
+    order_id: uuid.UUID, request: Request, response: Response, auth: AuthContext = require(Permission.PRICING_VIEW)
+) -> PriceSummaryOut:
+    """The order's prices as the customer may see them (no reasons, notes,
+    phone numbers or staff names)."""
+    _no_store(response)
+    with translate_service_errors():
+        detail = order_service.get_order(_database(request), auth.permissions, order_id)
+    order = detail.order
+    lines = []
+    for line in detail.lines:
+        if line.is_removed:
+            continue
+        breakdown = order_pricing.breakdown_of(line)
+        lines.append(
+            SummaryLineOut(
+                line_no=line.line_no,
+                description=line.description,
+                copies=line.copies,
+                service_name=breakdown["service_name"] if breakdown else None,
+                charges=[
+                    SummaryChargeOut(
+                        label=c["label"],
+                        quantity=_plain(Decimal(c["quantity"])),
+                        unit=c["unit"],
+                        unit_price=_amount(c["unit_price_pesewas"]),
+                        amount=money.format_amount(c["amount_pesewas"]),
+                    )
+                    for c in (breakdown["charges"] if breakdown else [])
+                ],
+                subtotal=_amount(line.subtotal_pesewas),
+            )
+        )
+    adjustments = []
+    for a in detail.adjustments:
+        effect = _effect(order, a)
+        if effect is None:
+            continue
+        label = KIND_LABELS[a.kind]
+        if a.basis_points is not None:
+            label = f"{label} ({money.format_percent(a.basis_points)} %)"
+        sign = "-" if effect < 0 else ""
+        adjustments.append(SummaryAdjustmentOut(label=label, amount=sign + money.format_amount(abs(effect))))
+    return PriceSummaryOut(
+        order_number=order.order_number,
+        customer_name=detail.customer.full_name if detail.customer else order.walk_in_name,
+        status_label=STATUS_LABELS[order.status],
+        is_priced=order.total_pesewas is not None,
+        lines=lines,
+        subtotal=_amount(order.subtotal_pesewas),
+        adjustments=adjustments,
+        taxes=_taxes_out(order),
+        total=_amount(order.total_pesewas),
     )
