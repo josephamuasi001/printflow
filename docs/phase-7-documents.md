@@ -35,7 +35,7 @@ by staff action.
 
 | Status | Meaning | Types |
 |---|---|---|
-| `ready` | Can be used as it is | PDF |
+| `ready` | Valid PDF; Phase 8 enables printing after its separate copy is prepared | PDF |
 | `pending_conversion` | PrintFlow will make the PDF itself (M2) | JPG, PNG, TXT |
 | `needs_preparation` | Staff prepare the PDF | DOC, DOCX, XLS, XLSX, PPT, PPTX, RTF |
 | `conversion_failed` | Automatic preparation failed; staff can retry | JPG, PNG, TXT |
@@ -233,9 +233,10 @@ now reports PyMuPDF's five unused requirements as missing; that is expected.
     10 mm margins. JPEG data is embedded unchanged.
   - TXT becomes Courier 10 pt on A4 with 15 mm margins. Long lines wrap and
     a form feed starts a new page.
-  - PDFs are used as they are. Their print file is the original.
+  - PDFs are verified and previewed. Phase 8 stores an unchanged, separately
+    fingerprinted prepared copy; printing never uses the uploaded original.
   - These layouts are technical defaults. The paper actually used is chosen
-    when printing (Phase 8).
+    in the Windows print dialog (Phase 8).
 - **Storage:** prepared PDFs are kept in `prepared\ab\<id>.pdf`, read-only
   and separate from originals, with their own SHA-256 and size. PNG previews
   of the first **20** pages (long side 1000 px) are kept in
@@ -257,9 +258,8 @@ now reports PyMuPDF's five unused requirements as missing; that is expected.
 - **Audit:** `document.prepared`, `document.preparation_failed`,
   `document.preparation_retried`, and `document.downloaded` with
   `{"file": "prepared"}`.
-- **Failures** are recorded once (status `conversion_failed` and an error
-  code). They are never retried in a loop. For a PDF, a preview failure
-  leaves it `ready`.
+- **Failures** are recorded once (status `conversion_failed` for conversions,
+  or a preparation error for PDFs). They are never retried in a loop.
 
 ## 10. Customer upload portal: backend (M3)
 
@@ -405,9 +405,9 @@ the backend, the screens only hide what a role cannot do.
 order's lines, for everyone with `documents.view`:
 - the list (name, type, size, pages, status, who added it and when;
   removed documents on request);
-- **Preview** (the first 20 pages, page by page), **Print-ready PDF**
-  (the prepared PDF, or the PDF itself), **Original** (exactly as
-  received), **Check file** (fingerprint check);
+- **Preview** (the first 20 pages, page by page), the Phase 8 **Print**
+  dialog (prepared copy only), **Original** (exactly as received),
+  **Check file** (fingerprint check);
 - with `documents.manage` (operators, Owner/Admin) on open orders: **Add
   files** (several at once, each checked by the backend), **Remove** (with
   a reason; the file is kept) and **Try again** after a failed

@@ -4,17 +4,18 @@ Work to do (oldest first, removed documents skipped):
 
 - ``pending_conversion`` (JPG, PNG, TXT): make the prepared PDF and previews;
   success -> ``ready``, failure -> ``conversion_failed``.
-- ``ready`` PDFs without previews: make previews only (the original is the
-  print file). A failure leaves the PDF ``ready`` and records the error, so
+- ``ready`` PDFs without previews: make previews and a separately stored
+  prepared copy. A failure leaves the PDF ``ready`` and records the error, so
   it is not retried endlessly.
 - Office and RTF files stay ``needs_preparation``: there is no converter.
 
 For each document: the original is first verified against its fingerprint
 (a changed or missing original is never converted), then converted in the
 separate checking process (isolation.run_preparation) inside a private work
-folder. Results are moved into ``prepared`` / ``previews``, the prepared
-PDF's SHA-256 is computed, and the row is updated and audited in one
-transaction. The original is only ever read.
+folder. A PDF is copied unchanged after rechecking its fingerprint. Results
+are moved into ``prepared`` / ``previews``, the prepared PDF's SHA-256 is
+computed, and the row is updated and audited in one transaction. The original
+is only ever read.
 
 ``PreparationWorker`` runs this in one background thread started by
 backend/app/__main__.py; uploads wake it up. Tests call ``prepare_next``.
@@ -23,6 +24,7 @@ backend/app/__main__.py; uploads wake it up. Tests call ``prepare_next``.
 from __future__ import annotations
 
 import logging
+import shutil
 import threading
 import uuid
 from pathlib import Path
@@ -136,9 +138,16 @@ def _convert(
         _finish(database, document.id, status=failed_status, error=str(result["code"])[:40])
         return document.id
     prepared = None
-    if converting:
+    if converting or document.detected_type == doc.PDF:
         made = work / "prepared.pdf"
-        size, digest = records.fingerprint(made)
+        if converting:
+            size, digest = records.fingerprint(made)
+        else:
+            shutil.copyfile(source, made)
+            size, digest = records.fingerprint(made)
+            if size != document.size_bytes or digest != document.sha256:
+                _finish(database, document.id, status=None, error="original_changed")
+                return document.id
         # A file left by a run interrupted before it was recorded (the row has
         # no prepared_key, so nothing refers to it).
         storage.discard(storage.path_of(documents_dir, storage.prepared_key_for(document.id)))

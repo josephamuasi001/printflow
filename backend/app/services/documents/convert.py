@@ -5,8 +5,8 @@ analysis.py: the source file is untrusted even after it passed its checks.
 
 ``prepare(source, type, encoding, out_dir)`` writes into ``out_dir``:
 
-- ``prepared.pdf``  for images and text files (never for PDFs: a checked
-                    PDF is used as it is, and the original is never touched);
+- ``prepared.pdf``  for images and text files (the preparation worker also
+                    stores a verified copy for PDFs; the original is untouched);
 - ``previews/<n>.png`` for the first ``MAX_PREVIEW_PAGES`` pages,
 
 and returns ``{"ok": True, "page_count": n, "preview_pages": k}`` or

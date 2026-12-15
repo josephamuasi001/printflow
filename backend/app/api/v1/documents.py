@@ -14,9 +14,9 @@
 
 Preparation (Phase 7 M2) runs in the background queue
 (services/documents/preparation.py). ``/prepared`` serves the print file
-(the prepared PDF, or a checked PDF itself) and ``/previews/{n}`` a PNG of
-page n; both only after the file's fingerprint is verified. ``/prepare``
-puts a document whose automatic preparation failed back in the queue.
+(a separately stored prepared PDF only) and ``/previews/{n}`` a PNG of page
+n; both only after the file's fingerprint is verified. ``/prepare`` puts a
+document whose automatic preparation failed back in the queue.
 
 Uploading: the request body is the file's raw bytes (not a form), sent with
 

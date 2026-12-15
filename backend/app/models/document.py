@@ -14,7 +14,7 @@ This row records what the file is and where it is:
                       on disk with them.
 - ``storage_key``     where the original is, relative to the documents
                       folder ("originals/ab/<id hex>").
-- ``status``          ``ready``               a PDF that can be used as it is
+- ``status``          ``ready``               a valid PDF (Phase 8 also prepares a separate print copy)
                       ``pending_conversion``  an image or text file that
                                               PrintFlow will turn into a PDF
                                               itself (Phase 7 M2)
@@ -29,9 +29,9 @@ This row records what the file is and where it is:
 - ``analysis``        JSON facts found while checking the file, e.g. page
                       sizes in mm, image size in pixels, text encoding.
 - ``prepared_*``      the print-ready PDF made by PrintFlow (Phase 7 M2) for
-                      images and text files, stored separately from the
-                      original, with its own fingerprint. Empty for PDFs
-                      (the original is used as it is) and Office files.
+                      images and text files; Phase 8 also stores PDFs as
+                      unchanged copies separate from the original, each with
+                      its own fingerprint. Empty for unprepared Office files.
                       Once recorded it never changes (trigger).
 - ``preview_pages``   how many PNG page previews exist (the first pages).
 - ``preparation_error``  why automatic preparation failed (an error code).

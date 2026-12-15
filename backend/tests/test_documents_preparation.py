@@ -85,7 +85,8 @@ def test_pdf_gets_previews_and_is_its_own_print_file(
     body = uploaded(client, staff.operator, order["id"], "a.pdf", data)
     run_queue(database, settings)
     after = get(client, staff, body)
-    assert (after["status"], after["preview_pages"], after["prepared_sha256"]) == ("ready", 3, None)
+    assert (after["status"], after["preview_pages"], after["prepared_sha256"]) == ("ready", 3, hashlib.sha256(data).hexdigest())
+    assert after["prepared_size_bytes"] == len(data)
     assert client.get(f"{DOCS}/{body['id']}/prepared", headers=staff.cashier.headers).content == data
     assert run_queue(database, settings) == 0  # done once, not repeated
 

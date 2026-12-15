@@ -438,15 +438,12 @@ def _check_prepared(documents_dir: Path, document: Document) -> IntegrityResult:
 
 
 def _print_file(actor: AuthContext, database: Database, documents_dir: Path, document: Document) -> Path:
-    """The file to print, verified: the prepared PDF, or a checked PDF itself."""
+    """The separately stored, fingerprint-verified prepared PDF."""
     if document.is_removed:
         raise DocumentRemovedError()
     if document.prepared_key is not None:
         result = _check_prepared(documents_dir, document)
         path_key = document.prepared_key
-    elif document.detected_type == doc.PDF and document.status == doc.READY:
-        result = _check_file(documents_dir, document)
-        path_key = document.storage_key
     else:
         raise NotPreparedError()
     if not result.ok:
