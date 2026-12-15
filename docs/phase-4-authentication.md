@@ -40,6 +40,8 @@ in the backend checks role names.
 | `orders.update_status` *(Phase 5)* | ✔ | ✔ | ✔ |
 | `documents.view` *(Phase 7)* | ✔ | ✔ | ✔ |
 | `documents.manage` | ✔ | | ✔ |
+| `portal.review` *(Phase 7 M3)* | ✔ | ✔ | |
+| `portal.manage` *(Phase 7 M3)* | ✔ | | |
 | `print_queue.manage`, `printing.run` | ✔ | | ✔ |
 
 Permissions for later phases are declared now so the whole map can be

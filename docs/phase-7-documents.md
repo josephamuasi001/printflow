@@ -260,13 +260,109 @@ now reports PyMuPDF's five unused requirements as missing; that is expected.
   code). They are never retried in a loop. For a PDF, a preview failure
   leaves it `ready`.
 
-## 10. Known limitations and open decisions
+## 10. Customer upload portal: backend (M3)
+
+Owner's decisions: same password-protected Wi-Fi as the PC (WPA2/WPA3, no
+guest isolation), plain HTTP accepted; cashiers and the Owner/Admin review;
+reference codes like `K7Q-4M2`; the access key changes only by hand; staff
+choose the customer on acceptance (the portal never creates customers);
+tracking shows the status and the estimate marked "not final" (no file
+names, phone or payment status); the Owner/Admin ticks each service shown;
+limits below.
+
+**A separate app on a separate listener.** `backend/app/portal/app.py` is
+its own FastAPI app, run by `backend/app/portal/server.py` on its own
+uvicorn server thread, bound to one address: the PC's address on the shop's
+Wi-Fi chosen by the Owner/Admin (never `0.0.0.0`, never the employee API's
+port; default port 8380). It contains none of the employee routes (a test
+checks `/api/v1/...` and `/health` answer 404). It starts with PrintFlow when
+the portal is on and restarts when the settings change.
+
+| Customer route (portal app)                  | Needs                      |
+|----------------------------------------------|----------------------------|
+| `GET /p/{key}/api/catalogue`                 | access key                 |
+| `POST /p/{key}/api/requests` (name, phone)   | access key                 |
+| `GET /p/{key}/api/request`                   | key + `X-Portal-Token`     |
+| `POST /p/{key}/api/request/files` (raw body) | key + token                |
+| `PUT/DELETE /p/{key}/api/request/files/{id}` | key + token                |
+| `POST /p/{key}/api/request/submit`           | key + token                |
+| `GET /api/track`                             | token only                 |
+
+- **Access key**: the random part of the address in the QR code (16
+  characters). A wrong key answers 404. It stops people who merely scan
+  the network; it is not a password.
+- **Request token**: 43 random characters given once when a request
+  starts; only its SHA-256 is stored. It travels in a header, never in the
+  address, so it never reaches a log. Tracking needs no access key, so old
+  links keep working after the key is changed.
+- **Uploads** use exactly the staff checks (size, name, extension, content,
+  isolated checking process). A draft's files wait in `documents\portal\`
+  and become documents (`source = portal`, `submission_id`, no order yet)
+  when the customer submits. The preparation queue then makes previews.
+- **Every response**: `no-store`, `nosniff`, no referrer, no framing, a CSP
+  that allows nothing, and the Host header must be exactly
+  `<address>:<port>`. Log lines show the route pattern only.
+- **Estimates** come from the backend pricing engine and the current price
+  list, per file, for the services ticked for the portal. Choices the
+  catalogue does not allow are refused; a missing price (no price list, no
+  rate, Office file without a page count) marks the file "unpriced" and the
+  total says so. The order made on acceptance is priced again.
+
+**Limits** (owner's decisions, constants in
+`backend/app/services/portal/requests.py` and `storage.py`; a settings
+screen can come later): 20 files and 500 MB per request, 100 MB per file,
+5 new requests per network address per hour, 50 requests waiting for
+review, uploads refused when less than 5 GB of disk would stay free, drafts
+expire after 2 hours (their files are deleted every 10 minutes while the
+portal runs).
+
+| Staff route (`/api/v1/portal/...`)  | Permission |
+|-------------------------------------|------------|
+| `GET status`, `GET qr.svg`          | `portal.review` |
+| `PUT settings`, `POST settings/new-key`, `PUT services/{id}` | `portal.manage` |
+| `GET requests`, `GET requests/{id}` | `portal.review` |
+| `POST requests/{id}/review`, `/reject` | `portal.review` |
+| `POST requests/{id}/accept`         | `portal.review` + `orders.manage` (+ `customers.manage` for a new customer) |
+
+`portal.review`: Cashier and Owner/Admin. `portal.manage`: Owner/Admin.
+A request's files are opened through the normal document routes; before
+acceptance only `portal.review` holders can see them (operators see them
+once they are on an order). Accepting is one transaction: the customer
+record (if staff create one), the order (through the normal order code),
+linking the documents to the order, and the decision. Rejecting needs a
+message for the customer (3-500 characters). Decisions are final.
+
+**Database (migration `0009`).** `portal_submissions` (never deleted; once
+submitted, what the customer sent cannot change; a decision is final),
+`portal_submission_items` (change or removal only while the request is a
+draft), `services.portal_visible`, `documents.submission_id` (set once).
+`documents` is rebuilt to add its named foreign key and both of its
+triggers are created again; all four new triggers are in the startup
+check. Rehearsed on a byte copy of the real database (0006 to 0009).
+
+**Audit**: `settings.portal_changed`, `settings.portal_key_changed`,
+`portal.service_visibility_changed`, `portal.submitted`,
+`portal.review_started`, `portal.accepted`, `portal.rejected`,
+`portal.drafts_expired`. Never names, phone numbers, file names, the key or
+tokens.
+
+**Dependency**: `segno` 1.6.6 (BSD, pure Python, no dependencies) draws the
+QR code (approved by the owner).
+
+## 11. Known limitations and open decisions
 
 - **Open decisions:**
   - **Retention:** how long originals are kept. Removal keeps the file.
   - **Cashier uploads:** whether cashiers get `documents.manage`.
-  - The portal decisions (network, reference format, tracking page and
-    others) are needed before M3.
+  - Retention also covers portal requests: expired drafts keep the name
+    and phone the customer typed (their files are deleted); rejected
+    requests keep their files.
+- **Portal (M3)**: plain HTTP on the shop's Wi-Fi (owner's decision): anyone
+  on that Wi-Fi who sees the traffic could read uploads. The hourly limit
+  counts network addresses, which a determined person can change. Windows
+  Defender Firewall asks once to allow PrintFlow on private networks when
+  the portal first starts. There are no customer pages yet (M4); the
+  limits are constants until a settings screen exists.
 - **PowerPoint 97-2003 macros** are stored inside the main stream and are
   not detected; PowerPoint does not run macros automatically when a file
   opens. **DDE fields** in Word files are not scanned; Office has disabled
