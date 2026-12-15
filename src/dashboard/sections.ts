@@ -18,6 +18,7 @@ import {
   FileText,
   LayoutDashboard,
   Printer,
+  QrCode,
   ReceiptText,
   ScrollText,
   Settings,
@@ -35,6 +36,7 @@ export type SectionId =
   | "orders"
   | "payments"
   | "documents"
+  | "portal"
   | "print-queue"
   | "pricing"
   | "reports"
@@ -63,9 +65,10 @@ export const SECTIONS: readonly Section[] = [
   { id: "overview", label: "Dashboard", icon: LayoutDashboard, permission: null, group: "work", summary: "Start page.", ready: true },
   { id: "customers", label: "Customers", icon: Users, permission: "customers.view", group: "work", summary: "Customer records.", ready: true },
   { id: "orders", label: "Orders", icon: ClipboardList, permission: "orders.view", group: "work", summary: "Customer orders and their progress.", ready: true },
+  { id: "portal", label: "Customer portal", icon: QrCode, permission: "portal.review", group: "work", summary: "Files customers send from their phones on the shop's Wi-Fi.", ready: true },
   { id: "pricing", label: "Pricing", icon: Tags, permission: "pricing.view", group: "work", summary: "Services, price lists and a price calculator.", ready: true },
   { id: "payments", label: "Payments & receipts", icon: ReceiptText, permission: "payments.record", group: "work", summary: "Record payments and issue receipts.", ready: false },
-  { id: "documents", label: "Documents", icon: FileText, permission: "documents.manage", group: "work", summary: "Documents to be printed.", ready: false },
+  { id: "documents", label: "Documents", icon: FileText, permission: "documents.manage", group: "work", summary: "Documents to be printed. Until printing arrives (Phase 8), each order's files are on the order itself: Orders, then open the order.", ready: false },
   { id: "print-queue", label: "Print queue", icon: Printer, permission: "print_queue.manage", group: "work", summary: "Jobs waiting to be printed.", ready: false },
   { id: "reports", label: "Reports", icon: ChartColumn, permission: "reports.view", group: "admin", summary: "Business reports.", ready: false },
   { id: "employees", label: "Employees", icon: UserCog, permission: "employees.manage", group: "admin", summary: "Accounts, roles and passwords for staff.", ready: true },

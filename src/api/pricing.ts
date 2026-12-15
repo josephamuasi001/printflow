@@ -108,6 +108,8 @@ export interface ServiceRecord {
   description: string | null;
   sort_order: number;
   archived: boolean;
+  /** Offered on the customer upload portal (Phase 7, portal.manage). */
+  portal_visible: boolean;
   options: OptionRecord[];
   addons: AddonRecord[];
 }

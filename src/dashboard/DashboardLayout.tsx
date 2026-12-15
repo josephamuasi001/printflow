@@ -9,6 +9,7 @@ import { EmployeesPage } from "../screens/dashboard/EmployeesPage";
 import { MyAccountPage } from "../screens/dashboard/MyAccountPage";
 import { OverviewPage } from "../screens/dashboard/OverviewPage";
 import { PlaceholderPage } from "../screens/dashboard/PlaceholderPage";
+import { PortalPage } from "../screens/dashboard/portal/PortalPage";
 import { PricingPage } from "../screens/dashboard/pricing/PricingPage";
 import { canSee, GROUP_LABELS, sectionById, visibleSections, type SectionGroup, type SectionId } from "./sections";
 
@@ -80,6 +81,15 @@ export function DashboardLayout({ employee, session, versionLabel, refreshMe, on
             refreshMe={refreshMe}
             request={ordersRequest}
             onOpenCustomer={(customerId) => open("customers", { customerId })}
+          />
+        );
+      case "portal":
+        return (
+          <PortalPage
+            key={visit}
+            currentEmployee={employee}
+            refreshMe={refreshMe}
+            onOpenOrder={(orderId) => open("orders", { orders: { kind: "open", orderId } })}
           />
         );
       case "pricing":
