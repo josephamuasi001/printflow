@@ -100,62 +100,86 @@ function parseJson(text: string): unknown {
   }
 }
 
-export async function apiRequest<T>(path: string, options: RequestOptions = {}): Promise<T> {
+/**
+ * Send one request with the API token and session; throw an ApiError for any
+ * failed response (after reporting session problems). Returns the response
+ * with its body still unread.
+ */
+async function send(
+  path: string,
+  method: HttpMethod,
+  extraHeaders: Record<string, string>,
+  body: BodyInit | undefined,
+  signal: AbortSignal | undefined,
+): Promise<Response> {
   if (!connection) {
     throw new ApiError(0, "backend_unavailable", "The PrintFlow backend is not connected.");
   }
 
-  const headers: Record<string, string> = { Authorization: `Bearer ${connection.token}` };
+  const headers: Record<string, string> = { Authorization: `Bearer ${connection.token}`, ...extraHeaders };
   const sentSession = sessionToken;
   if (sentSession !== null) {
     headers[SESSION_HEADER] = sentSession;
   }
-  let body: string | undefined;
-  if (options.body !== undefined) {
-    headers["Content-Type"] = "application/json";
-    body = JSON.stringify(options.body);
-  }
 
   let response: Response;
   try {
-    response = await fetch(`${connection.baseUrl}${path}`, {
-      method: options.method ?? "GET",
-      headers,
-      body,
-      signal: options.signal,
-      cache: "no-store",
-    });
+    response = await fetch(`${connection.baseUrl}${path}`, { method, headers, body, signal, cache: "no-store" });
   } catch (cause) {
     if (cause instanceof DOMException && cause.name === "AbortError") {
       throw cause;
     }
     throw new ApiError(0, "network_error", "Could not reach the PrintFlow backend.");
   }
+  if (response.ok) return response;
 
   const text = await response.text();
   const data = text ? parseJson(text) : null;
-
-  if (!response.ok) {
-    const error = (data as ErrorBody | null)?.error;
-    const code = error?.code ?? "http_error";
-    // Only react if this request used the CURRENT session: an old request
-    // finishing after a new sign-in must not sign the new session out.
-    if (sentSession !== null && sentSession === sessionToken) {
-      if (response.status === 401 && code === "session_invalid") {
-        sessionToken = null;
-        reportSessionProblem("session_invalid");
-      } else if (response.status === 403 && code === "password_change_required") {
-        reportSessionProblem("password_change_required");
-      }
+  const error = (data as ErrorBody | null)?.error;
+  const code = error?.code ?? "http_error";
+  // Only react if this request used the CURRENT session: an old request
+  // finishing after a new sign-in must not sign the new session out.
+  if (sentSession !== null && sentSession === sessionToken) {
+    if (response.status === 401 && code === "session_invalid") {
+      sessionToken = null;
+      reportSessionProblem("session_invalid");
+    } else if (response.status === 403 && code === "password_change_required") {
+      reportSessionProblem("password_change_required");
     }
-    throw new ApiError(
-      response.status,
-      code,
-      error?.message ?? `Request failed with status ${response.status}.`,
-      error?.request_id ?? response.headers.get("X-Request-ID"),
-      error?.details,
-    );
   }
+  throw new ApiError(
+    response.status,
+    code,
+    error?.message ?? `Request failed with status ${response.status}.`,
+    error?.request_id ?? response.headers.get("X-Request-ID"),
+    error?.details,
+  );
+}
 
-  return data as T;
+export async function apiRequest<T>(path: string, options: RequestOptions = {}): Promise<T> {
+  const headers: Record<string, string> = {};
+  let body: string | undefined;
+  if (options.body !== undefined) {
+    headers["Content-Type"] = "application/json";
+    body = JSON.stringify(options.body);
+  }
+  const response = await send(path, options.method ?? "GET", headers, body, options.signal);
+  const text = await response.text();
+  return (text ? parseJson(text) : null) as T;
+}
+
+/**
+ * Upload a file as the raw request body (Phase 7 documents and the portal).
+ * `headers` adds e.g. X-File-Name; the browser sets Content-Length itself.
+ */
+export async function apiUpload<T>(path: string, file: Blob, headers: Record<string, string>): Promise<T> {
+  const response = await send(path, "POST", { "Content-Type": "application/octet-stream", ...headers }, file, undefined);
+  const text = await response.text();
+  return (text ? parseJson(text) : null) as T;
+}
+
+/** Fetch a file (a document, a preview, the QR code) as a Blob, kept in memory only. */
+export async function apiFile(path: string, signal?: AbortSignal): Promise<Blob> {
+  const response = await send(path, "GET", {}, undefined, signal);
+  return response.blob();
 }
