@@ -4,6 +4,7 @@
 |----------------------------------------------------|----------------|
 | GET    /pricing/services                           | pricing.view   |
 | POST   /pricing/services                           | pricing.manage |
+| POST   /pricing/starter-catalogue                  | pricing.manage |
 | GET    /pricing/services/{id}                      | pricing.view   |
 | PATCH  /pricing/services/{id}                      | pricing.manage |
 | POST   /pricing/services/{id}/archive              | pricing.manage |
@@ -54,7 +55,7 @@ from backend.app.auth.sessions import AuthContext
 from backend.app.core.errors import ApiError
 from backend.app.db.session import Database
 from backend.app.services import money
-from backend.app.services.pricing import catalogue, engine, price_lists
+from backend.app.services.pricing import catalogue, engine, price_lists, starter_seed
 from backend.app.services.pricing.common import ServiceRows, components_of
 
 router = APIRouter(prefix="/pricing", tags=["pricing"])
@@ -251,6 +252,12 @@ class ServiceOut(BaseModel):
 
 class ServiceListOut(BaseModel):
     services: list[ServiceOut]
+
+
+class StarterSeedOut(BaseModel):
+    services_created: int
+    rates_seeded: int
+    status: Literal["draft"]
 
 
 class RateOut(BaseModel):
@@ -579,6 +586,19 @@ def _calculation_out(calculation: price_lists.Calculation) -> CalculationOut:
 
 
 # --- services -------------------------------------------------------------------------------------
+
+
+@router.post("/starter-catalogue", response_model=StarterSeedOut, status_code=201)
+def seed_starter_catalogue(
+    request: Request, auth: AuthContext = require(Permission.PRICING_MANAGE)
+) -> StarterSeedOut:
+    with translate_service_errors():
+        result = starter_seed.seed_starter_catalogue(_database(request), auth)
+    return StarterSeedOut(
+        services_created=result.services_created,
+        rates_seeded=result.rates_seeded,
+        status="draft",
+    )
 
 
 @router.get("/services", response_model=ServiceListOut)
