@@ -38,6 +38,8 @@ This row records what the file is and where it is:
 - ``source``          ``staff`` (uploaded in PrintFlow) or ``portal``
                       (customer upload portal, Phase 7 M3). A staff upload
                       always belongs to an order and records who uploaded it.
+                      A portal document has ``submission_id`` (its request)
+                      and gets its order once staff accept the request.
 
 Documents are never deleted: staff REMOVE one (who, when, why) and it
 disappears from the order. The file stays on disk until a retention rule is
@@ -170,6 +172,10 @@ class Document(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     prepared_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
     preview_pages: Mapped[int | None] = mapped_column(Integer, nullable=True)
     preparation_error: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    # Phase 7 M3 (migration 0009): the portal request it came from (set once).
+    submission_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUIDType, ForeignKey("portal_submissions.id", ondelete="RESTRICT"), nullable=True, index=True
+    )
 
     @property
     def is_removed(self) -> bool:

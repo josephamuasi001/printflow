@@ -156,12 +156,19 @@ def test_upgrading_a_phase6_database_keeps_everything(tmp_path: Path) -> None:
     after = {row[0]: row[1] for row in raw_query(db_path, "SELECT name, sql FROM sqlite_master WHERE sql IS NOT NULL")}
     again.database.close()
     added = set(after) - set(before)
-    assert added == {
+    portal = {name for name in added if "portal" in name}  # Phase 7 M3 (migration 0009)
+    assert portal >= {"portal_submissions", "portal_submission_items", "trg_portal_submissions_no_delete"}
+    assert added - portal == {
         "documents",
         "ix_documents_order_id",
         "ix_documents_uploaded_by_employee_id",
         "ix_documents_removed_by_employee_id",
+        "ix_documents_submission_id",
         "trg_documents_no_delete",
         "trg_documents_facts_fixed",
     }
-    assert {name: after[name] for name in before} == before  # no existing table, index or trigger changed
+    # No existing table, index or trigger changed, except the services table
+    # gaining portal_visible (0009, ADD COLUMN).
+    changed = {name for name in before if after[name] != before[name]}
+    assert changed == {"services"}
+    assert after["services"].replace(" portal_visible BOOLEAN DEFAULT 0 NOT NULL,", "") == before["services"]

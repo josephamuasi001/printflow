@@ -16,6 +16,7 @@ from backend.app.models.order_adjustment import ORDER_ADJUSTMENT_TRIGGERS, Order
 from backend.app.models.order_event import ORDER_EVENT_TRIGGERS, OrderEvent
 from backend.app.models.order_line import OrderLine
 from backend.app.models.order_number_sequence import OrderNumberSequence
+from backend.app.models.portal import PORTAL_TRIGGERS, PortalSubmission, PortalSubmissionItem
 from backend.app.models.price_list import (
     PRICE_LIST_TRIGGERS,
     PriceListServiceTerms,
@@ -41,6 +42,9 @@ PROTECTED_TABLE_TRIGGERS: dict[str, frozenset[str]] = {
     # Phase 7: documents are removed, never deleted, and their facts
     # (type, size, fingerprint, storage place) never change.
     "documents": DOCUMENT_TRIGGERS,
+    # Phase 7 M3: portal requests are never deleted; what a customer sent
+    # cannot change after submission and a decision is final.
+    **PORTAL_TRIGGERS,
 }
 
 __all__ = [
@@ -56,6 +60,8 @@ __all__ = [
     "OrderEvent",
     "OrderLine",
     "OrderNumberSequence",
+    "PortalSubmission",
+    "PortalSubmissionItem",
     "PriceListServiceTerms",
     "PriceListTax",
     "PriceListVersion",

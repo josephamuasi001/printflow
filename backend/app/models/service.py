@@ -104,6 +104,9 @@ class Service(UUIDPrimaryKeyMixin, TimestampMixin, ArchivableMixin, Base):
     quantity_decimals: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default=text("0"))
     description: Mapped[str | None] = mapped_column(String(DESCRIPTION_MAX_LENGTH), nullable=True)
     sort_order: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default=text("0"))
+    # Phase 7 M3 (migration 0009): customers may choose it on the upload
+    # portal. The Owner/Admin ticks each service; nothing is shown until then.
+    portal_visible: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=text("0"))
     created_by_employee_id: Mapped[uuid.UUID] = mapped_column(
         UUIDType, ForeignKey("employees.id", ondelete="RESTRICT"), nullable=False, index=True
     )
