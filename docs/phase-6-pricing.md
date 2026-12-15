@@ -15,8 +15,20 @@ printable price summary.
 | M3 | Pricing screens | (M3 commits) |
 | M4 | Order screens with prices, removal of on-screen approval, this document | (this commit) |
 
-**No prices are seeded.** The Owner/Admin enters Faya Consult's real prices in
-**Pricing**. The amounts in the tests are illustrative only.
+The Owner/Admin can enter prices manually in **Pricing** or, on a completely
+empty pricing setup, add the optional starter catalogue. It creates an
+unpublished draft with only the confirmed standard-bond printing rates:
+
+| Paper size | Black & white (per side) | Colour (per side) |
+|---|---:|---:|
+| A4 | GH₵0.70 | GH₵2.00 |
+| A3 | GH₵1.00 | GH₵4.00 |
+| A2 | GH₵1.50 | Not configured |
+
+Other service prices, non-standard paper surcharges and taxes remain unset.
+The draft cannot be published until required services are configured and
+priced. The starter action does not change an existing catalogue or price
+list. Values in automated tests remain illustrative.
 
 ## 1. Business rules (decided by the owner)
 
@@ -70,6 +82,9 @@ fields at all.
 
 - Catalogue and price lists: `/api/v1/pricing/...`; see the table at the top
   of `backend/app/api/v1/pricing.py`.
+- `POST /api/v1/pricing/starter-catalogue` (Owner/Admin): on an empty pricing
+  setup only, create the starter services and draft with confirmed printing
+  rates. It never publishes the draft or changes existing pricing.
 - Calculation (nothing saved): `POST /api/v1/pricing/calculate` (current
   list), `POST /api/v1/pricing/price-lists/draft/calculate` (draft,
   Owner/Admin).
@@ -87,7 +102,9 @@ fields at all.
 
 **Pricing** (sidebar, Work group):
 
-- *Owner/Admin*: Services (options, choices, extras), Draft price list (a grid
+- *Owner/Admin*: On an empty pricing setup, an optional starter action creates
+  the initial catalogue and a draft with confirmed printing rates. Services
+  (options, choices, extras), Draft price list (a grid
   of prices per combination; an empty box means "not offered"), review and
   publish (shows every change against the current list), Current prices,
   History, Calculator (current or draft), Settings (cashier discount limit).
