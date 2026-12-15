@@ -9,7 +9,8 @@ what to display; the backend checks again on every request.
 Agreed boundaries (Phase 4 review):
 
 - Owner/Admin: full access.
-- Cashier/Front desk: customers, orders, payments, receipts, viewing prices.
+- Cashier/Front desk: customers, orders, payments, receipts, viewing prices
+  and printing (without document upload or removal).
 - Operator: documents, print queue, printing, viewing orders.
 
 Not every print shop has this staff structure. Changing it means editing
@@ -99,11 +100,12 @@ ROLE_PERMISSIONS: dict[Role, frozenset[Permission]] = {
             Permission.RECEIPTS_ISSUE,
             Permission.PRICING_VIEW,
             Permission.ORDERS_ADJUST,
-            # Phase 7: see documents. Uploading (documents.manage) for
-            # cashiers is an open owner's decision; not granted.
+            # Phase 7: see documents. Uploading (documents.manage) stays
+            # separate from Phase 8 printing and is not granted.
             Permission.DOCUMENTS_VIEW,
             # Phase 7 M3 (owner's decision): cashiers review portal requests.
             Permission.PORTAL_REVIEW,
+            Permission.PRINTING_RUN,
         }
     ),
     Role.OPERATOR: frozenset(

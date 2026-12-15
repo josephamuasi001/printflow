@@ -62,8 +62,8 @@ def test_every_route_has_exactly_one_access_marker(settings: Settings) -> None:
     for methods, path, dependant in routes:
         rules = _rules(dependant)
         assert len(rules) == 1, f"{sorted(methods)} {path} has {len(rules)} access markers"
-    # 2 health, 8 auth, 7 employees, 7 customers, 13 orders, 4 settings, 24 pricing
-    assert len(routes) == 84
+    # Existing route inventory plus five Phase 8 printing routes.
+    assert len(routes) == 90
 
 
 def test_marker_check_detects_unmarked_and_double_marked_routes(settings: Settings) -> None:
@@ -115,6 +115,7 @@ def test_route_access_table(settings: Settings) -> None:
     documents_manage = AccessRule("permission", permission=Permission.DOCUMENTS_MANAGE)
     portal_review = AccessRule("permission", permission=Permission.PORTAL_REVIEW)
     portal_manage = AccessRule("permission", permission=Permission.PORTAL_MANAGE)
+    printing_run = AccessRule("permission", permission=Permission.PRINTING_RUN)
     assert table == {
         ("GET", "/health"): public,
         ("GET", "/api/v1/health"): public,
@@ -181,6 +182,7 @@ def test_route_access_table(settings: Settings) -> None:
         ("POST", "/api/v1/pricing/price-lists/draft/calculate"): pricing_manage,
         ("GET", "/api/v1/pricing/price-lists/{version_id}"): pricing_manage,
         ("POST", "/api/v1/pricing/calculate"): pricing_view,
+        ("POST", "/api/v1/pricing/starter-catalogue"): pricing_manage,
         # Phase 7 M1: documents
         ("GET", "/api/v1/documents"): documents_view,
         ("POST", "/api/v1/documents"): documents_manage,
@@ -192,6 +194,12 @@ def test_route_access_table(settings: Settings) -> None:
         ("GET", "/api/v1/documents/{document_id}/prepared"): documents_view,
         ("GET", "/api/v1/documents/{document_id}/previews/{page}"): documents_view,
         ("POST", "/api/v1/documents/{document_id}/prepare"): documents_manage,
+        # Phase 8: printing is separate from document management.
+        ("GET", "/api/v1/print-jobs"): printing_run,
+        ("POST", "/api/v1/print-jobs"): printing_run,
+        ("GET", "/api/v1/print-jobs/{attempt_id}/file"): printing_run,
+        ("POST", "/api/v1/print-jobs/{attempt_id}/submitted"): printing_run,
+        ("POST", "/api/v1/print-jobs/{attempt_id}/confirm"): printing_run,
         # Phase 7 M3: customer upload portal (staff side)
         ("GET", "/api/v1/portal/status"): portal_review,
         ("GET", "/api/v1/portal/qr.svg"): portal_review,
@@ -225,6 +233,7 @@ def test_role_permissions_match_the_agreed_boundaries() -> None:
         "orders.adjust",  # Phase 6 M2: percentage discounts within the cashier limit
         "documents.view",  # Phase 7 M1: see documents (uploading is an open decision)
         "portal.review",  # Phase 7 M3: review customers' portal requests
+        "printing.run",  # Phase 8: print, without upload or removal permission
     }
     # Operators: all OPEN orders (no orders.view_all), move statuses, no editing or cancelling.
     assert {p.value for p in ROLE_PERMISSIONS[Role.OPERATOR]} == {
@@ -247,6 +256,8 @@ def test_role_permissions_match_the_agreed_boundaries() -> None:
     }
     for role in (Role.CASHIER, Role.OPERATOR):
         assert not admin_only & {p.value for p in ROLE_PERMISSIONS[role]}
+    assert "documents.manage" not in {p.value for p in ROLE_PERMISSIONS[Role.CASHIER]}
+    assert "print_queue.manage" not in {p.value for p in ROLE_PERMISSIONS[Role.CASHIER]}
 
 
 def test_every_role_is_mapped_and_matches_the_database_constraint() -> None:
@@ -305,7 +316,7 @@ def guarded(guarded_app: FastAPI, database: Database) -> Iterator[tuple[TestClie
     ("path", "allowed"),
     [
         ("/api/v1/_test/employees-only", {"admin"}),
-        ("/api/v1/_test/printing", {"admin", "operator"}),
+        ("/api/v1/_test/printing", {"admin", "cashier", "operator"}),
         ("/api/v1/_test/payments", {"admin", "cashier"}),
         ("/api/v1/_test/signed-in", {"admin", "cashier", "operator"}),
     ],
