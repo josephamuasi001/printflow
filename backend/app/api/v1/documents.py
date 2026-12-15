@@ -8,6 +8,15 @@
 | GET    /documents/{id}/file            | documents.view    |
 | POST   /documents/{id}/verify          | documents.view    |
 | POST   /documents/{id}/remove          | documents.manage  |
+| GET    /documents/{id}/prepared        | documents.view    |
+| GET    /documents/{id}/previews/{page} | documents.view    |
+| POST   /documents/{id}/prepare         | documents.manage  |
+
+Preparation (Phase 7 M2) runs in the background queue
+(services/documents/preparation.py). ``/prepared`` serves the print file
+(the prepared PDF, or a checked PDF itself) and ``/previews/{n}`` a PNG of
+page n; both only after the file's fingerprint is verified. ``/prepare``
+puts a document whose automatic preparation failed back in the queue.
 
 Uploading: the request body is the file's raw bytes (not a form), sent with
 
@@ -40,6 +49,7 @@ from urllib.parse import unquote
 
 import anyio
 from fastapi import APIRouter, Query, Request, Response
+from fastapi import Path as Path_
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.requests import ClientDisconnect
@@ -103,6 +113,11 @@ class DocumentOut(BaseModel):
     removed_at: datetime | None
     removed_by: EmployeeRef | None
     removal_reason: str | None
+    prepared_at: datetime | None
+    prepared_size_bytes: int | None
+    prepared_sha256: str | None
+    preview_pages: int
+    preparation_error: str | None
 
 
 class DocumentListResponse(BaseModel):
@@ -139,7 +154,18 @@ def _out(view: records.DocumentView) -> DocumentOut:
         if d.removed_by_employee_id
         else None,
         removal_reason=d.removal_reason,
+        prepared_at=d.prepared_at,
+        prepared_size_bytes=d.prepared_size_bytes,
+        prepared_sha256=d.prepared_sha256,
+        preview_pages=d.preview_pages or 0,
+        preparation_error=d.preparation_error,
     )
+
+
+def _wake_preparation(request: Request) -> None:
+    worker = getattr(request.app.state, "preparation_worker", None)
+    if worker is not None:
+        worker.wake()
 
 
 def _no_store(response: Response) -> None:
@@ -273,6 +299,7 @@ async def upload_document(
             )
     finally:
         await anyio.to_thread.run_sync(storage.discard, incoming)
+    _wake_preparation(request)
     return _out(view)
 
 
@@ -322,3 +349,45 @@ def remove_document(
     _no_store(response)
     with translate_service_errors():
         return _out(records.remove_document(_database(request), auth, document_id, body.reason))
+
+
+@router.get("/{document_id}/prepared")
+def download_prepared(
+    document_id: uuid.UUID, request: Request, auth: AuthContext = require(Permission.DOCUMENTS_VIEW)
+) -> FileResponse:
+    """The print-ready PDF, after checking its fingerprint."""
+    with translate_service_errors():
+        path, view = records.prepared_for_download(_database(request), auth, _documents_dir(request), document_id)
+    stem = view.document.original_name.rsplit(".", 1)[0]
+    return FileResponse(
+        path,
+        media_type="application/pdf",
+        filename=f"{stem}.pdf",
+        content_disposition_type="attachment",
+        headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"},
+    )
+
+
+@router.get("/{document_id}/previews/{page}")
+def get_preview(
+    document_id: uuid.UUID,
+    page: Annotated[int, Path_(ge=1, le=10_000)],
+    request: Request,
+    auth: AuthContext = require(Permission.DOCUMENTS_VIEW),
+) -> FileResponse:
+    with translate_service_errors():
+        path = records.preview_for(_database(request), auth, _documents_dir(request), document_id, page)
+    return FileResponse(
+        path, media_type="image/png", headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"}
+    )
+
+
+@router.post("/{document_id}/prepare", response_model=DocumentOut)
+def retry_preparation(
+    document_id: uuid.UUID, request: Request, response: Response, auth: AuthContext = require(Permission.DOCUMENTS_MANAGE)
+) -> DocumentOut:
+    _no_store(response)
+    with translate_service_errors():
+        view = records.retry_preparation(_database(request), auth, document_id)
+    _wake_preparation(request)
+    return _out(view)

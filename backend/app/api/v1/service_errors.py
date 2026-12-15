@@ -167,6 +167,8 @@ def translate_service_errors() -> Iterator[None]:
             "Upload the file again.",
             code="file_integrity_failed",
         ) from None
+    except document_records.NotPreparedError:
+        raise ApiError(409, "This document has no prepared file or preview yet.", code="not_prepared") from None
     except document_detect.FileNameError as error:
         raise ApiError(422, error.message, code=error.code) from None
     except document_storage.DiskFullError:

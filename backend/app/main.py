@@ -48,6 +48,8 @@ def create_app(settings: Settings, *, token: str, port: int, database: Database 
     )
     app.state.settings = settings
     app.state.database = database
+    # Set by backend/app/__main__.py; absent in tests (they run the queue directly).
+    app.state.preparation_worker = None
 
     register_error_handlers(app)
 

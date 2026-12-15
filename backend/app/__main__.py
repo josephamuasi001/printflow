@@ -43,7 +43,8 @@ from backend.app.core.security import is_valid_token_format
 from backend.app.db.startup import DatabaseStartupError, prepare_database
 from backend.app.main import create_app
 from backend.app.services.documents.checker import CHECK_FILE_FLAG
-from backend.app.services.documents.storage import clean_incoming
+from backend.app.services.documents.preparation import PreparationWorker
+from backend.app.services.documents.storage import clean_incoming, clean_work
 
 HANDSHAKE_PREFIX = "PRINTFLOW_READY"
 GRACEFUL_SHUTDOWN_SECONDS = 5
@@ -130,6 +131,7 @@ def main() -> int:
     # Uploads that were still arriving when PrintFlow last stopped.
     try:
         clean_incoming(settings.documents_dir)
+        clean_work(settings.documents_dir)
     except OSError:
         logger.exception("Could not prepare the documents folder")
         database.close()
@@ -145,6 +147,9 @@ def main() -> int:
 
     try:
         app = create_app(settings, token=token, port=port, database=database)
+        worker = PreparationWorker(database, settings.documents_dir)
+        app.state.preparation_worker = worker
+        worker.start()
         config = uvicorn.Config(
             app,
             log_config=None,  # keep our logging setup
@@ -164,6 +169,8 @@ def main() -> int:
         return EXIT_UNEXPECTED
     finally:
         sock.close()
+        if "worker" in locals():
+            worker.stop()
         # Fold the WAL into the main file and close all connections.
         database.close()
 

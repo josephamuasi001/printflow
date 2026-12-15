@@ -402,3 +402,101 @@ def remove_document(database: Database, actor: AuthContext, document_id: uuid.UU
         )
         session.flush()
         return _views(session, [document])[0]
+
+
+# --- Phase 7 M2: prepared PDFs, previews, retry --------------------------------------------------
+
+
+class NotPreparedError(Exception):
+    """There is no prepared PDF or preview (yet)."""
+
+
+def _check_prepared(documents_dir: Path, document: Document) -> IntegrityResult:
+    try:
+        path = storage.path_of(documents_dir, document.prepared_key or "")
+    except storage.StorageError:
+        return IntegrityResult(document.id, "missing")
+    if not path.is_file():
+        return IntegrityResult(document.id, "missing")
+    size, digest = fingerprint(path)
+    if size != document.prepared_size_bytes or digest != document.prepared_sha256:
+        return IntegrityResult(document.id, "changed")
+    return IntegrityResult(document.id, "ok")
+
+
+def _print_file(actor: AuthContext, database: Database, documents_dir: Path, document: Document) -> Path:
+    """The file to print, verified: the prepared PDF, or a checked PDF itself."""
+    if document.is_removed:
+        raise DocumentRemovedError()
+    if document.prepared_key is not None:
+        result = _check_prepared(documents_dir, document)
+        path_key = document.prepared_key
+    elif document.detected_type == doc.PDF and document.status == doc.READY:
+        result = _check_file(documents_dir, document)
+        path_key = document.storage_key
+    else:
+        raise NotPreparedError()
+    if not result.ok:
+        _audit_integrity(database, actor, result)
+        raise FileIntegrityError(result.state)
+    return storage.path_of(documents_dir, path_key)
+
+
+def prepared_for_download(
+    database: Database, actor: AuthContext, documents_dir: Path, document_id: uuid.UUID
+) -> tuple[Path, DocumentView]:
+    with database.read() as session:
+        document = _visible_document(session, document_id, actor.permissions)
+        view = _views(session, [document])[0]
+    path = _print_file(actor, database, documents_dir, document)
+    with database.transaction() as session:
+        audit.record(
+            session,
+            action="document.downloaded",
+            outcome="success",
+            actor_employee_id=actor.employee_id,
+            target_type="document",
+            target_id=document.id,
+            details={"file": "prepared"},
+        )
+    return path, view
+
+
+def preview_for(
+    database: Database, actor: AuthContext, documents_dir: Path, document_id: uuid.UUID, page: int
+) -> Path:
+    """A page preview, served only after the file it shows is verified."""
+    with database.read() as session:
+        document = _visible_document(session, document_id, actor.permissions)
+    if not document.preview_pages or not 1 <= page <= document.preview_pages:
+        raise NotPreparedError()
+    _print_file(actor, database, documents_dir, document)
+    path = storage.preview_path(documents_dir, document.id, page)
+    if not path.is_file():
+        raise NotPreparedError()
+    return path
+
+
+def retry_preparation(database: Database, actor: AuthContext, document_id: uuid.UUID) -> DocumentView:
+    """Put a document whose automatic preparation failed back in the queue."""
+    with database.transaction() as session:
+        acting, permissions = order_service._fresh_actor(session, actor, Permission.DOCUMENTS_MANAGE)
+        document = _visible_document(session, document_id, permissions)
+        if document.is_removed:
+            raise DocumentRemovedError()
+        if document.preparation_error is None or document.prepared_key is not None:
+            raise DocumentInputError("nothing_to_retry", "This document's preparation has not failed.", status=409)
+        if document.status == doc.CONVERSION_FAILED:
+            document.status = doc.PENDING_CONVERSION
+        document.preparation_error = None
+        document.preview_pages = None
+        audit.record(
+            session,
+            action="document.preparation_retried",
+            outcome="success",
+            actor_employee_id=acting.id,
+            target_type="document",
+            target_id=document.id,
+        )
+        session.flush()
+        return _views(session, [document])[0]

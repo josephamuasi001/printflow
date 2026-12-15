@@ -63,7 +63,7 @@ def test_every_route_has_exactly_one_access_marker(settings: Settings) -> None:
         rules = _rules(dependant)
         assert len(rules) == 1, f"{sorted(methods)} {path} has {len(rules)} access markers"
     # 2 health, 8 auth, 7 employees, 7 customers, 13 orders, 4 settings, 24 pricing
-    assert len(routes) == 71
+    assert len(routes) == 74
 
 
 def test_marker_check_detects_unmarked_and_double_marked_routes(settings: Settings) -> None:
@@ -186,6 +186,10 @@ def test_route_access_table(settings: Settings) -> None:
         ("GET", "/api/v1/documents/{document_id}/file"): documents_view,
         ("POST", "/api/v1/documents/{document_id}/verify"): documents_view,
         ("POST", "/api/v1/documents/{document_id}/remove"): documents_manage,
+        # Phase 7 M2: preparation
+        ("GET", "/api/v1/documents/{document_id}/prepared"): documents_view,
+        ("GET", "/api/v1/documents/{document_id}/previews/{page}"): documents_view,
+        ("POST", "/api/v1/documents/{document_id}/prepare"): documents_manage,
     }
 
 
