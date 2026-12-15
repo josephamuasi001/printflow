@@ -42,6 +42,7 @@ from backend.app.core.logging_config import setup_logging
 from backend.app.core.security import is_valid_token_format
 from backend.app.db.startup import DatabaseStartupError, prepare_database
 from backend.app.main import create_app
+from backend.app.portal.server import PortalServer
 from backend.app.services.documents.checker import CHECK_FILE_FLAG
 from backend.app.services.documents.preparation import PreparationWorker
 from backend.app.services.documents.storage import clean_incoming, clean_work
@@ -150,6 +151,11 @@ def main() -> int:
         worker = PreparationWorker(database, settings.documents_dir)
         app.state.preparation_worker = worker
         worker.start()
+        # The customer upload portal (Phase 7 M3): listens on the shop's
+        # Wi-Fi only when the Owner/Admin has turned it on.
+        portal = PortalServer(settings, database, wake_preparation=worker.wake)
+        app.state.portal_server = portal
+        portal.apply()
         config = uvicorn.Config(
             app,
             log_config=None,  # keep our logging setup
@@ -169,6 +175,8 @@ def main() -> int:
         return EXIT_UNEXPECTED
     finally:
         sock.close()
+        if "portal" in locals():
+            portal.stop()
         if "worker" in locals():
             worker.stop()
         # Fold the WAL into the main file and close all connections.
