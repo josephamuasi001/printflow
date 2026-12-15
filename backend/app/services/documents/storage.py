@@ -8,8 +8,12 @@ Layout under ``<data dir>\\documents\\``::
     incoming\\<random>.part            uploads still arriving or being
                                        checked. Emptied at every startup.
 
-Prepared (converted) PDFs get their own folder in Phase 7 M2, so an
-original can never be replaced by a converted file.
+    prepared\\ab\\<id>.pdf              print-ready PDF made by PrintFlow (M2),
+                                       read-only; never in ``originals``.
+    previews\\ab\\<id>\\<n>.png         page previews (M2); replaced when a
+                                       document is prepared again.
+    work\\<random>\\                     preparation in progress. Emptied at
+                                       every startup.
 
 File names on disk contain only random ids: the name a file had when it was
 uploaded (which may contain a customer's name) is kept in the database only.
@@ -32,8 +36,11 @@ logger = logging.getLogger("printflow.documents")
 
 ORIGINALS = "originals"
 INCOMING = "incoming"
+PREPARED = "prepared"
+PREVIEWS = "previews"
+WORK = "work"
 
-_STORAGE_KEY = re.compile(r"originals/[0-9a-f]{2}/[0-9a-f]{32}")
+_STORAGE_KEY = re.compile(r"originals/[0-9a-f]{2}/[0-9a-f]{32}|prepared/[0-9a-f]{2}/[0-9a-f]{32}\.pdf")
 
 # Uploads are refused when the disk would be left with less free space than
 # this, so a full disk never stops the database, its write-ahead log or its
@@ -146,3 +153,59 @@ def clean_incoming(documents_dir: Path) -> int:
     if removed:
         logger.info("Deleted %d abandoned upload(s) from the incoming folder", removed)
     return removed
+
+
+# --- Phase 7 M2: prepared PDFs, previews, work folders ------------------------------------------
+
+
+def prepared_key_for(document_id: uuid.UUID) -> str:
+    digits = document_id.hex
+    return f"{PREPARED}/{digits[-2:]}/{digits}.pdf"
+
+
+def previews_dir(documents_dir: Path, document_id: uuid.UUID) -> Path:
+    digits = document_id.hex
+    return documents_dir / PREVIEWS / digits[-2:] / digits
+
+
+def preview_path(documents_dir: Path, document_id: uuid.UUID, page: int) -> Path:
+    return previews_dir(documents_dir, document_id) / f"{int(page)}.png"
+
+
+def new_work_dir(documents_dir: Path) -> Path:
+    folder = documents_dir / WORK / secrets.token_hex(16)
+    folder.mkdir(parents=True)
+    return folder
+
+
+def remove_tree(folder: Path) -> None:
+    def _retry_writable(function, path, _excinfo):  # type: ignore[no-untyped-def]
+        _make_writable(Path(path))
+        function(path)
+
+    if folder.exists():
+        shutil.rmtree(folder, onexc=_retry_writable)
+
+
+def store_prepared(documents_dir: Path, made: Path, document_id: uuid.UUID) -> str:
+    """Move a prepared PDF into ``prepared`` (read-only, never overwritten)."""
+    key = prepared_key_for(document_id)
+    target = path_of(documents_dir, key)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    if target.exists():
+        raise StorageError("a prepared file already uses this id")
+    os.replace(made, target)
+    os.chmod(target, stat.S_IREAD)
+    return key
+
+
+def replace_previews(documents_dir: Path, made: Path, document_id: uuid.UUID) -> None:
+    target = previews_dir(documents_dir, document_id)
+    remove_tree(target)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    os.replace(made, target)
+
+
+def clean_work(documents_dir: Path) -> None:
+    """Startup: delete preparation work left by a crash."""
+    remove_tree(documents_dir / WORK)

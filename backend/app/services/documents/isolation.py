@@ -38,11 +38,12 @@ import time
 from pathlib import Path
 from typing import Any
 
-from backend.app.services.documents.checker import CHECK_FILE_FLAG
+from backend.app.services.documents.checker import CHECK_FILE_FLAG, PREPARE_FLAG
 
 logger = logging.getLogger("printflow.documents")
 
 ANALYSIS_TIMEOUT_SECONDS = 60.0
+PREPARATION_TIMEOUT_SECONDS = 180.0
 MAX_PARALLEL = 2
 MAX_RESULT_BYTES = 64 * 1024
 
@@ -68,19 +69,34 @@ FAILED_RESULT: dict[str, Any] = {
 }
 
 
-def checker_command(path: Path, expected_type: str) -> tuple[list[str], dict[str, str]]:
-    """The command line and environment that start the checking process."""
+def _checker_prefix() -> tuple[list[str], dict[str, str]]:
     environment = dict(os.environ)
     if getattr(sys, "frozen", False):  # the packaged backend (PyInstaller, Phase 11)
-        return [sys.executable, CHECK_FILE_FLAG, str(path), expected_type], environment
+        return [sys.executable, CHECK_FILE_FLAG], environment
     executable = sys.executable
     base = getattr(sys, "_base_executable", executable)
     if os.path.normcase(base) != os.path.normcase(executable):
         # Inside a venv: run the real interpreter and tell it which venv to use.
         environment["__PYVENV_LAUNCHER__"] = executable
         executable = base
-    command = [executable, "-m", "backend.app.services.documents.checker", str(path), expected_type]
-    return command, environment
+    return [executable, "-m", "backend.app.services.documents.checker"], environment
+
+
+def checker_command(path: Path, expected_type: str) -> tuple[list[str], dict[str, str]]:
+    """The command line and environment that start the checking process."""
+    prefix, environment = _checker_prefix()
+    return [*prefix, str(path), expected_type], environment
+
+
+def run_preparation(
+    source: Path, kind: str, encoding: str, out_dir: Path, *, timeout: float | None = None,
+    _command: list[str] | None = None,
+) -> dict[str, Any]:
+    """Make the prepared PDF and previews in a separate process (convert.py)."""
+    prefix, environment = _checker_prefix()
+    command = _command or [*prefix, PREPARE_FLAG, str(source), kind, encoding or "-", str(out_dir)]
+    limit = PREPARATION_TIMEOUT_SECONDS if timeout is None else timeout
+    return _run(command, environment, limit, _validated_preparation)
 
 
 def run_checks(
@@ -94,6 +110,12 @@ def run_checks(
     command, environment = checker_command(path, expected_type)
     if _command is not None:
         command = _command
+    return _run(command, environment, limit, _validated)
+
+
+def _run(
+    command: list[str], environment: dict[str, str], limit: float, validate: Any
+) -> dict[str, Any]:
     with _slots:
         started = time.monotonic()
         try:
@@ -111,7 +133,7 @@ def run_checks(
             logger.exception("Could not start the file-checking process")
             return dict(FAILED_RESULT)
         try:
-            return _collect(process, limit, started)
+            return _collect(process, limit, started, validate)
         finally:
             if process.poll() is None:
                 process.kill()
@@ -123,7 +145,7 @@ def run_checks(
                 process.stdout.close()
 
 
-def _collect(process: subprocess.Popen[bytes], limit: float, started: float) -> dict[str, Any]:
+def _collect(process: subprocess.Popen[bytes], limit: float, started: float, validate: Any) -> dict[str, Any]:
     output: list[bytes] = []
     assert process.stdout is not None
     stream = process.stdout
@@ -144,7 +166,7 @@ def _collect(process: subprocess.Popen[bytes], limit: float, started: float) -> 
     if code != 0 or len(raw) > MAX_RESULT_BYTES:
         logger.warning("A file-checking process failed (exit code %s)", code)
         return dict(FAILED_RESULT)
-    return _validated(raw)
+    return validate(raw)
 
 
 def _validated(raw: bytes) -> dict[str, Any]:
@@ -162,6 +184,23 @@ def _validated(raw: bytes) -> dict[str, Any]:
             or not (page_count is None or (isinstance(page_count, int) and not isinstance(page_count, bool)))
             or not isinstance(result.get("analysis"), dict)
         ):
+            return dict(FAILED_RESULT)
+        return result
+    if not isinstance(result.get("code"), str) or not isinstance(result.get("message"), str):
+        return dict(FAILED_RESULT)
+    return result
+
+
+def _validated_preparation(raw: bytes) -> dict[str, Any]:
+    try:
+        result = json.loads(raw)
+    except ValueError:
+        return dict(FAILED_RESULT)
+    if not isinstance(result, dict) or not isinstance(result.get("ok"), bool):
+        return dict(FAILED_RESULT)
+    if result["ok"]:
+        counts = (result.get("page_count"), result.get("preview_pages"))
+        if not all(isinstance(n, int) and not isinstance(n, bool) and n >= 0 for n in counts) or counts[0] < 1:
             return dict(FAILED_RESULT)
         return result
     if not isinstance(result.get("code"), str) or not isinstance(result.get("message"), str):

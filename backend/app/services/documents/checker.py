@@ -16,12 +16,15 @@ import os
 import sys
 
 CHECK_FILE_FLAG = "--check-file"
+PREPARE_FLAG = "--prepare"
 
 
 def main(argv: list[str]) -> int:
-    if len(argv) != 2:
+    """``<path> <type>`` checks a file; ``--prepare <path> <type> <encoding>
+    <out dir>`` makes its prepared PDF and previews (convert.py)."""
+    preparing = bool(argv) and argv[0] == PREPARE_FLAG
+    if (preparing and len(argv) != 5) or (not preparing and len(argv) != 2):
         return 2
-    path, expected_type = argv
     # Keep a private copy of stdout for the verdict, then silence fd 1 and 2.
     verdict = os.fdopen(os.dup(1), "wb")
     null = os.open(os.devnull, os.O_WRONLY)
@@ -29,9 +32,14 @@ def main(argv: list[str]) -> int:
     os.dup2(null, 2)
     sys.stdout = sys.stderr = open(os.devnull, "w", encoding="utf-8")  # noqa: SIM115
 
-    from backend.app.services.documents import analysis  # noqa: PLC0415
+    if preparing:
+        from backend.app.services.documents import convert  # noqa: PLC0415
 
-    result = analysis.analyse(path, expected_type)
+        result = convert.prepare(*argv[1:])
+    else:
+        from backend.app.services.documents import analysis  # noqa: PLC0415
+
+        result = analysis.analyse(*argv)
     verdict.write(json.dumps(result).encode("utf-8"))
     verdict.close()
     return 0
