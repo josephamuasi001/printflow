@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>Faya Consult – Your request</title>
+  <link rel="stylesheet" href="/static/portal.css">
+  <script src="/static/common.js" defer></script>
+  <script src="/static/track.js" defer></script>
+</head>
+<body>
+  <header class="top"><h1>Faya Consult</h1><p>Your print request</p></header>
+  <main>
+    <p id="message" class="message" role="alert" hidden></p>
+    <section id="request" hidden>
+      <p class="ref">Request <strong id="reference"></strong></p>
+      <p class="status" id="status"></p>
+      <dl class="facts">
+        <dt>Sent</dt><dd id="submitted"></dd>
+        <dt>Files</dt><dd id="file-count"></dd>
+        <dt>Estimate</dt><dd id="estimate"></dd>
+        <dt class="order-row" hidden>Order number</dt><dd class="order-row" id="order-number" hidden></dd>
+        <dt class="order-row" hidden>Order status</dt><dd class="order-row" id="order-status" hidden></dd>
+      </dl>
+      <p id="shop-message" class="shop-message" hidden></p>
+      <p class="hint">The estimate is not final: staff confirm the price at the counter.
+        Keep this page's address (bookmark it) to check again. It updates every minute.</p>
+      <button id="refresh" type="button" class="secondary">Check now</button>
+    </section>
+  </main>
+</body>
+</html>
