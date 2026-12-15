@@ -5,11 +5,13 @@ Owner's decisions:
 - Every adjustment has a reason (3-500 characters) and records who made it.
 - Cashiers may give PERCENTAGE discounts only, up to the configurable limit
   (10 % by default, services/pricing/settings.py). Fixed-amount discounts,
-  surcharges and anything above the limit need an Owner/Admin (permission
-  ``orders.adjust_unlimited``): either the Owner/Admin makes it while signed
-  in, or they approve the cashier's request by entering their own username
-  and password (``approved_by_employee_id``). Voiding a surcharge lowers the
-  price, so it needs the same (``void_approved_by_employee_id``).
+  surcharges and anything above the limit are made by an Owner/Admin
+  (permission ``orders.adjust_unlimited``) signed in on their own account.
+  Voiding a surcharge lowers the price, so it is the same.
+- ``approved_by_employee_id`` and ``void_approved_by_employee_id`` were added
+  in migration 0006 for an "approve on the cashier's screen" flow that the
+  owner decided against (decision 13, Phase 6 M4). They are always empty and
+  kept only to avoid a migration; nothing writes them.
 - A wrong adjustment is VOIDED (with who, when and why), never edited or
   deleted, so the history of every price stays explainable.
 
@@ -88,9 +90,7 @@ class OrderAdjustment(UUIDPrimaryKeyMixin, Base):
     employee_id: Mapped[uuid.UUID] = mapped_column(
         UUIDType, ForeignKey("employees.id", ondelete="RESTRICT"), nullable=False, index=True
     )
-    # The Owner/Admin who approved it with their own sign-in, when the
-    # employee making it was not allowed to on their own (above the cashier
-    # limit, a fixed amount or a surcharge).
+    # Unused, always NULL (see the module docstring).
     approved_by_employee_id: Mapped[uuid.UUID | None] = mapped_column(
         UUIDType, ForeignKey("employees.id", ondelete="RESTRICT"), nullable=True, index=True
     )
@@ -100,7 +100,7 @@ class OrderAdjustment(UUIDPrimaryKeyMixin, Base):
         UUIDType, ForeignKey("employees.id", ondelete="RESTRICT"), nullable=True, index=True
     )
     void_reason: Mapped[str | None] = mapped_column(String(REASON_MAX_LENGTH), nullable=True)
-    # Owner/Admin approval of the void (voiding a surcharge lowers the price).
+    # Unused, always NULL (see the module docstring).
     void_approved_by_employee_id: Mapped[uuid.UUID | None] = mapped_column(
         UUIDType, ForeignKey("employees.id", ondelete="RESTRICT"), nullable=True, index=True
     )

@@ -574,7 +574,7 @@ def _detail(session: Session, order: Order) -> OrderDetail:
     people = {
         person
         for a in adjustments
-        for person in (a.employee_id, a.approved_by_employee_id, a.voided_by_employee_id, a.void_approved_by_employee_id)
+        for person in (a.employee_id, a.voided_by_employee_id)
         if person is not None
     }
     names = (

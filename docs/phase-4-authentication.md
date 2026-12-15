@@ -51,10 +51,11 @@ calculate prices and see the cashier discount limit. Changing services,
 prices and pricing settings stays `pricing.manage` (Owner/Admin only).
 Phase 6 Milestone 2 added `orders.adjust` (discounts on orders: percentages
 only, up to the cashier limit, 10 % by default) and `orders.adjust_unlimited`
-(Owner/Admin: any amount, fixed amounts and surcharges). A cashier's larger
-adjustment is approved by an Owner/Admin typing their own username and
-password, which is checked like sign-in (same lockout counter, every failure
-audited, nothing logged). Operators see no prices on orders.
+(Owner/Admin: any amount, fixed amounts and surcharges). Anything above a
+cashier's limit is done by an Owner/Admin signed in on their own account;
+there is no "approve with the admin password on the cashier's screen"
+(decision 13, Phase 6 M4), so admin passwords are only ever typed on the
+sign-in screen. Operators see no prices on orders.
 
 **A role change applies immediately.** Permissions are read from the
 database on every request, so a demoted employee loses access on their very

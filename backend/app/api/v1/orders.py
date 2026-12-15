@@ -43,7 +43,7 @@ from decimal import Decimal
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Query, Request, Response
-from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, SecretStr, StrictBool, StrictInt
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, StrictBool, StrictInt
 
 from backend.app.api.v1.pricing import (
     METRE_DECIMALS,
@@ -57,7 +57,6 @@ from backend.app.api.v1.pricing import (
     _plain,
 )
 from backend.app.api.v1.service_errors import translate_service_errors
-from backend.app.auth import policy
 from backend.app.auth.dependencies import require
 from backend.app.auth.roles import Permission
 from backend.app.auth.sessions import AuthContext
@@ -77,7 +76,6 @@ router = APIRouter(prefix="/orders", tags=["orders"])
 StatusName = Literal["received", "in_progress", "ready_for_pickup", "collected", "cancelled"]
 ColourMode = Literal["black_white", "colour"]
 AdjustmentKind = Literal["percent_discount", "amount_discount", "surcharge"]
-Password = Annotated[SecretStr, Field(min_length=1, max_length=policy.PASSWORD_MAX_LENGTH)]
 # Generous transport limits; the service applies the exact rules with clear messages.
 ShortText = Annotated[str, Field(max_length=1000)]
 LongText = Annotated[str, Field(max_length=5000)]
@@ -179,28 +177,17 @@ class CancelRequest(_Request):
     reason: ShortText
 
 
-class ApprovalIn(_Request):
-    """An Owner/Admin's own sign-in, typed on the cashier's screen to approve
-    an adjustment above the cashier's limit. Checked like sign-in; never
-    logged or stored."""
-
-    username: Annotated[str, Field(min_length=1, max_length=64)]
-    password: Password
-
-
 class AdjustmentRequest(_Request):
     version: Version
     kind: AdjustmentKind
     percent: NumberText | StrictInt | None = None  # percent_discount, e.g. "10" or "7.5"
     amount: NumberText | None = None  # amount_discount and surcharge, in cedis, e.g. "5.00"
     reason: ShortText
-    approval: ApprovalIn | None = None
 
 
 class VoidAdjustmentRequest(_Request):
     version: Version
     reason: ShortText
-    approval: ApprovalIn | None = None
 
 
 # --- responses --------------------------------------------------------------------------------
@@ -313,12 +300,10 @@ class AdjustmentOut(BaseModel):
     effect: str | None
     reason: str
     created_by: EmployeeRef
-    approved_by: EmployeeRef | None
     created_at: datetime
     voided_at: datetime | None
     voided_by: EmployeeRef | None
     void_reason: str | None
-    void_approved_by: EmployeeRef | None
 
 
 class OrderPricingOut(BaseModel):
@@ -544,12 +529,10 @@ def _pricing_out(detail: order_service.OrderDetail, permissions: Collection[Perm
                 effect=_amount(effect),
                 reason=a.reason,
                 created_by=created_by,
-                approved_by=ref(a.approved_by_employee_id),
                 created_at=a.created_at,
                 voided_at=a.voided_at,
                 voided_by=ref(a.voided_by_employee_id),
                 void_reason=a.void_reason,
-                void_approved_by=ref(a.void_approved_by_employee_id),
             )
         )
     active = [line for line in detail.lines if not line.is_removed]
@@ -673,12 +656,6 @@ def _line_input(body: LineIn) -> order_service.LineInput:
     return order_service.LineInput(
         body.description, body.copies, body.colour_mode, body.notes, pricing=_line_pricing(body.pricing)
     )
-
-
-def _approval(body: ApprovalIn | None) -> adjustment_service.Approval | None:
-    if body is None:
-        return None
-    return adjustment_service.Approval(username=body.username, password=body.password.get_secret_value())
 
 
 def _no_store(response: Response) -> None:
@@ -923,10 +900,9 @@ def add_adjustment(
     response: Response,
     auth: AuthContext = require(Permission.ORDERS_ADJUST),
 ) -> OrderOut:
-    """A discount or surcharge with a reason. Above the cashier limit (and
-    for fixed amounts and surcharges) an Owner/Admin approves with their own
-    username and password in ``approval``; without it the answer is 403
-    ``approval_required``."""
+    """A discount or surcharge with a reason. Above the cashier limit, and
+    for fixed amounts and surcharges, the answer is 403 ``owner_admin_required``:
+    an Owner/Admin must sign in on their own account and add it (decision 13)."""
     _no_store(response)
     with translate_service_errors():
         values: dict[str, int | None]
@@ -945,7 +921,6 @@ def add_adjustment(
             version=body.version,
             kind=body.kind,
             reason=body.reason,
-            approval=_approval(body.approval),
             **values,
         )
     return _order_out(detail, auth.permissions)
@@ -971,7 +946,6 @@ def void_adjustment(
             adjustment_id,
             version=body.version,
             reason=body.reason,
-            approval=_approval(body.approval),
         )
     return _order_out(detail, auth.permissions)
 

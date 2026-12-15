@@ -117,17 +117,8 @@ def translate_service_errors() -> Iterator[None]:
         raise ApiError(
             409, "Price every line of this order before adding a discount or surcharge.", code="order_not_priced"
         ) from None
-    except adjustment_service.ApprovalRequiredError as error:
-        raise ApiError(403, error.message, code="approval_required") from None
-    except adjustment_service.ApprovalFailedError:
-        # Same answer whatever went wrong (unknown user, wrong password,
-        # locked, not an Owner/Admin), like sign-in. 403, not 401: the
-        # cashier's own session is still valid.
-        raise ApiError(
-            403,
-            "The approval was not accepted. Check the Owner/Admin username and password.",
-            code="approval_failed",
-        ) from None
+    except adjustment_service.OwnerAdminRequiredError as error:
+        raise ApiError(403, error.message, code="owner_admin_required") from None
     except order_numbers.InvalidOrderNumberCodeError as error:
         raise ApiError(422, str(error), code="invalid_order_number_code") from None
     except order_numbers.OrderNumberCodeLockedError:

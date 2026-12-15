@@ -1,4 +1,6 @@
-"""Phase 6 M2: discounts and surcharges, the cashier limit and Owner/Admin approval.
+"""Phase 6: discounts and surcharges and the cashier limit. Larger adjustments
+are made by an Owner/Admin signed in on their own account (decision 13, M4):
+there is no on-screen approval with an admin password.
 
 ALL AMOUNTS ARE ILLUSTRATIVE (tests only; see pricing_helpers.py).
 """
@@ -6,7 +8,6 @@ ALL AMOUNTS ARE ILLUSTRATIVE (tests only; see pricing_helpers.py).
 from __future__ import annotations
 
 import json
-import logging
 import sqlite3
 import uuid
 from typing import Any
@@ -14,21 +15,10 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
-from backend.app.auth import policy
 from backend.app.db.session import Database
-from backend.tests.auth_helpers import (
-    OWNER_PASSWORD,
-    OWNER_USERNAME,
-    STAFF_PASSWORD,
-    add_employee,
-    audit_rows,
-    details_of,
-    get_employee,
-)
+from backend.tests.auth_helpers import OWNER_PASSWORD, OWNER_USERNAME, audit_rows, details_of
 from backend.tests.order_helpers import ORDERS, Person, Staff, error_code, events, get, moved, staff  # noqa: F401
 from backend.tests.pricing_helpers import a4, ok, published_printing, set_prices, start_draft, publish
-
-OWNER_APPROVAL = {"username": OWNER_USERNAME, "password": OWNER_PASSWORD}
 
 
 def priced_order(client: TestClient, who: Person, service_id: str, pages: int = 100) -> dict[str, Any]:
@@ -77,7 +67,8 @@ def test_cashier_percentage_discount_within_the_limit(
     assert (adjustment["basis_points"], adjustment["percent"], adjustment["amount_pesewas"]) == (1000, "10", None)
     assert (adjustment["effect_pesewas"], adjustment["effect"]) == (-700, "-7.00")
     assert adjustment["reason"] == "Loyal customer"
-    assert adjustment["created_by"]["full_name"] == "Kofi Mensah" and adjustment["approved_by"] is None
+    assert adjustment["created_by"]["full_name"] == "Kofi Mensah"
+    assert "approved_by" not in adjustment and "void_approved_by" not in adjustment
     assert updated["version"] == order["version"] + 1
 
     (row,) = audit_rows(database, "orders.adjustment_added")
@@ -87,112 +78,82 @@ def test_cashier_percentage_discount_within_the_limit(
         "kind": "percent_discount",
         "basis_points": 1000,
         "amount_pesewas": None,
-        "approved_by_employee_id": None,
     }
     # Operators read the order history: adjustments are not in it.
     assert [e.event_type for e in events(database, order["id"])] == ["created"]
 
 
-def test_above_the_limit_needs_an_owner_approval(
+def test_above_the_limit_only_an_owner_admin_signed_in(
     client: TestClient, database: Database, staff: Staff, order: dict[str, Any]  # noqa: F811
 ) -> None:
     response = adjust(client, staff.cashier, order, "percent_discount", "15")
-    assert error_code(response) == (403, "approval_required")
-    assert "10 %" in response.json()["error"]["message"]
+    assert error_code(response) == (403, "owner_admin_required")
+    message = response.json()["error"]["message"]
+    assert "10 %" in message and "sign in on their own account" in message
     assert ok(get(client, staff.cashier, order))["version"] == order["version"]  # nothing saved
+    assert not audit_rows(database, "orders.adjustment_added")
 
-    approved = ok(adjust(client, staff.cashier, order, "percent_discount", "15", approval=OWNER_APPROVAL))
-    (adjustment,) = approved["pricing"]["adjustments"]
-    assert adjustment["approved_by"] == {"id": str(staff.owner.id), "full_name": "Abena Mensah"}
-    assert adjustment["created_by"]["id"] == str(staff.cashier.id)
-    assert approved["pricing"]["total_pesewas"] == 5950
+    # The Owner/Admin, signed in themselves, adds it.
+    done = ok(adjust(client, staff.owner, order, "percent_discount", "15"))
+    (adjustment,) = done["pricing"]["adjustments"]
+    assert adjustment["created_by"]["id"] == str(staff.owner.id)
+    assert done["pricing"]["total_pesewas"] == 5950
     (row,) = audit_rows(database, "orders.adjustment_added")
-    assert details_of(row)["approved_by_employee_id"] == str(staff.owner.id)
+    assert row.actor_employee_id == staff.owner.id
 
 
 def test_all_discounts_together_count_towards_the_limit(
     client: TestClient, staff: Staff, order: dict[str, Any]  # noqa: F811
 ) -> None:
     order = ok(adjust(client, staff.cashier, order, "percent_discount", "6"))
-    assert error_code(adjust(client, staff.cashier, order, "percent_discount", "5")) == (403, "approval_required")
+    assert error_code(adjust(client, staff.cashier, order, "percent_discount", "5")) == (403, "owner_admin_required")
     order = ok(adjust(client, staff.cashier, order, "percent_discount", "4"))  # exactly 10 % in total
     assert order["pricing"]["total_pesewas"] == 6300
 
 
 def test_limit_follows_the_pricing_setting(client: TestClient, staff: Staff, order: dict[str, Any]) -> None:  # noqa: F811
     ok(client.put("/api/v1/settings/pricing", json={"cashier_discount_limit_percent": "5"}, headers=staff.owner.headers))
-    assert error_code(adjust(client, staff.cashier, order, "percent_discount", "6")) == (403, "approval_required")
+    assert error_code(adjust(client, staff.cashier, order, "percent_discount", "6")) == (403, "owner_admin_required")
     ok(adjust(client, staff.cashier, order, "percent_discount", "5"))
 
 
-def test_cashiers_need_approval_for_fixed_amounts_and_surcharges(
+def test_cashiers_cannot_add_fixed_amounts_or_surcharges(
     client: TestClient, staff: Staff, order: dict[str, Any]  # noqa: F811
 ) -> None:
-    assert error_code(adjust(client, staff.cashier, order, "amount_discount", "1.00")) == (403, "approval_required")
-    assert error_code(adjust(client, staff.cashier, order, "surcharge", "5.00")) == (403, "approval_required")
-    order = ok(adjust(client, staff.cashier, order, "surcharge", "5.00", approval=OWNER_APPROVAL))
-    order = ok(adjust(client, staff.cashier, order, "amount_discount", "2.50", approval=OWNER_APPROVAL))
+    assert error_code(adjust(client, staff.cashier, order, "amount_discount", "1.00")) == (403, "owner_admin_required")
+    assert error_code(adjust(client, staff.cashier, order, "surcharge", "5.00")) == (403, "owner_admin_required")
+    order = ok(adjust(client, staff.owner, order, "surcharge", "5.00"))
+    order = ok(adjust(client, staff.owner, order, "amount_discount", "2.50"))
     assert order["pricing"]["adjustments_pesewas"] == 500 - 250
     assert order["pricing"]["total_pesewas"] == 7250
 
 
-def test_owner_needs_no_approval(client: TestClient, staff: Staff, order: dict[str, Any]) -> None:  # noqa: F811
+def test_owner_admin_has_no_limit(client: TestClient, staff: Staff, order: dict[str, Any]) -> None:  # noqa: F811
     order = ok(adjust(client, staff.owner, order, "percent_discount", "50"))
     order = ok(adjust(client, staff.owner, order, "surcharge", "3.00"))
     order = ok(adjust(client, staff.owner, order, "amount_discount", "1.00"))
     assert order["pricing"]["total_pesewas"] == 3500 + 300 - 100
     assert order["pricing"]["adjust_unlimited"] is True
-    assert all(a["approved_by"] is None for a in order["pricing"]["adjustments"])
 
 
-# --- approval sign-in ---------------------------------------------------------------------------------
+# --- no on-screen approval (decision 13) -----------------------------------------------------------
 
 
-def test_wrong_approval_password_is_refused_audited_and_counted(
-    client: TestClient, database: Database, staff: Staff, order: dict[str, Any], caplog: pytest.LogCaptureFixture  # noqa: F811
-) -> None:
-    caplog.set_level(logging.DEBUG)
-    wrong = {"username": OWNER_USERNAME, "password": "Not-the-password-99"}
-    response = adjust(client, staff.cashier, order, "percent_discount", "20", approval=wrong)
-    assert error_code(response) == (403, "approval_failed")
-    assert get_employee(database, staff.owner.id).failed_login_count == 1
-    (row,) = audit_rows(database, "orders.adjustment_approval")
-    assert row.outcome == "failure" and row.actor_employee_id == staff.cashier.id
-    assert details_of(row) == {"reason": "wrong_password", "failed_attempts": 1}
-    assert not audit_rows(database, "orders.adjustment_added")
-    # Neither password nor typed username is logged or audited.
-    everything = caplog.text + json.dumps([r.details for r in audit_rows(database)])
-    assert "Not-the-password-99" not in everything and OWNER_PASSWORD not in everything
-
-    # The lockout applies, as at sign-in.
-    for _ in range(policy.MAX_FAILED_LOGINS - 1):
-        adjust(client, staff.cashier, order, "percent_discount", "20", approval=wrong)
-    assert get_employee(database, staff.owner.id).locked_until is not None
-    locked = adjust(client, staff.cashier, order, "percent_discount", "20", approval=OWNER_APPROVAL)
-    assert error_code(locked) == (403, "approval_failed")
-
-
-def test_unknown_or_unprivileged_approvers_are_refused(
+def test_admin_credentials_in_an_adjustment_are_refused(
     client: TestClient, database: Database, staff: Staff, order: dict[str, Any]  # noqa: F811
 ) -> None:
-    add_employee(database, "abena2", role="cashier", full_name="Second Cashier")
-    for approval in (
-        {"username": "nobody", "password": "Whatever-pass-12"},
-        {"username": "abena2", "password": STAFF_PASSWORD},  # a cashier cannot approve
-        {"username": "esi", "password": STAFF_PASSWORD},  # nor an operator
-    ):
-        response = adjust(client, staff.cashier, order, "percent_discount", "20", approval=approval)
-        assert error_code(response) == (403, "approval_failed")
-    reasons = [details_of(r)["reason"] for r in audit_rows(database, "orders.adjustment_approval")]
-    assert reasons == ["unknown_account", "not_permitted", "not_permitted"]
-    assert "nobody" not in json.dumps([r.details for r in audit_rows(database)])
-
-
-def test_owner_acting_ignores_an_approval_field(
-    client: TestClient, staff: Staff, order: dict[str, Any]  # noqa: F811
-) -> None:
-    wrong = {"username": OWNER_USERNAME, "password": "Not-the-password-99"}
-    assert ok(adjust(client, staff.owner, order, "surcharge", "1.00", approval=wrong))["pricing"]["total_pesewas"] == 7100
+    """The removed "approval" field is now an unknown field: refused before
+    anything is checked, so an admin password typed there is never verified,
+    counted, logged or stored."""
+    approval = {"username": OWNER_USERNAME, "password": OWNER_PASSWORD}
+    response = adjust(client, staff.cashier, order, "percent_discount", "20", approval=approval)
+    assert error_code(response) == (422, "validation_error")
+    assert OWNER_PASSWORD not in response.text
+    # Not even an Owner/Admin may send it.
+    assert error_code(adjust(client, staff.owner, order, "surcharge", "1.00", approval=approval)) == (422, "validation_error")
+    assert error_code(void(client, staff.owner, order, str(uuid.uuid4()), approval=approval)) == (422, "validation_error")
+    assert not audit_rows(database, "orders.adjustment_added")
+    assert OWNER_PASSWORD not in json.dumps([r.details for r in audit_rows(database)])
 
 
 # --- voiding ---------------------------------------------------------------------------------------------
@@ -208,14 +169,14 @@ def test_voiding_discounts_and_surcharges(
     order = ok(void(client, staff.cashier, order, discount["id"]))  # raising the price: no approval
     voided = order["pricing"]["adjustments"][0]
     assert voided["voided_by"]["id"] == str(staff.cashier.id) and voided["void_reason"] == "Entered by mistake"
-    assert voided["effect_pesewas"] is None and voided["void_approved_by"] is None
+    assert voided["effect_pesewas"] is None
     assert order["pricing"]["total_pesewas"] == 7200
     assert error_code(void(client, staff.cashier, order, discount["id"])) == (409, "adjustment_voided")
 
-    # Removing a surcharge lowers the price: Owner/Admin approval.
-    assert error_code(void(client, staff.cashier, order, surcharge["id"])) == (403, "approval_required")
-    order = ok(void(client, staff.cashier, order, surcharge["id"], approval=OWNER_APPROVAL))
-    assert order["pricing"]["adjustments"][1]["void_approved_by"]["id"] == str(staff.owner.id)
+    # Removing a surcharge lowers the price: only an Owner/Admin.
+    assert error_code(void(client, staff.cashier, order, surcharge["id"])) == (403, "owner_admin_required")
+    order = ok(void(client, staff.owner, order, surcharge["id"]))
+    assert order["pricing"]["adjustments"][1]["voided_by"]["id"] == str(staff.owner.id)
     assert order["pricing"]["total_pesewas"] == 7000
     assert len(audit_rows(database, "orders.adjustment_voided")) == 2
     assert error_code(void(client, staff.cashier, order, str(uuid.uuid4()))) == (404, "not_found")
@@ -384,23 +345,17 @@ def test_new_price_list_does_not_change_adjusted_totals(
     assert ok(get(client, staff.cashier, order))["pricing"]["total_pesewas"] == 6300
 
 
-def test_cashier_cannot_approve_after_demotion_race(
-    client: TestClient, database: Database, staff: Staff, order: dict[str, Any], monkeypatch: pytest.MonkeyPatch  # noqa: F811
+def test_approver_columns_stay_empty(
+    client: TestClient, database: Database, staff: Staff, order: dict[str, Any]  # noqa: F811
 ) -> None:
-    """The approver is checked again inside the change's transaction."""
-    from sqlalchemy import update
-
-    from backend.app.models.employee import Employee
-    from backend.app.services import adjustments
-
-    real = adjustments.verify_approval
-
-    def verify_then_demote(*args: Any, **kwargs: Any) -> uuid.UUID:
-        approver = real(*args, **kwargs)
-        with database.transaction() as session:
-            session.execute(update(Employee).where(Employee.id == approver).values(role="cashier"))
-        return approver
-
-    monkeypatch.setattr(adjustments, "verify_approval", verify_then_demote)
-    response = adjust(client, staff.cashier, order, "percent_discount", "20", approval=OWNER_APPROVAL)
-    assert error_code(response) == (403, "approval_failed")
+    order = ok(adjust(client, staff.cashier, order, "percent_discount", "5"))
+    order = ok(adjust(client, staff.owner, order, "surcharge", "2.00"))
+    order = ok(void(client, staff.owner, order, order["pricing"]["adjustments"][1]["id"]))
+    connection = sqlite3.connect(database.path)
+    try:
+        rows = connection.execute(
+            "SELECT approved_by_employee_id, void_approved_by_employee_id FROM order_adjustments"
+        ).fetchall()
+    finally:
+        connection.close()
+    assert rows == [(None, None), (None, None)]
