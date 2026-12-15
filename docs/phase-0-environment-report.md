@@ -68,5 +68,9 @@ All test scripts and build output were kept **outside the repository** (in a tem
 py -3.14 -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install --upgrade pip
-pip install -r requirements.txt
+pip install --no-deps -r requirements.txt
 ```
+
+*Updated in Phase 7 M1:* `--no-deps` is needed because PyMuPDF's unused extras
+(observation 1 in section 4) were removed from `requirements.txt`; see
+`docs/phase-7-documents.md`.

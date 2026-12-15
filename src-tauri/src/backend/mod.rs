@@ -374,7 +374,7 @@ fn backend_command() -> Result<Command, String> {
     let python = project_root.join(".venv").join("Scripts").join("python.exe");
     if !python.is_file() {
         return Err(format!(
-            "Python virtual environment not found at {}. Create it with: py -3.14 -m venv .venv, then pip install -r requirements.txt",
+            "Python virtual environment not found at {}. Create it with: py -3.14 -m venv .venv, then pip install --no-deps -r requirements.txt",
             python.display()
         ));
     }
