@@ -3,15 +3,19 @@ import { useState, type FormEvent } from "react";
 import { createOrder, LIMITS, type LineInput, type Order } from "../../../api/orders";
 import { FormError, type ErrorView } from "../../../components/Form";
 import { todayIso } from "../../../utils/format";
+import { formatPesewas } from "../../../utils/money";
 import { CustomerPicker, type CustomerChoice } from "./CustomerPicker";
-import { emptyLine, OrderLinesEditor, toLineInput, type DraftLine } from "./OrderLinesEditor";
+import { emptyLine, OrderLinesEditor, toLineInput, type DraftLine, type PricingContext } from "./OrderLinesEditor";
 
 interface Props {
   /** Start with this customer chosen (from a customer's page). */
   initialCustomer?: CustomerChoice | null;
   canAddCustomers: boolean;
   explain: (error: unknown) => ErrorView;
-  onCreated: (order: Order) => void;
+  /** Present when this employee may price lines. */
+  pricing?: PricingContext;
+  /** `priceNotice`: lines whose saved price differs from the estimate shown. */
+  onCreated: (order: Order, priceNotice: string | null) => void;
   onCancel: () => void;
 }
 
@@ -22,7 +26,7 @@ type CustomerMode = "customer" | "walk_in";
  * optional collection date. The order number is given by the backend when
  * the order is saved.
  */
-export function NewOrderForm({ initialCustomer = null, canAddCustomers, explain, onCreated, onCancel }: Props) {
+export function NewOrderForm({ initialCustomer = null, canAddCustomers, explain, pricing, onCreated, onCancel }: Props) {
   const [mode, setMode] = useState<CustomerMode>("customer");
   const [customer, setCustomer] = useState<CustomerChoice | null>(initialCustomer);
   const [walkInName, setWalkInName] = useState("");
@@ -42,7 +46,7 @@ export function NewOrderForm({ initialCustomer = null, canAddCustomers, explain,
     const inputs: LineInput[] = [];
     const problems: string[] = [];
     lines.forEach((line, index) => {
-      const result = toLineInput(line, `Line ${index + 1}`);
+      const result = toLineInput(line, `Line ${index + 1}`, pricing?.services);
       if (typeof result === "string") problems.push(result);
       else inputs.push(result);
     });
@@ -61,7 +65,7 @@ export function NewOrderForm({ initialCustomer = null, canAddCustomers, explain,
         is_urgent: urgent,
         lines: inputs,
       });
-      onCreated(order);
+      onCreated(order, priceChanges(lines, order));
     } catch (caught) {
       setError(explain(caught));
       setBusy(false);
@@ -104,7 +108,7 @@ export function NewOrderForm({ initialCustomer = null, canAddCustomers, explain,
       </section>
 
       <form className="panel" onSubmit={submit} noValidate>
-        <OrderLinesEditor lines={lines} onChange={setLines} />
+        <OrderLinesEditor lines={lines} onChange={setLines} pricing={pricing} />
 
         <div className="form-grid">
           <div className="field">
@@ -145,4 +149,21 @@ export function NewOrderForm({ initialCustomer = null, canAddCustomers, explain,
       </form>
     </>
   );
+}
+
+/**
+ * The backend prices every line again when the order is saved. If the price
+ * list changed after the estimate was shown, say so, so the cashier can tell
+ * the customer. (A comparison of two backend amounts, no calculation.)
+ */
+function priceChanges(drafts: DraftLine[], order: Order): string | null {
+  const changes: string[] = [];
+  drafts.forEach((draft, index) => {
+    const saved = order.lines[index]?.price;
+    if (draft.estimate !== null && saved && saved.subtotal_pesewas !== draft.estimate) {
+      changes.push(`line ${index + 1}: estimated ${formatPesewas(draft.estimate)}, saved ${formatPesewas(saved.subtotal_pesewas)}`);
+    }
+  });
+  if (changes.length === 0) return null;
+  return `Prices changed since the estimate (a new price list was published meanwhile): ${changes.join("; ")}. Please tell the customer.`;
 }

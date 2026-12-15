@@ -13,11 +13,14 @@ import {
   type OrderStatus,
   type OrderSummary,
 } from "../../../api/orders";
+import { listServices, type ServiceRecord } from "../../../api/pricing";
 import { describeError, FormError, type ErrorView } from "../../../components/Form";
 import { copiesLabel, formatDate, formatDateTime, plural } from "../../../utils/format";
+import { formatPesewas } from "../../../utils/money";
 import type { CustomerChoice } from "./CustomerPicker";
 import { NewOrderForm } from "./NewOrderForm";
 import { OrderDetail } from "./OrderDetail";
+import type { PricingContext } from "./OrderLinesEditor";
 import { OrderNumberCodeSetup } from "./OrderNumberCodeSetup";
 import { OrderBadges } from "./OrderStatusBadge";
 
@@ -61,6 +64,8 @@ export function OrdersPage({ currentEmployee, refreshMe, request, onOpenCustomer
   const canViewCustomers = permissions.includes("customers.view");
   const canAddCustomers = permissions.includes("customers.manage");
   const canSetCode = permissions.includes("settings.manage") && canCreate;
+  // Prices (Phase 6): Owner/Admin and cashiers. Operators see none.
+  const canSeePrices = permissions.includes("pricing.view");
 
   const [view, setView] = useState<View>(() => initialView(request));
   const [query, setQuery] = useState("");
@@ -111,15 +116,48 @@ export function OrdersPage({ currentEmployee, refreshMe, request, onOpenCustomer
 
   const reload = useCallback(() => setReloadCount((count) => count + 1), []);
 
+  // The service catalogue, to price lines (reloaded when a new order or an order page opens).
+  const [services, setServices] = useState<ServiceRecord[] | null>(null);
+  const [servicesError, setServicesError] = useState<ErrorView | null>(null);
+  const needServices = canSeePrices && view.kind !== "list";
+  useEffect(() => {
+    if (!needServices) return;
+    const controller = new AbortController();
+    listServices(true, controller.signal).then(
+      (result) => {
+        setServices(result);
+        setServicesError(null);
+      },
+      (error: unknown) => {
+        if (error instanceof DOMException && error.name === "AbortError") return;
+        setServicesError(explain(error));
+      },
+    );
+    return () => controller.abort();
+  }, [needServices, view, explain]);
+  const pricing: PricingContext | undefined = canSeePrices && services ? { services, explain } : undefined;
+  // Wait for the catalogue before showing forms that price lines.
+  if (needServices && services === null) {
+    return servicesError ? (
+      <FormError error={servicesError} />
+    ) : (
+      <p className="muted" role="status">
+        Loading services…
+      </p>
+    );
+  }
+
   if (view.kind === "create") {
     return (
       <NewOrderForm
         initialCustomer={view.customer}
         canAddCustomers={canAddCustomers}
         explain={explain}
-        onCreated={(order) => {
+        pricing={pricing}
+        onCreated={(order, priceNotice) => {
           reload();
-          setView({ kind: "detail", id: order.id, message: `Order ${order.order_number} created. Write this number on the customer's slip.` });
+          const created = `Order ${order.order_number} created. Write this number on the customer's slip.`;
+          setView({ kind: "detail", id: order.id, message: priceNotice ? `${created} ${priceNotice}` : created });
         }}
         onCancel={() => setView({ kind: "list" })}
       />
@@ -137,6 +175,7 @@ export function OrdersPage({ currentEmployee, refreshMe, request, onOpenCustomer
         onOpenCustomer={canViewCustomers ? onOpenCustomer : undefined}
         onChanged={reload}
         onBack={() => setView({ kind: "list" })}
+        pricing={pricing}
       />
     );
   }
@@ -258,6 +297,11 @@ export function OrdersPage({ currentEmployee, refreshMe, request, onOpenCustomer
                   <th scope="col">Status</th>
                   <th scope="col">Collection</th>
                   <th scope="col">Work</th>
+                  {canSeePrices && (
+                    <th scope="col" className="table__amount">
+                      Total
+                    </th>
+                  )}
                   <th scope="col">Received</th>
                   <th scope="col">
                     <span className="visually-hidden">Actions</span>
@@ -276,6 +320,11 @@ export function OrdersPage({ currentEmployee, refreshMe, request, onOpenCustomer
                     <td>
                       {plural(order.line_count, "line")}, {copiesLabel(order.total_copies)}
                     </td>
+                    {canSeePrices && (
+                      <td className="table__amount">
+                        {order.total_pesewas != null ? formatPesewas(order.total_pesewas) : <span className="muted">Not priced</span>}
+                      </td>
+                    )}
                     <td>{formatDateTime(order.created_at)}</td>
                     <td className="table__actions">
                       <button type="button" className="button button--secondary button--small" onClick={() => setView({ kind: "detail", id: order.id })}>

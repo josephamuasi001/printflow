@@ -1310,3 +1310,115 @@ body {
   gap: 8px;
   align-items: center;
 }
+
+/* --- Prices on orders (Phase 6) ------------------------------------------- */
+
+.line-pricing {
+  padding: 10px 12px;
+  margin-bottom: 8px;
+  background: var(--color-surface);
+  border: 1px dashed var(--color-border);
+  border-radius: var(--radius);
+}
+
+.line-pricing__service select {
+  max-width: 24rem;
+}
+
+.line-pricing__choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 14px;
+  align-items: flex-end;
+}
+
+.line-pricing__choices .field {
+  margin-bottom: 10px;
+}
+
+.line-pricing__extra {
+  margin-bottom: 14px;
+}
+
+.line-pricing__estimate {
+  margin: 4px 0 0;
+}
+
+.line-pricing__estimate p {
+  margin: 0 0 4px;
+}
+
+.line-pricing__estimate--problem {
+  color: var(--color-error);
+}
+
+.line-pricing__charges,
+.line-breakdown ul,
+.summary-charges {
+  margin: 4px 0 0;
+  padding-left: 1.2rem;
+  font-size: 0.9rem;
+}
+
+.line-breakdown summary {
+  cursor: pointer;
+  font-size: 0.85rem;
+  color: var(--color-muted);
+}
+
+.line-price__meta,
+.price-table__reason {
+  display: block;
+  font-size: 0.8rem;
+  font-weight: 400;
+  color: var(--color-muted);
+}
+
+.price-table th {
+  font-size: inherit;
+  color: var(--color-text);
+}
+
+.voided {
+  margin: 12px 0;
+}
+
+.voided summary {
+  cursor: pointer;
+  color: var(--color-muted);
+}
+
+.summary-charges {
+  color: var(--color-muted);
+}
+
+.summary-actions {
+  align-items: flex-start;
+}
+
+@media print {
+  .sidebar,
+  .topbar,
+  .no-print,
+  .idle-warning,
+  .app__footer {
+    display: none !important;
+  }
+
+  body,
+  .dashboard,
+  .print-sheet {
+    background: #fff;
+    color: #000;
+  }
+
+  .dashboard__content {
+    max-width: none;
+    padding: 0;
+  }
+
+  .print-sheet {
+    border: none;
+    padding: 0;
+  }
+}

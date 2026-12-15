@@ -19,9 +19,13 @@ import {
 } from "../../../api/orders";
 import { FormError, Notice, type ErrorView } from "../../../components/Form";
 import { copiesLabel, formatDate, formatDateTime, plural, todayIso } from "../../../utils/format";
+import { formatPesewas } from "../../../utils/money";
 import { CustomerPicker, type CustomerChoice } from "./CustomerPicker";
-import { emptyLine, LineFields, toLineInput, type DraftLine } from "./OrderLinesEditor";
+import { emptyPricing, pricingFromLine, toPricingInput } from "./LinePricingFields";
+import { emptyLine, LineFields, toLineInput, type DraftLine, type PricingContext } from "./OrderLinesEditor";
 import { OrderHistory } from "./OrderHistory";
+import { OrderPricePanel } from "./OrderPricePanel";
+import { OrderPriceSummary } from "./OrderPriceSummary";
 import { OrderBadges } from "./OrderStatusBadge";
 
 interface Props {
@@ -35,20 +39,23 @@ interface Props {
   /** The order changed: lists should reload when shown again. */
   onChanged: () => void;
   onBack: () => void;
+  /** Present when this employee may price lines (pricing.view). */
+  pricing?: PricingContext;
 }
 
 /**
  * Runs one change with the version this screen loaded. Returns null when it
  * worked, or the error to show next to the form that asked.
  */
-type Apply = (change: (version: number) => Promise<Order>, message: string) => Promise<ErrorView | null>;
+type Apply = (change: (version: number) => Promise<Order>, message: string | ((order: Order) => string)) => Promise<ErrorView | null>;
 
 const CHANGED_ELSEWHERE =
   "Someone else changed this order a moment ago. The latest version is shown now; check it and try again.";
 
 /** One order: details, status buttons, lines, corrections and history. */
-export function OrderDetail({ orderId, message: initialMessage = null, canAddCustomers, explain, onOpenCustomer, onChanged, onBack }: Props) {
+export function OrderDetail({ orderId, message: initialMessage = null, canAddCustomers, explain, onOpenCustomer, onChanged, onBack, pricing }: Props) {
   const [order, setOrder] = useState<Order | null>(null);
+  const [showSummary, setShowSummary] = useState(false);
   const [message, setMessage] = useState<string | null>(initialMessage);
   const [loadError, setLoadError] = useState<ErrorView | null>(null);
   // Shown at the top: the forms below are rebuilt when the latest version loads.
@@ -72,8 +79,9 @@ export function OrderDetail({ orderId, message: initialMessage = null, canAddCus
     async (change, text) => {
       if (!order) return null;
       try {
-        setOrder(await change(order.version));
-        setMessage(text);
+        const updated = await change(order.version);
+        setOrder(updated);
+        setMessage(typeof text === "function" ? text(updated) : text);
         setConflict(null);
         onChanged();
         return null;
@@ -116,6 +124,10 @@ export function OrderDetail({ orderId, message: initialMessage = null, canAddCus
     );
   }
 
+  if (showSummary) {
+    return <OrderPriceSummary orderId={order.id} explain={explain} onBack={() => setShowSummary(false)} />;
+  }
+
   const activeLines = order.lines.filter((line) => line.removed_at === null);
   const showActions = order.allowed.statuses.length > 0 || order.allowed.cancel;
 
@@ -140,6 +152,14 @@ export function OrderDetail({ orderId, message: initialMessage = null, canAddCus
             {plural(activeLines.length, "line")},{" "}
             {copiesLabel(activeLines.reduce((sum, line) => sum + line.copies, 0))}
           </dd>
+          {order.pricing && (
+            <>
+              <dt>Total</dt>
+              <dd>
+                {order.pricing.total_pesewas !== null ? <strong>{formatPesewas(order.pricing.total_pesewas)}</strong> : <span className="muted">Not priced yet</span>}
+              </dd>
+            </>
+          )}
           {order.customer_notes && (
             <>
               <dt>Customer notes</dt>
@@ -176,7 +196,8 @@ export function OrderDetail({ orderId, message: initialMessage = null, canAddCus
       </section>
 
       {showActions && <StatusPanel key={`status-${order.version}`} order={order} apply={apply} />}
-      <LinesPanel order={order} apply={apply} />
+      <LinesPanel order={order} apply={apply} pricing={pricing} />
+      {order.pricing && <OrderPricePanel order={order} apply={apply} explain={explain} onShowSummary={() => setShowSummary(true)} />}
       {order.allowed.edit && (
         <>
           <CustomerPanel key={`customer-${order.version}`} order={order} apply={apply} canAddCustomers={canAddCustomers} explain={explain} />
@@ -347,13 +368,34 @@ function StatusPanel({ order, apply }: { order: Order; apply: Apply }) {
 type LineAction = { kind: "add" } | { kind: "edit"; line: OrderLine } | { kind: "remove"; line: OrderLine } | null;
 
 function draftOf(line: OrderLine): DraftLine {
-  return { ...emptyLine(), description: line.description, copies: String(line.copies), colour_mode: line.colour_mode, notes: line.notes ?? "" };
+  return {
+    ...emptyLine(),
+    description: line.description,
+    copies: String(line.copies),
+    colour_mode: line.colour_mode ?? "black_white",
+    notes: line.notes ?? "",
+    pricing: line.price ? pricingFromLine(line.price) : emptyPricing(),
+  };
 }
 
-function LinesPanel({ order, apply }: { order: Order; apply: Apply }) {
+/** The line's price cell: the stored price, or a "not priced" badge. */
+function LinePriceCell({ line }: { line: OrderLine }) {
+  if (!line.price) return <span className="badge badge--warn badge--small">Not priced</span>;
+  return (
+    <>
+      <strong>{formatPesewas(line.price.subtotal_pesewas)}</strong>
+      <span className="line-price__meta">
+        {line.price.service_name} · price list {line.price.price_list_version_no}
+      </span>
+    </>
+  );
+}
+
+function LinesPanel({ order, apply, pricing }: { order: Order; apply: Apply; pricing?: PricingContext }) {
   const [action, setAction] = useState<LineAction>(null);
   const activeCount = order.lines.filter((line) => line.removed_at === null).length;
   const canEdit = order.allowed.edit;
+  const showPrices = order.pricing !== undefined;
 
   return (
     <section className="panel">
@@ -367,6 +409,11 @@ function LinesPanel({ order, apply }: { order: Order; apply: Apply }) {
               <th scope="col">Copies</th>
               <th scope="col">Colour</th>
               <th scope="col">Notes</th>
+              {showPrices && (
+                <th scope="col" className="table__amount">
+                  Price
+                </th>
+              )}
               {canEdit && (
                 <th scope="col">
                   <span className="visually-hidden">Actions</span>
@@ -383,10 +430,28 @@ function LinesPanel({ order, apply }: { order: Order; apply: Apply }) {
                   <td>
                     {removed ? <s>{line.description}</s> : line.description}
                     {removed && <span className="badge badge--small">Removed</span>}
+                    {line.price && line.price.charges.length > 0 && (
+                      <details className="line-breakdown">
+                        <summary>Price details</summary>
+                        <ul>
+                          {line.price.charges.map((charge, index) => (
+                            <li key={index}>
+                              {charge.label}: {charge.unit_price_pesewas !== null && `${charge.quantity} ${charge.unit} × ${formatPesewas(charge.unit_price_pesewas)} = `}
+                              {formatPesewas(charge.amount_pesewas)}
+                            </li>
+                          ))}
+                        </ul>
+                      </details>
+                    )}
                   </td>
                   <td>{line.copies}</td>
-                  <td>{line.colour_mode_label}</td>
+                  <td>{line.colour_mode_label ?? "—"}</td>
                   <td className="preserve-lines">{line.notes ?? ""}</td>
+                  {showPrices && (
+                    <td className="table__amount line-price">
+                      <LinePriceCell line={line} />
+                    </td>
+                  )}
                   {canEdit && (
                     <td className="table__actions">
                       {!removed && (
@@ -417,13 +482,39 @@ function LinesPanel({ order, apply }: { order: Order; apply: Apply }) {
         </button>
       )}
       {canEdit && action !== null && (
-        <LineForm key={action.kind === "add" ? "add" : `${action.kind}-${action.line.id}`} order={order} action={action} apply={apply} onDone={() => setAction(null)} />
+        <LineForm
+          key={action.kind === "add" ? "add" : `${action.kind}-${action.line.id}`}
+          order={order}
+          action={action}
+          apply={apply}
+          pricing={showPrices ? pricing : undefined}
+          onDone={() => setAction(null)}
+        />
       )}
     </section>
   );
 }
 
-function LineForm({ order, action, apply, onDone }: { order: Order; action: NonNullable<LineAction>; apply: Apply; onDone: () => void }) {
+/** The stored choices of a priced line, in the form they are sent (to see whether they changed). */
+function storedPricing(line: OrderLine, pricing: PricingContext | undefined): string | null {
+  if (!line.price || !pricing) return null;
+  const service = pricing.services.find((candidate) => candidate.id === line.price?.service_id);
+  if (!service) return null;
+  const input = toPricingInput(pricingFromLine(line.price), service, "");
+  return typeof input === "string" ? null : JSON.stringify(input);
+}
+
+/** "Line 2 added (GH₵7.00)." plus a notice if the saved price differs from the estimate shown. */
+function savedText(prefix: string, saved: OrderLine | undefined, estimate: number | null): string {
+  if (!saved?.price) return `${prefix}.`;
+  const amount = formatPesewas(saved.price.subtotal_pesewas);
+  if (estimate !== null && estimate !== saved.price.subtotal_pesewas) {
+    return `${prefix} (${amount}). The saved price differs from the estimate shown (${formatPesewas(estimate)}): prices changed meanwhile, or this correction kept the line's original price list. Please tell the customer.`;
+  }
+  return `${prefix} (${amount}).`;
+}
+
+function LineForm({ order, action, apply, pricing, onDone }: { order: Order; action: NonNullable<LineAction>; apply: Apply; pricing?: PricingContext; onDone: () => void }) {
   const [draft, setDraft] = useState<DraftLine>(() => (action.kind === "add" ? emptyLine() : draftOf(action.line)));
   const [reason, setReason] = useState("");
   const [error, setError] = useState<ErrorView | null>(null);
@@ -434,38 +525,47 @@ function LineForm({ order, action, apply, onDone }: { order: Order; action: NonN
   async function submit(event: FormEvent) {
     event.preventDefault();
     let change: (version: number) => Promise<Order>;
-    let text: string;
+    let message: string | ((updated: Order) => string);
     if (action.kind === "remove") {
       change = (version) => removeOrderLine(order.id, action.line.id, { version, reason: withReason });
-      text = `Line ${action.line.line_no} removed.`;
+      message = `Line ${action.line.line_no} removed.`;
     } else {
-      const input = toLineInput(draft, "Line");
+      const input = toLineInput(draft, "Line", pricing?.services);
       if (typeof input === "string") {
         setError({ message: input, items: [] });
         return;
       }
+      const estimate = draft.estimate;
       if (action.kind === "add") {
+        const next = Math.max(0, ...order.lines.map((line) => line.line_no)) + 1;
         change = (version) => addOrderLine(order.id, { ...input, version, reason: withReason });
-        text = "Line added.";
+        message = (updated) => savedText(`Line ${next} added`, updated.lines.find((line) => line.line_no === next), estimate);
       } else {
         const line = action.line;
+        // Send the price choices only if they changed (copies alone: the backend reprices with the stored choices).
+        const pricingChanged = input.pricing != null && JSON.stringify(input.pricing) !== storedPricing(line, pricing);
         const changes = {
           ...(input.description.trim() !== line.description ? { description: input.description } : {}),
           ...(input.copies !== line.copies ? { copies: input.copies } : {}),
-          ...(input.colour_mode !== line.colour_mode ? { colour_mode: input.colour_mode } : {}),
+          ...(input.colour_mode && input.colour_mode !== line.colour_mode ? { colour_mode: input.colour_mode } : {}),
           ...((input.notes?.trim() || null) !== line.notes ? { notes: input.notes ?? null } : {}),
+          ...(pricingChanged ? { pricing: input.pricing } : {}),
         };
         if (Object.keys(changes).length === 0) {
           onDone();
           return;
         }
+        const repriced = pricingChanged || (line.price != null && changes.copies !== undefined);
         change = (version) => updateOrderLine(order.id, line.id, { ...changes, version, reason: withReason });
-        text = `Line ${line.line_no} changed.`;
+        message = (updated) =>
+          repriced
+            ? savedText(`Line ${line.line_no} changed`, updated.lines.find((candidate) => candidate.id === line.id), estimate)
+            : `Line ${line.line_no} changed.`;
       }
     }
     setBusy(true);
     setError(null);
-    const problem = await apply(change, text);
+    const problem = await apply(change, message);
     setBusy(false);
     if (problem) setError(problem);
     else onDone();
@@ -482,7 +582,16 @@ function LineForm({ order, action, apply, onDone }: { order: Order; action: NonN
           number is not reused.
         </p>
       ) : (
-        <LineFields idPrefix="line_form" line={draft} onChange={setDraft} autoFocus />
+        <LineFields
+          idPrefix="line_form"
+          line={draft}
+          onChange={setDraft}
+          autoFocus
+          pricing={pricing}
+          allowUnpriced={action.kind === "add" || !action.line.price}
+          originalVersionNo={action.kind === "edit" ? action.line.price?.price_list_version_no : null}
+          onEstimate={(estimate) => setDraft((current) => ({ ...current, estimate }))}
+        />
       )}
       {needsReason && (
         <>

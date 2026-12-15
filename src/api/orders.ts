@@ -11,9 +11,16 @@
  * Every change sends the `version` the screen loaded. If someone else saved
  * the order in between, the backend answers 409 `order_changed` instead of
  * overwriting their change.
+ *
+ * Prices (Phase 6): a line may be priced with a service from the catalogue.
+ * The screen sends only the CHOICES (service, options, pages, size…); the
+ * backend calculates the price inside the same transaction and returns it.
+ * Prices, totals and adjustments are only present for employees with
+ * `pricing.view` (operators get none).
  */
 
 import { apiRequest } from "./client";
+import type { ChargeRecord, TaxAmount } from "./pricing";
 
 export type OrderStatus = "received" | "in_progress" | "ready_for_pickup" | "collected" | "cancelled";
 export type ColourMode = "black_white" | "colour";
@@ -61,16 +68,99 @@ export interface EmployeeRef {
   full_name: string;
 }
 
+/** The choices a line is priced with (as sent, and as stored on the line). */
+export interface LinePricingInput {
+  service_id: string;
+  selections: Record<string, string>;
+  /** Per-unit services only (pages scanned, hours…), as text; others use the copies. */
+  quantity?: string | null;
+  pages?: number | null;
+  sides?: "single" | "double" | null;
+  /** Metres as text, area services only. */
+  width_m?: string | null;
+  height_m?: string | null;
+  addons: { key: string; quantity: string }[];
+}
+
+/** A line's price as the backend calculated and stored it (a snapshot). */
+export interface LinePrice {
+  service_id: string;
+  service_name: string;
+  price_list_version_id: string;
+  price_list_version_no: number;
+  inputs: {
+    service_id: string;
+    selections: Record<string, string>;
+    quantity: string | null;
+    pages: number | null;
+    sides: "single" | "double" | null;
+    width_m: string | null;
+    height_m: string | null;
+    addons: { key: string; quantity: string }[];
+  };
+  charges: ChargeRecord[];
+  subtotal_pesewas: number;
+  subtotal: string;
+  printed_sides: number | null;
+  sheets: number | null;
+  area_m2: string | null;
+  billable_area_m2: string | null;
+  priced_at: string;
+}
+
 export interface OrderLine {
   id: string;
   line_no: number;
   description: string;
   copies: number;
-  colour_mode: ColourMode;
-  colour_mode_label: string;
+  /** null for priced lines of services without colour (binding, typing…). */
+  colour_mode: ColourMode | null;
+  colour_mode_label: string | null;
   notes: string | null;
   /** Removed lines are kept (and listed after the active ones). */
   removed_at: string | null;
+  /** Absent without pricing.view; null = not priced yet. */
+  price?: LinePrice | null;
+}
+
+export type AdjustmentKind = "percent_discount" | "amount_discount" | "surcharge";
+
+export interface Adjustment {
+  id: string;
+  kind: AdjustmentKind;
+  kind_label: string;
+  basis_points: number | null;
+  percent: string | null;
+  amount_pesewas: number | null;
+  /** Effect on the order now (negative for discounts); null once voided. */
+  effect_pesewas: number | null;
+  effect: string | null;
+  reason: string;
+  created_by: EmployeeRef;
+  created_at: string;
+  voided_at: string | null;
+  voided_by: EmployeeRef | null;
+  void_reason: string | null;
+}
+
+export interface OrderPricing {
+  /** Every active line priced; the totals are null otherwise. */
+  is_priced: boolean;
+  unpriced_lines: number;
+  subtotal_pesewas: number | null;
+  subtotal: string | null;
+  adjustments_pesewas: number | null;
+  adjustments_total: string | null;
+  taxes: TaxAmount[];
+  tax_pesewas: number | null;
+  total_pesewas: number | null;
+  total: string | null;
+  /** Voided ones included. */
+  adjustments: Adjustment[];
+  /** Open, priced, and this employee may add discounts. */
+  can_adjust: boolean;
+  /** No cashier limit for this employee (Owner/Admin). */
+  adjust_unlimited: boolean;
 }
 
 export interface StatusOption {
@@ -102,6 +192,9 @@ export interface OrderSummary {
   version: number;
   created_at: string;
   updated_at: string;
+  /** Absent without pricing.view; null = not fully priced. */
+  total_pesewas?: number | null;
+  total?: string | null;
 }
 
 export interface Order {
@@ -124,6 +217,8 @@ export interface Order {
   updated_at: string;
   lines: OrderLine[];
   allowed: AllowedActions;
+  /** Absent without pricing.view (operators). */
+  pricing?: OrderPricing;
 }
 
 export interface OrderPage {
@@ -157,8 +252,30 @@ export interface OrderEvent {
 export interface LineInput {
   description: string;
   copies: number;
-  colour_mode: ColourMode;
+  /** Required for unpriced lines; priced lines take it from their choices. */
+  colour_mode?: ColourMode | null;
   notes?: string | null;
+  pricing?: LinePricingInput | null;
+}
+
+/** What the customer may be told (no reasons, notes, phone numbers or staff names). */
+export interface PriceSummary {
+  order_number: string;
+  customer_name: string | null;
+  status_label: string;
+  is_priced: boolean;
+  lines: {
+    line_no: number;
+    description: string;
+    copies: number;
+    service_name: string | null;
+    charges: { label: string; quantity: string; unit: string; unit_price: string | null; amount: string }[];
+    subtotal: string | null;
+  }[];
+  subtotal: string | null;
+  adjustments: { label: string; amount: string }[];
+  taxes: TaxAmount[];
+  total: string | null;
 }
 
 export interface NumberCodeStatus {
@@ -260,6 +377,26 @@ export function changeOrderStatus(id: string, body: Versioned & { to_status: Ord
 
 export function cancelOrder(id: string, body: { version: number; reason: string }): Promise<Order> {
   return apiRequest(orderUrl(id, "/cancel"), { method: "POST", body });
+}
+
+/**
+ * A discount or surcharge with a reason. Cashiers: percentage discounts up to
+ * the limit; anything else answers 403 `owner_admin_required` (an Owner/Admin
+ * must sign in on their own account and add it).
+ */
+export function addAdjustment(
+  id: string,
+  body: { version: number; kind: AdjustmentKind; percent?: string; amount?: string; reason: string },
+): Promise<Order> {
+  return apiRequest(orderUrl(id, "/adjustments"), { method: "POST", body });
+}
+
+export function voidAdjustment(id: string, adjustmentId: string, body: { version: number; reason: string }): Promise<Order> {
+  return apiRequest(orderUrl(id, `/adjustments/${encodeURIComponent(adjustmentId)}/void`), { method: "POST", body });
+}
+
+export function getPriceSummary(id: string): Promise<PriceSummary> {
+  return apiRequest(orderUrl(id, "/price-summary"));
 }
 
 const CODE_URL = "/api/v1/settings/order-number-code";

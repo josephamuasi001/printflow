@@ -19,6 +19,18 @@ export function formatPesewas(pesewas: number | null | undefined): string {
   return `${sign}GH₵${grouped}.${String(rest).padStart(2, "0")}`;
 }
 
+/**
+ * An amount the backend sent as text in cedis ("1234.50", "-7.00"), shown as
+ * "GH₵1,234.50" / "-GH₵7.00". Text handling only, no arithmetic.
+ */
+export function formatCedisText(amount: string | null | undefined): string {
+  if (amount === null || amount === undefined) return "—";
+  const match = /^(-?)(\d+)\.(\d{2})$/.exec(amount);
+  if (!match) return amount;
+  const [, sign, cedis, rest] = match;
+  return `${sign}GH₵${cedis.replace(/\B(?=(\d{3})+(?!\d))/g, ",")}.${rest}`;
+}
+
 /** Basis points as a percentage: 1000 -> "10 %", 1250 -> "12.5 %". */
 export function formatBasisPoints(basisPoints: number): string {
   const whole = Math.floor(basisPoints / 100);
