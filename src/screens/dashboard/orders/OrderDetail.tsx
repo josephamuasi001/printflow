@@ -2,6 +2,7 @@ import { ArrowLeft, Plus } from "lucide-react";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 
 import { ApiError } from "../../../api/client";
+import { getOrderPayments, type PaymentHistory } from "../../../api/payments";
 import {
   addOrderLine,
   cancelOrder,
@@ -29,6 +30,7 @@ import { OrderHistory } from "./OrderHistory";
 import { OrderPricePanel } from "./OrderPricePanel";
 import { OrderPriceSummary } from "./OrderPriceSummary";
 import { OrderBadges } from "./OrderStatusBadge";
+import { OrderPaymentsPanel } from "../payments/OrderPaymentsPanel";
 
 interface Props {
   orderId: string;
@@ -45,6 +47,8 @@ interface Props {
   pricing?: PricingContext;
   /** Phase 7/8: documents.view plus separate manage and print capabilities. */
   documents?: { canManage: boolean; canPrint: boolean };
+  /** Phase 9: payment ledger and receipt permissions. */
+  payments?: { canIssueReceipt: boolean };
 }
 
 /**
@@ -57,8 +61,10 @@ const CHANGED_ELSEWHERE =
   "Someone else changed this order a moment ago. The latest version is shown now; check it and try again.";
 
 /** One order: details, status buttons, lines, corrections and history. */
-export function OrderDetail({ orderId, message: initialMessage = null, canAddCustomers, explain, onOpenCustomer, onChanged, onBack, pricing, documents }: Props) {
+export function OrderDetail({ orderId, message: initialMessage = null, canAddCustomers, explain, onOpenCustomer, onChanged, onBack, pricing, documents, payments }: Props) {
   const [order, setOrder] = useState<Order | null>(null);
+  const [paymentHistory, setPaymentHistory] = useState<PaymentHistory | null>(null);
+  const [paymentLoadError, setPaymentLoadError] = useState<ErrorView | null>(null);
   const [showSummary, setShowSummary] = useState(false);
   const [message, setMessage] = useState<string | null>(initialMessage);
   const [loadError, setLoadError] = useState<ErrorView | null>(null);
@@ -67,13 +73,23 @@ export function OrderDetail({ orderId, message: initialMessage = null, canAddCus
 
   const load = useCallback(async () => {
     try {
-      setOrder(await getOrder(orderId));
+      const currentOrder = await getOrder(orderId);
+      setOrder(currentOrder);
       setLoadError(null);
+      if (payments) {
+        setPaymentHistory(null);
+        setPaymentLoadError(null);
+        try {
+          setPaymentHistory(await getOrderPayments(orderId));
+        } catch (caught) {
+          setPaymentLoadError(explain(caught));
+        }
+      }
     } catch (error) {
       setOrder(null);
       setLoadError(notFoundOr(error, explain));
     }
-  }, [orderId, explain]);
+  }, [orderId, explain, payments]);
 
   useEffect(() => {
     void load();
@@ -134,6 +150,7 @@ export function OrderDetail({ orderId, message: initialMessage = null, canAddCus
 
   const activeLines = order.lines.filter((line) => line.removed_at === null);
   const showActions = order.allowed.statuses.length > 0 || order.allowed.cancel;
+  const financialLocked = payments !== undefined && (paymentHistory === null || paymentHistory.payments.length > 0);
 
   return (
     <>
@@ -199,9 +216,22 @@ export function OrderDetail({ orderId, message: initialMessage = null, canAddCus
         )}
       </section>
 
-      {showActions && <StatusPanel key={`status-${order.version}`} order={order} apply={apply} />}
-      <LinesPanel order={order} apply={apply} pricing={pricing} />
-      {order.pricing && <OrderPricePanel order={order} apply={apply} explain={explain} onShowSummary={() => setShowSummary(true)} />}
+      {showActions && <StatusPanel key={`status-${order.version}`} order={order} apply={apply} hasPayments={Boolean(paymentHistory && paymentHistory.payments.length > 0)} />}
+      <LinesPanel order={order} apply={apply} pricing={pricing} financialLocked={financialLocked} />
+      {order.pricing && <OrderPricePanel order={order} apply={apply} explain={explain} financialLocked={financialLocked} onShowSummary={() => setShowSummary(true)} />}
+      {payments && (
+        <OrderPaymentsPanel
+          history={paymentHistory}
+          loadError={paymentLoadError}
+          canIssueReceipt={payments.canIssueReceipt}
+          onUpdated={(updated) => {
+            setPaymentHistory(updated);
+            setPaymentLoadError(null);
+          }}
+          onChanged={onChanged}
+          explain={explain}
+        />
+      )}
       {order.allowed.edit && (
         <>
           <CustomerPanel key={`customer-${order.version}`} order={order} apply={apply} canAddCustomers={canAddCustomers} explain={explain} />
@@ -282,7 +312,7 @@ function actionLabel(order: Order, option: StatusOption): string {
 
 type Pending = { kind: "status"; option: StatusOption } | { kind: "cancel" } | null;
 
-function StatusPanel({ order, apply }: { order: Order; apply: Apply }) {
+function StatusPanel({ order, apply, hasPayments }: { order: Order; apply: Apply; hasPayments: boolean }) {
   const [pending, setPending] = useState<Pending>(null);
   const [reason, setReason] = useState("");
   const [error, setError] = useState<ErrorView | null>(null);
@@ -361,6 +391,9 @@ function StatusPanel({ order, apply }: { order: Order; apply: Apply }) {
               ? "Cancel this order? Cancelled orders are final: if the customer comes back, create a new order."
               : `${actionLabel(order, pending.option)}: say why, for the order's history.`}
           </p>
+          {pending.kind === "cancel" && hasPayments && (
+            <p className="warning">This order has recorded payments. Any refund must be handled outside PrintFlow and will not change its payment history.</p>
+          )}
           <ReasonField id="status_reason" value={reason} onChange={setReason} label={pending.kind === "cancel" ? "Reason for cancelling" : "Reason"} />
           <div className="button-row">
             <button type="submit" className={pending.kind === "cancel" ? "button button--danger" : "button"} disabled={busy}>
@@ -405,7 +438,7 @@ function LinePriceCell({ line }: { line: OrderLine }) {
   );
 }
 
-function LinesPanel({ order, apply, pricing }: { order: Order; apply: Apply; pricing?: PricingContext }) {
+function LinesPanel({ order, apply, pricing, financialLocked }: { order: Order; apply: Apply; pricing?: PricingContext; financialLocked: boolean }) {
   const [action, setAction] = useState<LineAction>(null);
   const activeCount = order.lines.filter((line) => line.removed_at === null).length;
   const canEdit = order.allowed.edit;
@@ -473,7 +506,7 @@ function LinesPanel({ order, apply, pricing }: { order: Order; apply: Apply; pri
                           <button type="button" className="button button--secondary button--small" onClick={() => setAction({ kind: "edit", line })}>
                             Edit
                           </button>
-                          {activeCount > 1 && (
+                          {activeCount > 1 && !financialLocked && (
                             <button type="button" className="button button--secondary button--small" onClick={() => setAction({ kind: "remove", line })}>
                               Remove
                             </button>
@@ -489,7 +522,7 @@ function LinesPanel({ order, apply, pricing }: { order: Order; apply: Apply; pri
         </table>
       </div>
 
-      {canEdit && action === null && activeCount < LIMITS.maxLines && (
+      {canEdit && !financialLocked && action === null && activeCount < LIMITS.maxLines && (
         <button type="button" className="button button--secondary button--icon lines-add" onClick={() => setAction({ kind: "add" })}>
           <Plus aria-hidden="true" size={16} />
           Add a line

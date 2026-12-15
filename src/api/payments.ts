@@ -1,0 +1,88 @@
+import { apiRequest } from "./client";
+
+export type PaymentMethod = "cash" | "mobile_money" | "bank_transfer";
+
+export interface PaymentOrder {
+  order_id: string;
+  order_number: string;
+  status: string;
+  customer_name: string | null;
+  total_pesewas: number | null;
+  paid_pesewas: number;
+  balance_due_pesewas: number | null;
+}
+
+export interface PaymentRecord {
+  id: string;
+  method: PaymentMethod;
+  method_label: string;
+  received_pesewas: number;
+  received: string;
+  change_pesewas: number;
+  change: string;
+  applied_pesewas: number;
+  applied: string;
+  balance_after_pesewas: number;
+  balance_after: string;
+  receipt_number: string;
+  employee: { id: string; full_name: string | null };
+  created_at: string;
+}
+
+export interface PaymentHistory {
+  order: PaymentOrder;
+  payments: PaymentRecord[];
+}
+
+export interface PaymentPage {
+  orders: PaymentOrder[];
+  total: number;
+  limit: number;
+  offset: number;
+}
+
+export interface PaymentReceipt {
+  receipt_number: string;
+  order_number: string;
+  order_status: string;
+  customer_name: string | null;
+  employee_name: string;
+  method: PaymentMethod;
+  method_label: string;
+  received_pesewas: number;
+  received: string;
+  change_pesewas: number;
+  change: string;
+  applied_pesewas: number;
+  applied: string;
+  total_pesewas: number;
+  total: string;
+  balance_before_pesewas: number;
+  balance_before: string;
+  balance_after_pesewas: number;
+  balance_after: string;
+  created_at: string;
+}
+
+const BASE = "/api/v1/payments";
+
+export function listPaymentOrders(query: string, offset = 0, signal?: AbortSignal): Promise<PaymentPage> {
+  const params = new URLSearchParams({ limit: "50", offset: String(offset) });
+  if (query.trim()) params.set("q", query.trim());
+  return apiRequest(`${BASE}/orders?${params.toString()}`, { signal });
+}
+
+export function getOrderPayments(orderId: string): Promise<PaymentHistory> {
+  return apiRequest(`${BASE}/orders/${encodeURIComponent(orderId)}`);
+}
+
+export function recordPayment(orderId: string, method: PaymentMethod, amount: string, idempotencyKey: string): Promise<PaymentHistory> {
+  return apiRequest(`${BASE}/orders/${encodeURIComponent(orderId)}`, {
+    method: "POST",
+    body: { method, amount, idempotency_key: idempotencyKey },
+  });
+}
+
+export function issuePaymentReceipt(paymentId: string): Promise<PaymentReceipt> {
+  return apiRequest(`${BASE}/${encodeURIComponent(paymentId)}/receipt`, { method: "POST" });
+}

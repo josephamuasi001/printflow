@@ -12,6 +12,7 @@ interface Props {
   order: Order;
   apply: Apply;
   explain: (error: unknown) => ErrorView;
+  financialLocked: boolean;
   onShowSummary: () => void;
 }
 
@@ -28,7 +29,7 @@ const OWNER_NOTE =
  * The order's totals and its discounts and surcharges, exactly as the backend
  * calculated them. Only shown to employees with pricing.view.
  */
-export function OrderPricePanel({ order, apply, explain, onShowSummary }: Props) {
+export function OrderPricePanel({ order, apply, explain, financialLocked, onShowSummary }: Props) {
   const pricing = order.pricing;
   const [adding, setAdding] = useState(false);
   const [voiding, setVoiding] = useState<Adjustment | null>(null);
@@ -36,7 +37,8 @@ export function OrderPricePanel({ order, apply, explain, onShowSummary }: Props)
 
   const active = pricing.adjustments.filter((adjustment) => adjustment.voided_at === null);
   const voided = pricing.adjustments.filter((adjustment) => adjustment.voided_at !== null);
-  const canVoid = (adjustment: Adjustment) => pricing.can_adjust && (adjustment.kind !== "surcharge" || pricing.adjust_unlimited);
+  const canVoid = (adjustment: Adjustment) =>
+    !financialLocked && pricing.can_adjust && (adjustment.kind !== "surcharge" || pricing.adjust_unlimited);
 
   return (
     <section className="panel">
@@ -46,6 +48,9 @@ export function OrderPricePanel({ order, apply, explain, onShowSummary }: Props)
           {plural(pricing.unpriced_lines, "line")} {pricing.unpriced_lines === 1 ? "has" : "have"} no price yet, so this order has no total.
           {order.allowed.edit ? " Edit the line and choose its service to price it." : ""}
         </p>
+      )}
+      {financialLocked && (
+        <p className="warning">Price-affecting changes are locked while payment history is present or could not be verified.</p>
       )}
       <div className="table-wrap">
         <table className="table table--compact price-table">
@@ -124,7 +129,7 @@ export function OrderPricePanel({ order, apply, explain, onShowSummary }: Props)
 
       {!adding && voiding === null && (
         <div className="button-row">
-          {pricing.can_adjust && (
+          {pricing.can_adjust && !financialLocked && (
             <button type="button" className="button button--secondary" onClick={() => setAdding(true)}>
               Add discount{pricing.adjust_unlimited ? " or surcharge" : ""}…
             </button>

@@ -69,6 +69,8 @@ export function OrdersPage({ currentEmployee, refreshMe, request, onOpenCustomer
   const canSeeDocuments = permissions.includes("documents.view");
   const canManageDocuments = permissions.includes("documents.manage");
   const canPrint = permissions.includes("printing.run");
+  const canRecordPayments = permissions.includes("payments.record");
+  const canIssueReceipts = permissions.includes("receipts.issue");
 
   const [view, setView] = useState<View>(() => initialView(request));
   const [query, setQuery] = useState("");
@@ -180,6 +182,7 @@ export function OrdersPage({ currentEmployee, refreshMe, request, onOpenCustomer
         onBack={() => setView({ kind: "list" })}
         pricing={pricing}
         documents={canSeeDocuments ? { canManage: canManageDocuments, canPrint } : undefined}
+        payments={canRecordPayments ? { canIssueReceipt: canIssueReceipts } : undefined}
       />
     );
   }

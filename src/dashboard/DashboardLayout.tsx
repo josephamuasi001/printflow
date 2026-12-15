@@ -9,6 +9,7 @@ import { EmployeesPage } from "../screens/dashboard/EmployeesPage";
 import { MyAccountPage } from "../screens/dashboard/MyAccountPage";
 import { OverviewPage } from "../screens/dashboard/OverviewPage";
 import { PlaceholderPage } from "../screens/dashboard/PlaceholderPage";
+import { PaymentsPage } from "../screens/dashboard/payments/PaymentsPage";
 import { PortalPage } from "../screens/dashboard/portal/PortalPage";
 import { PricingPage } from "../screens/dashboard/pricing/PricingPage";
 import { PrintQueuePage } from "../screens/dashboard/documents/PrintQueuePage";
@@ -95,6 +96,14 @@ export function DashboardLayout({ employee, session, versionLabel, refreshMe, on
         );
       case "pricing":
         return <PricingPage key={visit} currentEmployee={employee} refreshMe={refreshMe} />;
+      case "payments":
+        return (
+          <PaymentsPage
+            key={visit}
+            refreshMe={refreshMe}
+            onOpenOrder={(orderId) => open("orders", { orders: { kind: "open", orderId } })}
+          />
+        );
       case "documents":
       case "print-queue":
         return (
