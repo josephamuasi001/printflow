@@ -53,6 +53,18 @@ def _read_line_with_timeout(stream, timeout: float) -> str:  # type: ignore[no-u
         pytest.fail(f"no output from backend within {timeout}s")
 
 
+def _drain_stderr(process: subprocess.Popen[str]) -> list[str]:
+    """Keep reading the backend's stderr, as the Tauri shell does
+    (src-tauri/src/backend/mod.rs, spawn_stderr_reader). Otherwise, once the
+    logs fill the pipe (about 4 KB on Windows), the backend blocks on its next
+    log line and never shuts down."""
+    lines: list[str] = []
+    stream = process.stderr
+    assert stream is not None
+    threading.Thread(target=lambda: lines.extend(iter(stream.readline, "")), daemon=True).start()
+    return lines
+
+
 def _get(port: int, path: str, token: str | None) -> tuple[int, dict]:  # type: ignore[type-arg]
     request = urllib.request.Request(f"http://127.0.0.1:{port}{path}")
     if token:
@@ -68,6 +80,7 @@ def _get(port: int, path: str, token: str | None) -> tuple[int, dict]:  # type: 
 def backend(tmp_path: Path) -> Iterator[tuple[subprocess.Popen[str], int, Path]]:
     data_dir = tmp_path / "data"
     process = _start_backend(data_dir)
+    _drain_stderr(process)
     try:
         assert process.stdin is not None and process.stdout is not None
         process.stdin.write(TEST_TOKEN + "\n")
@@ -139,6 +152,7 @@ def test_bad_token_exits_with_config_error(tmp_path: Path, token_line: str) -> N
 def _run_once(data_dir: Path) -> int:
     """Start the backend, wait for the handshake, then shut it down cleanly."""
     process = _start_backend(data_dir)
+    _drain_stderr(process)
     try:
         assert process.stdin is not None and process.stdout is not None
         process.stdin.write(TEST_TOKEN + "\n")
