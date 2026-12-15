@@ -138,6 +138,16 @@ export async function listServices(includeArchived = false, signal?: AbortSignal
   return result.services;
 }
 
+export interface StarterSeedResult {
+  services_created: number;
+  rates_seeded: number;
+  status: "draft";
+}
+
+export function seedStarterCatalogue(): Promise<StarterSeedResult> {
+  return apiRequest(`${PRICING}/starter-catalogue`, { method: "POST" });
+}
+
 export function getService(serviceId: string): Promise<ServiceRecord> {
   return apiRequest(`${PRICING}/services/${id(serviceId)}`);
 }
