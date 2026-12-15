@@ -1422,3 +1422,49 @@ body {
     padding: 0;
   }
 }
+
+/* --- Phase 7: documents and the customer portal ------------------------------ */
+
+.document-name {
+  word-break: break-word;
+}
+
+.preview__bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.preview__title {
+  margin: 0;
+  word-break: break-word;
+}
+
+.preview__nav {
+  align-items: center;
+  margin: 10px 0;
+}
+
+.preview__image {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 0 auto;
+  background: #fff;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+}
+
+.qr-code {
+  display: block;
+  width: 240px;
+  height: 240px;
+  background: #fff;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+}
+
+.portal-url {
+  word-break: break-all;
+}
