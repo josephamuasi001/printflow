@@ -10,7 +10,17 @@
 - ``version`` rises by one on every change. Changes must say which version
   they were based on, so two cashiers cannot silently overwrite each other.
 
-Prices arrive in Phase 6 and documents in Phase 7 (they attach to order_lines).
+Prices (Phase 6, migration 0006): the totals below are kept up to date in
+the same transaction as every line or adjustment change
+(services/order_pricing.py). They are all empty while any active line is
+unpriced; otherwise ``total = subtotal + adjustments + tax`` and never below 0.
+
+- ``subtotal_pesewas``     sum of the active lines' prices
+- ``adjustments_pesewas``  surcharges minus discounts (see order_adjustments)
+- ``tax_pesewas``          taxes on (subtotal + adjustments); none by default
+- ``tax_breakdown``        JSON list of the taxes applied, when any
+
+Documents arrive in Phase 7 (they attach to order_lines).
 """
 
 from __future__ import annotations
@@ -23,7 +33,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from backend.app.db.base import Base
 from backend.app.db.mixins import TimestampMixin, UUIDPrimaryKeyMixin
-from backend.app.db.types import UTCDateTime, UUIDType
+from backend.app.db.types import Pesewas, UTCDateTime, UUIDType
 
 RECEIVED = "received"
 IN_PROGRESS = "in_progress"
@@ -71,6 +81,14 @@ class Order(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         ),
         CheckConstraint("(status = 'collected') = (collected_at IS NOT NULL)", name="collected_with_time"),
         CheckConstraint("version >= 1", name="version_positive"),
+        CheckConstraint(
+            "(subtotal_pesewas IS NULL AND adjustments_pesewas IS NULL AND tax_pesewas IS NULL "
+            "AND total_pesewas IS NULL) OR "
+            "(subtotal_pesewas >= 0 AND tax_pesewas >= 0 AND adjustments_pesewas IS NOT NULL AND total_pesewas >= 0 "
+            "AND total_pesewas = subtotal_pesewas + adjustments_pesewas + tax_pesewas)",
+            name="totals_add_up",
+        ),
+        CheckConstraint("tax_breakdown IS NULL OR json_valid(tax_breakdown)", name="tax_breakdown_is_json"),
     )
 
     order_number: Mapped[str] = mapped_column(String(ORDER_NUMBER_MAX_LENGTH), nullable=False, unique=True)
@@ -97,6 +115,12 @@ class Order(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         UUIDType, ForeignKey("employees.id", ondelete="RESTRICT"), nullable=False, index=True
     )
     version: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default=text("1"))
+
+    subtotal_pesewas: Mapped[int | None] = mapped_column(Pesewas, nullable=True)
+    adjustments_pesewas: Mapped[int | None] = mapped_column(Pesewas, nullable=True)
+    tax_pesewas: Mapped[int | None] = mapped_column(Pesewas, nullable=True)
+    total_pesewas: Mapped[int | None] = mapped_column(Pesewas, nullable=True)
+    tax_breakdown: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     @property
     def is_open(self) -> bool:

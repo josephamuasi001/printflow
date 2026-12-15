@@ -55,8 +55,8 @@ def _hex(value: str) -> str:
 # --- migration ---------------------------------------------------------------------------------------
 
 
-def test_head_is_0005() -> None:
-    assert HEAD == "0005"
+def test_head_is_0006() -> None:
+    assert HEAD == "0006"  # Phase 6 M2: prices on orders
 
 
 def test_migration_creates_tables_but_no_services_or_prices(database: Database) -> None:
@@ -95,12 +95,12 @@ def test_downgrade_to_0004_and_upgrade_again(tmp_path: Path) -> None:
     finally:
         database.close()
     apply_migrations(db_path)
-    assert revision_of(db_path) == "0005"
+    assert revision_of(db_path) == HEAD
     assert PRICING_TABLES <= table_names(db_path)
 
 
 def test_upgrading_a_phase5_database_keeps_its_orders(tmp_path: Path) -> None:
-    """0004 -> 0005 through the normal startup path (backup first, then migrate)."""
+    """0004 -> head through the normal startup path (backup first, then migrate)."""
     db_path, backups = tmp_path / "data" / "printflow.db", tmp_path / "backups"
     apply_migrations(db_path)
     database = Database(db_path)
@@ -117,7 +117,7 @@ def test_upgrading_a_phase5_database_keeps_its_orders(tmp_path: Path) -> None:
 
     ready = prepare_database(db_path, backups, app_version="test")
     try:
-        assert revision_of(db_path) == "0005"
+        assert revision_of(db_path) == HEAD
         assert raw_query(db_path, "SELECT last_value FROM order_number_sequences") == [(7,)]
         assert list((backups / "pre-migration").glob("*.db")), "a verified backup is taken before migrating"
     finally:

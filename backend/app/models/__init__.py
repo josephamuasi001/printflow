@@ -11,6 +11,7 @@ from backend.app.models.customer import Customer
 from backend.app.models.employee import Employee
 from backend.app.models.employee_session import EmployeeSession
 from backend.app.models.order import Order
+from backend.app.models.order_adjustment import ORDER_ADJUSTMENT_TRIGGERS, OrderAdjustment
 from backend.app.models.order_event import ORDER_EVENT_TRIGGERS, OrderEvent
 from backend.app.models.order_line import OrderLine
 from backend.app.models.order_number_sequence import OrderNumberSequence
@@ -34,6 +35,8 @@ PROTECTED_TABLE_TRIGGERS: dict[str, frozenset[str]] = {
     # not deleted; published price lists can never change.
     **CATALOGUE_TRIGGERS,
     **PRICE_LIST_TRIGGERS,
+    # Adjustments can only be voided, never changed or deleted.
+    "order_adjustments": ORDER_ADJUSTMENT_TRIGGERS,
 }
 
 __all__ = [
@@ -44,6 +47,7 @@ __all__ = [
     "Employee",
     "EmployeeSession",
     "Order",
+    "OrderAdjustment",
     "OrderEvent",
     "OrderLine",
     "OrderNumberSequence",

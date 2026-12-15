@@ -84,6 +84,7 @@ def test_real_schema_has_only_the_reviewed_tables() -> None:
         "orders",
         "order_lines",
         "order_events",
+        "order_adjustments",
         "order_number_sequences",
         "services",
         "service_options",
