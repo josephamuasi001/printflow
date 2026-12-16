@@ -62,8 +62,8 @@ def test_every_route_has_exactly_one_access_marker(settings: Settings) -> None:
     for methods, path, dependant in routes:
         rules = _rules(dependant)
         assert len(rules) == 1, f"{sorted(methods)} {path} has {len(rules)} access markers"
-    # Existing route inventory plus five Phase 8 printing routes.
-    assert len(routes) == 90
+    # Existing routes, Phase 9 payments, and Phase 10 cost/report routes.
+    assert len(routes) == 104
 
 
 def test_marker_check_detects_unmarked_and_double_marked_routes(settings: Settings) -> None:
@@ -116,6 +116,9 @@ def test_route_access_table(settings: Settings) -> None:
     portal_review = AccessRule("permission", permission=Permission.PORTAL_REVIEW)
     portal_manage = AccessRule("permission", permission=Permission.PORTAL_MANAGE)
     printing_run = AccessRule("permission", permission=Permission.PRINTING_RUN)
+    payments_record = AccessRule("permission", permission=Permission.PAYMENTS_RECORD)
+    receipts_issue = AccessRule("permission", permission=Permission.RECEIPTS_ISSUE)
+    reports_view = AccessRule("permission", permission=Permission.REPORTS_VIEW)
     assert table == {
         ("GET", "/health"): public,
         ("GET", "/api/v1/health"): public,
@@ -154,6 +157,22 @@ def test_route_access_table(settings: Settings) -> None:
         ("POST", "/api/v1/orders/{order_id}/adjustments"): orders_adjust,
         ("POST", "/api/v1/orders/{order_id}/adjustments/{adjustment_id}/void"): orders_adjust,
         ("GET", "/api/v1/orders/{order_id}/price-summary"): pricing_view,
+        # Phase 9: staff-recorded payments and receipts.
+        ("GET", "/api/v1/payments/orders"): payments_record,
+        ("GET", "/api/v1/payments/orders/{order_id}"): payments_record,
+        ("POST", "/api/v1/payments/orders/{order_id}"): payments_record,
+        ("POST", "/api/v1/payments/{payment_id}/receipt"): receipts_issue,
+        # Phase 10: private cost lists and Owner/Admin reports.
+        ("GET", "/api/v1/cost-lists"): pricing_manage,
+        ("GET", "/api/v1/cost-lists/current"): pricing_manage,
+        ("POST", "/api/v1/cost-lists/draft"): pricing_manage,
+        ("GET", "/api/v1/cost-lists/draft"): pricing_manage,
+        ("PUT", "/api/v1/cost-lists/draft/services/{service_id}"): pricing_manage,
+        ("DELETE", "/api/v1/cost-lists/draft"): pricing_manage,
+        ("POST", "/api/v1/cost-lists/draft/publish"): pricing_manage,
+        ("GET", "/api/v1/cost-lists/{version_id}"): pricing_manage,
+        ("GET", "/api/v1/reports/orders"): reports_view,
+        ("GET", "/api/v1/reports/cash"): reports_view,
         ("GET", "/api/v1/settings/order-number-code"): orders_manage,
         ("PUT", "/api/v1/settings/order-number-code"): settings_manage,
         ("GET", "/api/v1/settings/pricing"): pricing_view,

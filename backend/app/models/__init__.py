@@ -8,6 +8,7 @@ Base.metadata. Alembic compares that metadata with the migrations
 from backend.app.models.app_metadata import PROTECTION_TRIGGERS, AppMetadata
 from backend.app.models.audit_log import AUDIT_LOG_TRIGGERS, AuditLog
 from backend.app.models.customer import Customer
+from backend.app.models.cost_list import COST_LIST_TRIGGERS, CostListServiceTerms, CostListVersion, CostRate
 from backend.app.models.document import DOCUMENT_TRIGGERS, Document
 from backend.app.models.employee import Employee
 from backend.app.models.employee_session import EmployeeSession
@@ -50,6 +51,8 @@ PROTECTED_TABLE_TRIGGERS: dict[str, frozenset[str]] = {
     "print_attempts": PRINT_ATTEMPT_TRIGGERS,
     # Phase 9: payments are append-only; corrections happen outside the ledger.
     "payments": PAYMENT_TRIGGERS,
+    # Phase 10: published internal cost lists are immutable.
+    **COST_LIST_TRIGGERS,
 }
 
 __all__ = [
@@ -57,6 +60,9 @@ __all__ = [
     "AppMetadata",
     "AuditLog",
     "Customer",
+    "CostListServiceTerms",
+    "CostListVersion",
+    "CostRate",
     "Document",
     "Employee",
     "EmployeeSession",

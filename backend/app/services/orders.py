@@ -52,6 +52,7 @@ from backend.app.auth.sessions import AuthContext
 from backend.app.db import clock
 from backend.app.db.session import Database
 from backend.app.models.customer import Customer
+from backend.app.models.cost_list import CostListVersion
 from backend.app.models.employee import Employee
 from backend.app.models.order import (
     CANCELLED,
@@ -75,6 +76,7 @@ from backend.app.models.payment import Payment
 from backend.app.models.price_list import PriceListVersion
 from backend.app.models.service import PRINTING
 from backend.app.services import audit, order_numbers, order_pricing
+from backend.app.services import costs as cost_service
 from backend.app.services.order_pricing import LinePricingInput, PricedLine
 
 MAX_ACTIVE_LINES = 100
@@ -702,6 +704,9 @@ def insert_order(
         )
         if priced is not None:
             order_pricing.apply_price(row, priced)
+            cost_service.calculate_snapshot(
+                session, row, priced, order_pricing.inputs_from_json(priced.inputs_json), line.copies
+            )
         session.add(row)
     _refresh_totals(session, order)
     _event(
@@ -843,6 +848,9 @@ def add_line(
         )
         if priced is not None:
             order_pricing.apply_price(row, priced)
+            cost_service.calculate_snapshot(
+                session, row, priced, order_pricing.inputs_from_json(priced.inputs_json), clean.copies
+            )
         session.add(row)
         _refresh_totals(session, order)
         _bump(order)
@@ -953,7 +961,24 @@ def update_line(
             if not unchanged:
                 # Flags only: amounts never go into the order history.
                 details["priced" if not line.is_priced else "price_changed"] = True
+                previous_service_id = line.service_id
+                previous_cost_version_id = line.cost_list_version_id
                 order_pricing.apply_price(line, priced)
+                if previous_service_id != priced.service.id:
+                    cost_service.calculate_snapshot(
+                        session, line, priced, order_pricing.inputs_from_json(priced.inputs_json), target_copies
+                    )
+                elif previous_cost_version_id is not None:
+                    previous_cost_version = session.get(CostListVersion, previous_cost_version_id)
+                    if previous_cost_version is not None:
+                        cost_service.calculate_snapshot(
+                            session,
+                            line,
+                            priced,
+                            order_pricing.inputs_from_json(priced.inputs_json),
+                            target_copies,
+                            version=previous_cost_version,
+                        )
         if not details.get("service_changed"):
             details.pop("service_changed", None)
 

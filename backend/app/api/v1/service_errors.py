@@ -22,6 +22,7 @@ from backend.app.services.documents import records as document_records
 from backend.app.services.documents import storage as document_storage
 from backend.app.services import printing as printing_service
 from backend.app.services import payments as payment_service
+from backend.app.services import reports as report_service
 from backend.app.services.money import MoneyInputError
 from backend.app.services.portal import PortalError
 from backend.app.services.pricing import common as pricing_common
@@ -35,6 +36,9 @@ _PRICING_NOT_FOUND = {
     "price_list": "Price list not found.",
     "draft": "There is no draft price list. Start one first.",
     "current": "No price list has been published yet.",
+    "cost_list": "Cost list not found.",
+    "cost_draft": "There is no draft cost list. Start one first.",
+    "cost_current": "No cost list has been published yet.",
 }
 
 
@@ -141,7 +145,12 @@ def translate_service_errors() -> Iterator[None]:
     except pricing_common.NotPermittedError:
         raise ApiError(403, "You do not have permission to do this.", code="forbidden") from None
     except pricing_common.NotFoundError as error:
-        code = "no_published_price_list" if error.what == "current" else "not_found"
+        code = (
+            "no_published_price_list" if error.what == "current" else
+            "no_published_cost_list" if error.what == "cost_current" else
+            "no_draft_cost_list" if error.what == "cost_draft" else
+            "not_found"
+        )
         raise ApiError(404, _PRICING_NOT_FOUND.get(error.what, "Not found."), code=code) from None
     except pricing_common.PricingRuleError as error:
         raise ApiError(error.status, error.message, code=error.code) from None
@@ -187,3 +196,5 @@ def translate_service_errors() -> Iterator[None]:
     # --- payments and receipts ---
     except payment_service.PaymentError as error:
         raise ApiError(error.status, error.message, code=error.code) from None
+    except report_service.ReportInputError as error:
+        raise ApiError(422, error.message, code="invalid_date_range") from None

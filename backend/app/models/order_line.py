@@ -71,7 +71,19 @@ class OrderLine(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         CheckConstraint("pricing_inputs IS NULL OR json_valid(pricing_inputs)", name="pricing_inputs_is_json"),
         CheckConstraint("price_breakdown IS NULL OR json_valid(price_breakdown)", name="price_breakdown_is_json"),
         CheckConstraint(
+            "(cost_list_version_id IS NULL AND cost_breakdown IS NULL AND cost_subtotal_pesewas IS NULL "
+            "AND costed_at IS NULL) OR "
+            "(cost_list_version_id IS NOT NULL AND cost_breakdown IS NOT NULL AND cost_subtotal_pesewas IS NOT NULL "
+            "AND costed_at IS NOT NULL)",
+            name="cost_fields_together",
+        ),
+        CheckConstraint("cost_breakdown IS NULL OR json_valid(cost_breakdown)", name="cost_breakdown_is_json"),
+        CheckConstraint(
             "subtotal_pesewas IS NULL OR subtotal_pesewas BETWEEN 0 AND 100000000000", name="subtotal_range"
+        ),
+        CheckConstraint(
+            "cost_subtotal_pesewas IS NULL OR cost_subtotal_pesewas BETWEEN 0 AND 100000000000",
+            name="cost_subtotal_range",
         ),
     )
 
@@ -95,6 +107,12 @@ class OrderLine(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     price_breakdown: Mapped[str | None] = mapped_column(Text, nullable=True)
     subtotal_pesewas: Mapped[int | None] = mapped_column(Pesewas, nullable=True)
     priced_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
+    cost_list_version_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUIDType, ForeignKey("cost_list_versions.id", ondelete="RESTRICT"), nullable=True, index=True
+    )
+    cost_breakdown: Mapped[str | None] = mapped_column(Text, nullable=True)
+    cost_subtotal_pesewas: Mapped[int | None] = mapped_column(Pesewas, nullable=True)
+    costed_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
 
     @property
     def is_priced(self) -> bool:
