@@ -40,12 +40,15 @@ from backend.app.core.config import LOOPBACK_HOST, Settings
 from backend.app.core.lifecycle import start_stdin_watchdog
 from backend.app.core.logging_config import setup_logging
 from backend.app.core.security import is_valid_token_format
-from backend.app.db.startup import DatabaseStartupError, prepare_database
+from backend.app.db.backup import BackupError
+from backend.app.db.startup import EXIT_BACKUP_FAILED, EXIT_DATABASE_UNUSABLE, DatabaseStartupError, prepare_database
 from backend.app.main import create_app
 from backend.app.portal.server import PortalServer
+from backend.app.services import audit, backups
 from backend.app.services.documents.checker import CHECK_FILE_FLAG
 from backend.app.services.documents.preparation import PreparationWorker
 from backend.app.services.documents.storage import clean_incoming, clean_work
+from sqlalchemy.exc import SQLAlchemyError
 
 HANDSHAKE_PREFIX = "PRINTFLOW_READY"
 GRACEFUL_SHUTDOWN_SECONDS = 5
@@ -79,6 +82,27 @@ def _fail(message: str, code: int) -> int:
     sys.stderr.write(f"PrintFlow backend: {message}\n")
     sys.stderr.flush()
     return code
+
+
+def stage_restore_cli(args: list[str]) -> int:
+    if len(args) != 1:
+        return _fail("recovery requires exactly one backup identifier", EXIT_CONFIG)
+    try:
+        settings = Settings.from_env()
+    except ValidationError as exc:
+        return _fail(f"invalid recovery configuration: {exc}", EXIT_CONFIG)
+
+    try:
+        stage = backups.stage_restore(
+            settings.backup_dir,
+            backup_id=args[0],
+            actor_employee_id=None,
+        )
+    except (BackupError, OSError) as error:
+        return _fail(f"could not verify and stage the selected backup: {error}", EXIT_DATABASE_UNUSABLE)
+    sys.stdout.write(json.dumps({"restore_id": stage.restore_id}) + "\n")
+    sys.stdout.flush()
+    return EXIT_OK
 
 
 def bind_loopback_socket() -> socket.socket:
@@ -128,6 +152,28 @@ def main() -> int:
         logger.exception("Database startup failed unexpectedly")
         return EXIT_UNEXPECTED
     database = ready.database
+
+    try:
+        backups.record_restore_completions(database, settings.backup_dir)
+        daily_backup = backups.create_daily_backup_if_due(
+            database.path,
+            settings.backup_dir,
+            app_version=__version__,
+        )
+        if daily_backup is not None:
+            with database.transaction() as session:
+                audit.record(
+                    session,
+                    action="backup.created",
+                    outcome="success",
+                    target_type="backup",
+                    target_id=daily_backup.sha256,
+                    details={"kind": "daily"},
+                )
+    except (BackupError, OSError, SQLAlchemyError) as error:
+        logger.exception("Required daily backup or restore audit step failed")
+        database.close()
+        return _fail(f"daily backup or restore completion could not be recorded: {error}", EXIT_BACKUP_FAILED)
 
     # Uploads that were still arriving when PrintFlow last stopped.
     try:
@@ -187,6 +233,12 @@ def main() -> int:
 
 
 if __name__ == "__main__":
+    if len(sys.argv) > 1 and sys.argv[1] == "--stage-restore":
+        sys.exit(stage_restore_cli(sys.argv[2:]))
+    if len(sys.argv) > 1 and sys.argv[1] == "--recover-owner":
+        from backend.app.tools.recover_owner import main as recover_owner
+
+        sys.exit(recover_owner(sys.argv[2:]))
     if len(sys.argv) > 1 and sys.argv[1] == CHECK_FILE_FLAG:
         # The packaged app checks uploaded files by starting itself again in
         # this mode (backend/app/services/documents/isolation.py). In

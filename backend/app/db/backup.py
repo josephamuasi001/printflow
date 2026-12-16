@@ -31,12 +31,14 @@ import sqlite3
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Literal
 
 from backend.app.db.engine import BUSY_TIMEOUT_MS
 
 logger = logging.getLogger(__name__)
 
 PRE_MIGRATION_DIR_NAME = "pre-migration"
+BackupKind = Literal["pre-migration", "manual", "daily", "before-restore"]
 # Free space required: two copies' worth (backup + room for migration growth).
 SPACE_MARGIN_BYTES = 50 * 1024 * 1024
 
@@ -51,6 +53,7 @@ class BackupResult:
     manifest_path: Path
     sha256: str
     table_counts: dict[str, int]
+    created_at: datetime
 
 
 def _quote(identifier: str) -> str:
@@ -146,8 +149,9 @@ def create_verified_backup(
     from_revision: str | None,
     to_revision: str,
     app_version: str,
+    kind: BackupKind = "pre-migration",
 ) -> BackupResult:
-    target_dir = backup_dir / PRE_MIGRATION_DIR_NAME
+    target_dir = backup_dir / (PRE_MIGRATION_DIR_NAME if kind == "pre-migration" else kind)
     target_dir.mkdir(parents=True, exist_ok=True)
     _check_free_space(database_path, target_dir)
 
@@ -185,9 +189,10 @@ def create_verified_backup(
         _remove_quietly(partial_path)
         raise BackupError(f"Backup failed: {error}") from error
 
+    created_at = datetime.now(UTC)
     manifest = {
-        "kind": "pre-migration",
-        "created_at": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
+        "kind": kind,
+        "created_at": created_at.isoformat().replace("+00:00", "Z"),
         "app_version": app_version,
         "sqlite_version": sqlite3.sqlite_version,
         "source_database": str(database_path),
@@ -206,4 +211,4 @@ def create_verified_backup(
     # Only a prefix: a full 64-character checksum looks like a session token
     # and is redacted by the log filter. The full value is in the manifest.
     logger.info("Verified pre-migration backup written: %s (sha256 %s..., full value in manifest)", final_path, checksum[:12])
-    return BackupResult(final_path, manifest_path, checksum, expected_counts)
+    return BackupResult(final_path, manifest_path, checksum, expected_counts, created_at)
