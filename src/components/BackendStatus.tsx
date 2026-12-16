@@ -3,9 +3,10 @@ import type { ConnectionState } from "../hooks/useBackendConnection";
 interface Props {
   state: ConnectionState;
   onRetry: () => void;
+  onRecover: () => void;
 }
 
-export function BackendStatus({ state, onRetry }: Props) {
+export function BackendStatus({ state, onRetry, onRecover }: Props) {
   switch (state.phase) {
     case "starting":
       return (
@@ -45,6 +46,9 @@ export function BackendStatus({ state, onRetry }: Props) {
             )}
             <button type="button" className="button" onClick={onRetry}>
               Retry
+            </button>
+            <button type="button" className="button button--secondary" onClick={onRecover}>
+              Restore from local backup…
             </button>
           </div>
         </section>

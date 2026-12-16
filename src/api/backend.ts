@@ -21,6 +21,16 @@ export type BackendInfo = BackendStatus & {
   logDir: string;
 };
 
+export interface RecoveryBackup {
+  id: string | null;
+  name: string;
+  kind: string;
+  createdAt: string | null;
+  sizeBytes: number;
+  restorable: boolean;
+  issue: string | null;
+}
+
 const STATUS_EVENT = "backend-status";
 
 export function getBackendInfo(): Promise<BackendInfo> {
@@ -30,6 +40,20 @@ export function getBackendInfo(): Promise<BackendInfo> {
 /** Stop the backend (if running) and start a fresh one. */
 export function restartBackend(): Promise<void> {
   return invoke<void>("restart_backend");
+}
+
+/** Replace the live database with a backup staged by the authenticated API. */
+export function restoreFromBackup(restoreId: string): Promise<void> {
+  return invoke<void>("restore_from_backup", { restoreId });
+}
+
+export function listRecoveryBackups(): Promise<RecoveryBackup[]> {
+  return invoke<RecoveryBackup[]>("list_recovery_backups");
+}
+
+/** Restore from the local recovery screen without a database session. */
+export function recoverFromBackup(backupId: string): Promise<void> {
+  return invoke<void>("recover_from_backup", { backupId });
 }
 
 export function onBackendStatusChange(

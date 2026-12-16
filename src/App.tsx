@@ -1,5 +1,7 @@
 import "./App.css";
 
+import { useState } from "react";
+
 import { useAuth, type Auth } from "./auth/useAuth";
 import { useIdleLock } from "./auth/useIdleLock";
 import { BackendStatus } from "./components/BackendStatus";
@@ -11,6 +13,7 @@ import { LoginScreen } from "./screens/LoginScreen";
 import { RecoverScreen } from "./screens/RecoverScreen";
 import { RecoveryCodeScreen } from "./screens/RecoveryCodeScreen";
 import { SetupScreen } from "./screens/SetupScreen";
+import { StartupRecoveryScreen } from "./screens/StartupRecoveryScreen";
 
 /** Every screen except the signed-in dashboard. */
 function SignInScreen({ auth }: { auth: Auth }) {
@@ -54,6 +57,7 @@ function SignInScreen({ auth }: { auth: Auth }) {
 
 function App() {
   const { state, retry } = useBackendConnection();
+  const [recoveryMode, setRecoveryMode] = useState(false);
   const connected = state.phase === "connected";
   const auth = useAuth(connected);
   const { secondsLeft, stayActive } = useIdleLock({
@@ -85,7 +89,17 @@ function App() {
       <header className="app__header">
         <h1>PrintFlow</h1>
       </header>
-      {connected ? <SignInScreen auth={auth} /> : <BackendStatus state={state} onRetry={retry} />}
+      {connected ? (
+        <SignInScreen auth={auth} />
+      ) : state.phase === "failed" && recoveryMode ? (
+        <StartupRecoveryScreen
+          reason={state.reason}
+          onRetry={retry}
+          onBack={() => setRecoveryMode(false)}
+        />
+      ) : (
+        <BackendStatus state={state} onRetry={retry} onRecover={() => setRecoveryMode(true)} />
+      )}
       {idleWarning}
       {connected && <footer className="app__footer">{versionLabel}</footer>}
     </main>
