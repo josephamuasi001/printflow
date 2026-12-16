@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
+    "build:backend": ".venv\\Scripts\\python.exe -m PyInstaller --noconfirm --clean --distpath backend\\dist --workpath backend\\build backend\\printflow-backend.spec",
     "preview": "vite preview",
     "tauri": "tauri"
   },

@@ -39,6 +39,7 @@ __pycache__/
 build/
 dist/
 *.spec
+!backend/printflow-backend.spec
 *.egg-info/
 
 # --- Tauri / Rust ---
