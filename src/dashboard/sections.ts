@@ -72,8 +72,8 @@ export const SECTIONS: readonly Section[] = [
   { id: "print-queue", label: "Print queue", icon: Printer, permission: "printing.run", group: "work", summary: "Prepared documents and their Windows print attempts.", ready: true },
   { id: "reports", label: "Reports", icon: ChartColumn, permission: "reports.view", group: "admin", summary: "Order profit and payment activity.", ready: true },
   { id: "employees", label: "Employees", icon: UserCog, permission: "employees.manage", group: "admin", summary: "Accounts, roles and passwords for staff.", ready: true },
-  { id: "audit", label: "Audit log", icon: ScrollText, permission: "audit.view", group: "admin", summary: "A permanent record of important actions.", ready: false },
-  { id: "backups", label: "Backups", icon: DatabaseBackup, permission: "backups.manage", group: "admin", summary: "Copies of the PrintFlow data.", ready: false },
+  { id: "audit", label: "Audit log", icon: ScrollText, permission: "audit.view", group: "admin", summary: "A permanent record of important actions.", ready: true },
+  { id: "backups", label: "Backups", icon: DatabaseBackup, permission: "backups.manage", group: "admin", summary: "Create and restore verified local database copies.", ready: true },
   { id: "settings", label: "Settings", icon: Settings, permission: "settings.manage", group: "admin", summary: "Shop details and preferences.", ready: false },
   { id: "account", label: "My account", icon: CircleUser, permission: null, group: "personal", summary: "Your details, session and password.", ready: true },
 ];

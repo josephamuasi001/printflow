@@ -14,6 +14,8 @@ import { PortalPage } from "../screens/dashboard/portal/PortalPage";
 import { ReportsPage } from "../screens/dashboard/reports/ReportsPage";
 import { PricingPage } from "../screens/dashboard/pricing/PricingPage";
 import { PrintQueuePage } from "../screens/dashboard/documents/PrintQueuePage";
+import { AuditPage } from "../screens/dashboard/AuditPage";
+import { BackupsPage } from "../screens/dashboard/BackupsPage";
 import { canSee, GROUP_LABELS, sectionById, visibleSections, type SectionGroup, type SectionId } from "./sections";
 
 interface Props {
@@ -119,6 +121,10 @@ export function DashboardLayout({ employee, session, versionLabel, refreshMe, on
         return <EmployeesPage currentEmployee={employee} refreshMe={refreshMe} />;
       case "reports":
         return <ReportsPage refreshMe={refreshMe} />;
+      case "audit":
+        return <AuditPage refreshMe={refreshMe} />;
+      case "backups":
+        return <BackupsPage refreshMe={refreshMe} />;
       case "account":
         return <MyAccountPage employee={employee} session={session} refreshMe={refreshMe} />;
       default:
