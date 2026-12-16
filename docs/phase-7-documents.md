@@ -480,7 +480,9 @@ must be checked by hand (see the checklist below).
   download handling; if they do not appear in the Downloads folder, a save
   dialog (a Tauri plugin, a new dependency) is the fallback, to be
   approved first.
-- The page files must be included when the app is packaged (Phase 11).
+- The customer portal pages are included in the frontend build that Tauri
+  packages. The backend document checker is included in the Phase 11
+  PyInstaller sidecar.
 - The sidebar's "Documents" section stays a placeholder until printing
   (Phase 8): documents live on their orders.
 - **PowerPoint 97-2003 macros** are stored inside the main stream and are
@@ -498,7 +500,6 @@ must be checked by hand (see the checklist below).
   start.
 - The checking process has a time limit but no memory limit. Images are
   capped by size before decoding.
-- The packaged app (Phase 11) starts the checker as
-  `printflow-backend.exe --check-file …`. A PyInstaller one-file build
-  starts a second process, so the kill-on-timeout behaviour must be
-  rechecked then.
+- The packaged app starts the checker as `printflow-backend.exe --check-file …`.
+  The PyInstaller one-file startup and process timeout should be verified on
+  the installed app before shop use.

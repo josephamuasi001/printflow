@@ -198,8 +198,9 @@ of the database file, so the command grants nothing new. It only makes the
 recovery safe, with proper hashing, session revocation and an audit entry.
 Protect the Windows account with its own password.
 
-> Packaging (Phase 11): the installed app has no Python. This command must
-> then be exposed through the packaged backend executable.
+The Windows package includes the backend executable. Run
+`printflow-backend.exe --recover-owner` from the app's resource folder to use
+this command without installing Python.
 
 ## 7. Employee management (Owner/Admin)
 
@@ -272,10 +273,13 @@ they are missing.
 >
 > Protecting against that requires controlling access to the PC and to the
 > Windows account (Windows file permissions on
-> `%LOCALAPPDATA%\com.printflow.app`), and keeping offline backups (Phase 11).
+> `%LOCALAPPDATA%\com.printflow.app`), and keeping offline backup copies.
 
-There is no screen for the audit log yet. The **Audit log** section is a
-placeholder until its phase.
+The **Audit log** section provides Owner/Admin-only, paginated history with
+action, outcome, and UTC date filters. A local restore from the startup
+recovery screen is available when the database cannot authenticate staff;
+this is protected by access to the Windows account rather than employee
+permissions.
 
 ## 9. The app (React)
 
@@ -341,8 +345,9 @@ dependency and needs approval.
 ## 12. Known limitations and later work
 
 - **Audit log protection:** append-only protection is not absolute (section 8).
-- **Owner recovery command:** must be exposed through the packaged executable
-  in Phase 11.
+- **Owner recovery command:** available through the packaged
+  `printflow-backend.exe --recover-owner` command; access is controlled by
+  Windows account permissions.
 - **Password reset by staff:** a forgotten password is reset by an admin.
   There is no self-service reset, by design: offline, single PC.
 - **Open business questions** for later phases:

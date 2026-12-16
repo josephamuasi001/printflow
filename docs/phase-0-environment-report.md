@@ -52,10 +52,9 @@ All test scripts and build output were kept **outside the repository** (in a tem
 
 ## 4. Issues and observations (none blocking)
 
-1. **PyMuPDF 2.2 brings in large extra dependencies.** Installing `pymupdf` also installs `pymupdf4llm`, `pymupdf-layout`, `onnxruntime` (~52 MB), `numpy` (~31 MB), `networkx` (~16 MB) and others. The whole venv is about 295 MB. PrintFlow probably needs only basic PDF reading (page counts, page sizes). These extras could make the bundled sidecar `.exe` much larger.
-   *Recommendation:* during the packaging phase, check whether they can be excluded (e.g. PyInstaller `--exclude-module`) or whether a lighter PyMuPDF install is available. Decide **before** packaging, not now.
+1. **PyMuPDF packaging:** Phase 11 builds with the PyInstaller PyMuPDF hook and does not collect optional package extras. The pinned project environment is installed with `pip --no-deps`; the packaged build succeeded without NumPy or ONNX Runtime.
 2. **The `fitz` import name is deprecated.** `import fitz` prints a `FutureWarning`. Application code should use `import pymupdf`.
-3. **The venv `python.exe` is a launcher.** On Windows it starts the real interpreter as a child process, so the process ID you launch is not the server's process ID. This matters later when Tauri starts and stops the FastAPI sidecar: the stop logic must end the whole process tree.
+3. **The venv `python.exe` is a launcher.** On Windows it starts the real interpreter as a child process, so the process ID you launch is not the server's process ID. Tauri uses a Windows Job Object to stop the backend's complete process tree.
 4. **`link.exe` is not on the normal PATH.** This is expected. Rust finds the MSVC linker by itself, so no Developer Command Prompt is needed.
 
 ## 5. Go / No-Go

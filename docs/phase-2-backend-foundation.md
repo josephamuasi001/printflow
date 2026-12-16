@@ -146,9 +146,9 @@ Ctrl+Z then Enter (end of input), or Ctrl+C.
 
 ## 8. Known limitations
 
-- The packaged app expects `printflow-backend.exe` next to `PrintFlow.exe`.
-  That is built in Phase 11, so a release build currently shows "Backend
-  unavailable".
+- A release build bundles `printflow-backend.exe` as a Tauri application
+  resource. `npm run tauri build` builds the Python-free Windows package;
+  runtime does not require the project virtual environment.
 - The Rust process-management code is Windows-only, which matches the Version 1
   scope.
 - Interactive API docs (`/docs`) are disabled. They load from a CDN (not

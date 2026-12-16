@@ -223,8 +223,8 @@ on an existing database.
    - app and SQLite versions.
 
 Any failure deletes the `.partial` file and stops startup with exit 5; no
-migration runs. Backups are never deleted automatically (retention policy:
-Phase 11).
+migration runs. Backups are never deleted automatically. The shop must monitor
+disk usage and keep external copies of important backups.
 
 ## 7. WAL handling
 
@@ -264,10 +264,18 @@ written **once**, on first initialisation, with
 | Database deleted | A fresh database gets a **new** ID, which is correct: a new installation |
 | Two PCs running copies of one database | Not supported in Version 1. Version 2 sync will need a "restore as a separate installation" option that issues a new ID |
 
-## 9. Recovery procedure (manual until Phase 11)
+## 9. Recovery procedure
 
 Use this when PrintFlow reports that **the database could not be opened
 safely** (exit 6), or after deliberate damage to the database.
+
+If the backend is unavailable, the startup screen offers **Restore from local
+backup**. This mode verifies a selected backup, preserves the current database
+files in quarantine, and restarts the backend. It cannot authenticate an
+employee while the database is unavailable; anyone with access to the Windows
+account can use local recovery.
+
+If the recovery screen cannot run, use the manual steps below.
 
 A failed **migration** (exit 4) does **not** need this: it was rolled back and
 the database is unchanged. Install a fixed PrintFlow version, or the previous
@@ -280,8 +288,9 @@ one, and start again.
    `printflow.db-wal` and `printflow.db-shm` into it.
    - Never delete them: the `-wal` file may hold committed data, and they may
      be needed for later analysis.
-4. Choose a backup in `backups\pre-migration\`, usually the newest, and open
-   its `.json` manifest.
+4. Choose a backup under `backups\daily\`, `backups\manual\`,
+   `backups\pre-migration\`, or `backups\before-restore\`, and open its `.json`
+   manifest.
 5. Check the backup's checksum matches the manifest:
    ```powershell
    (Get-FileHash .\printflow-....db -Algorithm SHA256).Hash.ToLower()
@@ -295,8 +304,9 @@ one, and start again.
    - The installation ID is the backup's, which is the same installation.
 
 **Data loss:** anything recorded after the backup was taken is not in the
-backup. Phase 11 will add scheduled backups, a restore screen that automates
-these steps, and offline/external-drive copies.
+backup. PrintFlow creates a daily backup on the first start of each UTC day
+and provides manual backups and an in-app restore flow. Copy important backups
+to an external drive; local backups do not protect against disk loss.
 
 ## 10. Draft data model for Version 1 (for review: not created yet)
 
