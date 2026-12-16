@@ -22,6 +22,7 @@ mod job;
 mod token;
 
 use std::collections::VecDeque;
+use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, ExitStatus, Stdio};
@@ -40,6 +41,8 @@ use job::Job;
 pub const STATUS_EVENT: &str = "backend-status";
 
 const HANDSHAKE_PREFIX: &str = "PRINTFLOW_READY ";
+#[cfg(any(not(debug_assertions), test))]
+const BUNDLED_BACKEND_FILENAME: &str = "printflow-backend.exe";
 /// The backend prepares the database (integrity check, verified backup,
 /// migrations) before its handshake, and a packaged one-file exe also unpacks
 /// itself on first start. Both can take a while on a large database.
@@ -70,6 +73,18 @@ pub struct BackendInfo {
     status: BackendStatus,
     token: Option<String>,
     log_dir: PathBuf,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RecoveryBackup {
+    id: Option<String>,
+    name: String,
+    kind: String,
+    created_at: Option<String>,
+    size_bytes: u64,
+    restorable: bool,
+    issue: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -141,6 +156,7 @@ struct Inner {
 pub struct BackendManager {
     app: AppHandle,
     data_dir: PathBuf,
+    resource_dir: PathBuf,
     inner: Mutex<Inner>,
 }
 
@@ -150,10 +166,11 @@ fn lock(mutex: &Mutex<Inner>) -> MutexGuard<'_, Inner> {
 }
 
 impl BackendManager {
-    pub fn new(app: AppHandle, data_dir: PathBuf) -> Self {
+    pub fn new(app: AppHandle, data_dir: PathBuf, resource_dir: PathBuf) -> Self {
         Self {
             app,
             data_dir,
+            resource_dir,
             inner: Mutex::new(Inner { status: BackendStatus::Stopped, generation: 0, running: None }),
         }
     }
@@ -169,6 +186,105 @@ impl BackendManager {
             _ => None,
         };
         BackendInfo { status: inner.status.clone(), token, log_dir: self.log_dir() }
+    }
+
+    pub fn recovery_backups(&self) -> Result<Vec<RecoveryBackup>, String> {
+        let mut backups = Vec::new();
+        for kind in ["daily", "manual", "pre-migration", "before-restore"] {
+            let directory = self.data_dir.join("backups").join(kind);
+            let entries = match fs::read_dir(&directory) {
+                Ok(entries) => entries,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(error) => return Err(format!("Could not list local backups: {error}")),
+            };
+            for entry in entries {
+                let entry = entry.map_err(|error| format!("Could not read the backup list: {error}"))?;
+                let path = entry.path();
+                if path.extension().and_then(|extension| extension.to_str()) != Some("db")
+                    || !entry
+                        .file_type()
+                        .map_err(|error| format!("Could not inspect a backup file: {error}"))?
+                        .is_file()
+                {
+                    continue;
+                }
+
+                let name = entry.file_name().to_string_lossy().into_owned();
+                let size_bytes = entry
+                    .metadata()
+                    .map_err(|error| format!("Could not inspect backup {name}: {error}"))?
+                    .len();
+                let manifest_path = path.with_extension("json");
+                let manifest_result = fs::read_to_string(&manifest_path)
+                    .map_err(|error| error.to_string())
+                    .and_then(|contents| {
+                        serde_json::from_str::<serde_json::Value>(&contents).map_err(|error| error.to_string())
+                    });
+                let manifest = manifest_result.ok();
+                let id = manifest
+                    .as_ref()
+                    .and_then(|value| value.get("sha256"))
+                    .and_then(serde_json::Value::as_str)
+                    .map(str::to_string);
+                let created_at = manifest
+                    .as_ref()
+                    .and_then(|value| value.get("created_at"))
+                    .and_then(serde_json::Value::as_str)
+                    .map(str::to_string);
+                let valid = manifest.as_ref().is_some_and(|value| {
+                    value.get("file").and_then(serde_json::Value::as_str) == Some(name.as_str())
+                        && value.get("kind").and_then(serde_json::Value::as_str) == Some(kind)
+                        && id.as_deref().is_some_and(valid_checksum)
+                        && created_at.is_some()
+                });
+                backups.push(RecoveryBackup {
+                    id: if valid { id } else { None },
+                    name,
+                    kind: kind.to_string(),
+                    created_at,
+                    size_bytes,
+                    restorable: valid,
+                    issue: if valid {
+                        None
+                    } else {
+                        Some("Backup metadata is missing or invalid; it cannot be restored.".into())
+                    },
+                });
+            }
+        }
+        backups.sort_by(|left, right| right.created_at.cmp(&left.created_at));
+        Ok(backups)
+    }
+
+    /// Validate and stage a local backup without a database session, then
+    /// restart the backend against the restored database.
+    pub fn recover_from_backup(self: &Arc<Self>, backup_id: &str) -> Result<(), String> {
+        if !valid_checksum(backup_id) {
+            return Err("Invalid backup identifier.".into());
+        }
+        let mut command = recovery_helper_command(&self.resource_dir, backup_id)?;
+        let output = command
+            .env("PRINTFLOW_DATA_DIR", &self.data_dir)
+            .env("PRINTFLOW_ENV", "production")
+            .env("PYTHONIOENCODING", "utf-8")
+            .stdin(Stdio::null())
+            .output()
+            .map_err(|error| format!("Could not start the local recovery helper: {error}"))?;
+        if !output.status.success() {
+            let reason = String::from_utf8_lossy(&output.stderr).trim().to_string();
+            return Err(if reason.is_empty() {
+                format!("The recovery helper failed ({})", output.status)
+            } else {
+                reason
+            });
+        }
+        let response: serde_json::Value = serde_json::from_slice(&output.stdout)
+            .map_err(|error| format!("The recovery helper returned an invalid response: {error}"))?;
+        let restore_id = response
+            .get("restore_id")
+            .and_then(serde_json::Value::as_str)
+            .ok_or("The recovery helper did not return a restore request.")?;
+        self.restore_from_staged_backup(restore_id)
     }
 
     fn set_status(&self, inner: &mut Inner, status: BackendStatus) {
@@ -215,11 +331,26 @@ impl BackendManager {
         }
     }
 
+    /// Replace the live database with a backend-verified, one-use staged
+    /// backup. The old database files are preserved in a quarantine folder.
+    pub fn restore_from_staged_backup(self: &Arc<Self>, restore_id: &str) -> Result<(), String> {
+        self.shutdown();
+        if let Err(error) = install_staged_database(&self.data_dir, restore_id) {
+            if self.data_dir.join("data").join("printflow.db").is_file() {
+                self.launch();
+            }
+            return Err(error);
+        }
+        desktop_log::info(&format!("Database restore {restore_id} applied; old files preserved in quarantine"));
+        self.launch();
+        Ok(())
+    }
+
     fn start_process(self: &Arc<Self>, generation: u64) -> Result<(), StartError> {
         desktop_log::info("Starting backend");
         let token = token::generate().map_err(|e| format!("Could not generate the API token: {e}"))?;
 
-        let mut command = backend_command()?;
+        let mut command = backend_command(&self.resource_dir)?;
         command
             .env("PRINTFLOW_DATA_DIR", &self.data_dir)
             .env("PRINTFLOW_ENV", if cfg!(debug_assertions) { "development" } else { "production" })
@@ -362,12 +493,23 @@ impl BackendManager {
     }
 }
 
-/// Command that runs the backend.
-///
-/// Development: the project's virtual environment runs `python -m backend.app`.
-/// Packaged app: the PyInstaller sidecar next to PrintFlow.exe (Phase 11).
+/// Packaged builds use the backend included in Tauri's resource directory.
+#[cfg(not(debug_assertions))]
+fn backend_command(resource_dir: &Path) -> Result<Command, String> {
+    let backend = resource_dir.join(BUNDLED_BACKEND_FILENAME);
+    if !backend.is_file() {
+        return Err(format!(
+            "The bundled backend is missing at {}. Reinstall PrintFlow or contact support.",
+            backend.display()
+        ));
+    }
+    let mut command = Command::new(backend);
+    command.current_dir(resource_dir);
+    Ok(command)
+}
+
 #[cfg(debug_assertions)]
-fn backend_command() -> Result<Command, String> {
+fn backend_command(_resource_dir: &Path) -> Result<Command, String> {
     let project_root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .ok_or("could not determine the project folder")?;
@@ -383,16 +525,131 @@ fn backend_command() -> Result<Command, String> {
     Ok(command)
 }
 
+fn valid_restore_id(value: &str) -> bool {
+    value.len() == 36
+        && value.bytes().enumerate().all(|(index, byte)| {
+            if [8, 13, 18, 23].contains(&index) {
+                byte == b'-'
+            } else {
+                byte.is_ascii_hexdigit()
+            }
+        })
+}
+
+fn valid_checksum(value: &str) -> bool {
+    value.len() == 64 && value.bytes().all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
+}
+
+fn install_staged_database(data_dir: &Path, restore_id: &str) -> Result<(), String> {
+    if !valid_restore_id(restore_id) {
+        return Err("Invalid restore request.".into());
+    }
+
+    let staging_dir = data_dir.join("backups").join("restore-staging");
+    let staged_database = staging_dir.join(format!("{restore_id}.db"));
+    let requested_marker = staging_dir.join(format!("{restore_id}.json"));
+    let applied_marker = staging_dir.join(format!("{restore_id}.applied.json"));
+    if !staged_database.is_file() || !requested_marker.is_file() || applied_marker.exists() {
+        return Err("The verified restore request is missing or has already been used.".into());
+    }
+
+    let marker_text = fs::read_to_string(&requested_marker)
+        .map_err(|error| format!("Could not read the restore request: {error}"))?;
+    let marker: serde_json::Value =
+        serde_json::from_str(&marker_text).map_err(|error| format!("Invalid restore request: {error}"))?;
+    if marker.get("restore_id").and_then(serde_json::Value::as_str) != Some(restore_id)
+        || marker
+            .get("backup_id")
+            .and_then(serde_json::Value::as_str)
+            .is_none_or(|value| !valid_checksum(value))
+    {
+        return Err("The restore request failed its identity check.".into());
+    }
+
+    let database_dir = data_dir.join("data");
+    let database_path = database_dir.join("printflow.db");
+    let quarantine_dir = data_dir.join("quarantine").join(format!("restore-{restore_id}"));
+    fs::create_dir_all(&database_dir).map_err(|error| format!("Could not open the data folder: {error}"))?;
+    fs::create_dir_all(&quarantine_dir)
+        .map_err(|error| format!("Could not create the restore quarantine folder: {error}"))?;
+
+    let mut moved_files = Vec::new();
+    for suffix in ["", "-wal", "-shm", "-journal"] {
+        let source = PathBuf::from(format!("{}{suffix}", database_path.display()));
+        if source.exists() {
+            let Some(file_name) = source.file_name() else {
+                rollback_restore(&moved_files)?;
+                return Err("Could not determine a database file name.".into());
+            };
+            let destination = quarantine_dir.join(file_name);
+            if let Err(error) = fs::rename(&source, &destination) {
+                rollback_restore(&moved_files)?;
+                return Err(format!("Could not preserve the current database before restore: {error}"));
+            }
+            moved_files.push((source, destination));
+        }
+    }
+
+    if let Err(error) = fs::rename(&staged_database, &database_path) {
+        rollback_restore(&moved_files)?;
+        return Err(format!("Could not install the verified backup: {error}"));
+    }
+    if let Err(error) = fs::rename(&requested_marker, &applied_marker) {
+        let move_back_error = fs::rename(&database_path, &staged_database).err();
+        rollback_restore(&moved_files)?;
+        if let Some(move_back_error) = move_back_error {
+            return Err(format!(
+                "The verified backup was installed, but its request could not be marked: {error}; the backup remains active ({move_back_error})."
+            ));
+        }
+        return Err(format!("Could not mark the restore request as applied: {error}"));
+    }
+    Ok(())
+}
+
+fn rollback_restore(files: &[(PathBuf, PathBuf)]) -> Result<(), String> {
+    let mut failures = Vec::new();
+    for (original, quarantined) in files.iter().rev() {
+        if let Err(error) = fs::rename(quarantined, original) {
+            desktop_log::error(&format!(
+                "Could not roll back database restore file {} from {}: {error}",
+                original.display(),
+                quarantined.display()
+            ));
+            failures.push(format!("{}: {error}", original.display()));
+        }
+    }
+    if failures.is_empty() {
+        Ok(())
+    } else {
+        Err(format!("Restore rollback was incomplete; files are preserved in quarantine ({})", failures.join("; ")))
+    }
+}
+
+#[cfg(debug_assertions)]
+fn recovery_helper_command(_resource_dir: &Path, backup_id: &str) -> Result<Command, String> {
+    let project_root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .ok_or("could not determine the project folder")?;
+    let python = project_root.join(".venv").join("Scripts").join("python.exe");
+    if !python.is_file() {
+        return Err(format!("Python virtual environment not found at {}", python.display()));
+    }
+    let mut command = Command::new(python);
+    command
+        .args(["-m", "backend.app", "--stage-restore", backup_id])
+        .current_dir(project_root);
+    Ok(command)
+}
+
 #[cfg(not(debug_assertions))]
-fn backend_command() -> Result<Command, String> {
-    let exe = std::env::current_exe().map_err(|e| format!("could not locate PrintFlow.exe: {e}"))?;
-    let dir = exe.parent().ok_or("could not determine the installation folder")?;
-    let backend = dir.join("printflow-backend.exe");
+fn recovery_helper_command(resource_dir: &Path, backup_id: &str) -> Result<Command, String> {
+    let backend = resource_dir.join(BUNDLED_BACKEND_FILENAME);
     if !backend.is_file() {
-        return Err("The bundled backend (printflow-backend.exe) is missing. Packaging is added in Phase 11.".into());
+        return Err(format!("The bundled recovery helper is missing at {}", backend.display()));
     }
     let mut command = Command::new(backend);
-    command.current_dir(dir);
+    command.args(["--stage-restore", backup_id]).current_dir(resource_dir);
     Ok(command)
 }
 
@@ -519,6 +776,32 @@ pub fn restart_backend(manager: State<'_, Arc<BackendManager>>) {
     manager.launch();
 }
 
+/// Apply a restore request that the authenticated backend staged and verified.
+#[tauri::command]
+pub fn restore_from_backup(
+    restore_id: String,
+    manager: State<'_, Arc<BackendManager>>,
+) -> Result<(), String> {
+    manager.restore_from_staged_backup(&restore_id)
+}
+
+/// List local backup manifests while the database backend is unavailable.
+#[tauri::command]
+pub fn list_recovery_backups(
+    manager: State<'_, Arc<BackendManager>>,
+) -> Result<Vec<RecoveryBackup>, String> {
+    manager.recovery_backups()
+}
+
+/// Restore a verified local backup from the backend-failure screen.
+#[tauri::command]
+pub fn recover_from_backup(
+    backup_id: String,
+    manager: State<'_, Arc<BackendManager>>,
+) -> Result<(), String> {
+    manager.recover_from_backup(&backup_id)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -559,5 +842,59 @@ mod tests {
         assert_eq!(ready, serde_json::json!({"state": "ready", "port": 5000}));
         let failed = serde_json::to_value(BackendStatus::Failed { reason: "x".into() }).unwrap();
         assert_eq!(failed, serde_json::json!({"state": "failed", "reason": "x"}));
+    }
+
+    #[test]
+    fn tauri_config_maps_packaged_backend_to_resource_root() {
+        let config_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tauri.conf.json");
+        let config: serde_json::Value = serde_json::from_slice(&fs::read(config_path).unwrap()).unwrap();
+        let resource = config
+            .get("bundle")
+            .and_then(serde_json::Value::as_object)
+            .and_then(|bundle| bundle.get("resources"))
+            .and_then(serde_json::Value::as_object)
+            .and_then(|resources| resources.get("../backend/dist/printflow-backend.exe"))
+            .and_then(serde_json::Value::as_str);
+        assert_eq!(resource, Some(BUNDLED_BACKEND_FILENAME));
+    }
+
+    #[test]
+    fn recovery_identifiers_are_path_safe() {
+        assert!(valid_restore_id("123e4567-e89b-12d3-a456-426614174000"));
+        assert!(!valid_restore_id("..\\printflow.db"));
+        assert!(valid_checksum(&"a".repeat(64)));
+        assert!(!valid_checksum(&"A".repeat(64)));
+    }
+
+    #[test]
+    fn restore_swap_quarantines_previous_database_and_consumes_request() {
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("printflow-restore-{}-{unique}", std::process::id()));
+        let restore_id = "123e4567-e89b-12d3-a456-426614174000";
+        let staging = root.join("backups").join("restore-staging");
+        let database_dir = root.join("data");
+        fs::create_dir_all(&staging).unwrap();
+        fs::create_dir_all(&database_dir).unwrap();
+        fs::write(database_dir.join("printflow.db"), b"previous").unwrap();
+        fs::write(staging.join(format!("{restore_id}.db")), b"restored").unwrap();
+        fs::write(
+            staging.join(format!("{restore_id}.json")),
+            serde_json::json!({"restore_id": restore_id, "backup_id": "a".repeat(64)}).to_string(),
+        )
+        .unwrap();
+
+        install_staged_database(&root, restore_id).unwrap();
+
+        assert_eq!(fs::read(database_dir.join("printflow.db")).unwrap(), b"restored");
+        assert_eq!(
+            fs::read(root.join("quarantine").join(format!("restore-{restore_id}")).join("printflow.db")).unwrap(),
+            b"previous"
+        );
+        assert!(staging.join(format!("{restore_id}.applied.json")).is_file());
+        assert!(!staging.join(format!("{restore_id}.json")).exists());
+        fs::remove_dir_all(root).unwrap();
     }
 }
