@@ -62,8 +62,8 @@ def test_every_route_has_exactly_one_access_marker(settings: Settings) -> None:
     for methods, path, dependant in routes:
         rules = _rules(dependant)
         assert len(rules) == 1, f"{sorted(methods)} {path} has {len(rules)} access markers"
-    # Existing routes, Phase 9 payments, and Phase 10 cost/report routes.
-    assert len(routes) == 104
+    # Existing routes, Phase 9/10, and Phase 11 audit/backup routes.
+    assert len(routes) == 108
 
 
 def test_marker_check_detects_unmarked_and_double_marked_routes(settings: Settings) -> None:
@@ -119,6 +119,8 @@ def test_route_access_table(settings: Settings) -> None:
     payments_record = AccessRule("permission", permission=Permission.PAYMENTS_RECORD)
     receipts_issue = AccessRule("permission", permission=Permission.RECEIPTS_ISSUE)
     reports_view = AccessRule("permission", permission=Permission.REPORTS_VIEW)
+    audit_view = AccessRule("permission", permission=Permission.AUDIT_VIEW)
+    backups_manage = AccessRule("permission", permission=Permission.BACKUPS_MANAGE)
     assert table == {
         ("GET", "/health"): public,
         ("GET", "/api/v1/health"): public,
@@ -173,6 +175,11 @@ def test_route_access_table(settings: Settings) -> None:
         ("GET", "/api/v1/cost-lists/{version_id}"): pricing_manage,
         ("GET", "/api/v1/reports/orders"): reports_view,
         ("GET", "/api/v1/reports/cash"): reports_view,
+        # Phase 11: Owner/Admin-only audit and backup operations.
+        ("GET", "/api/v1/audit"): audit_view,
+        ("GET", "/api/v1/backups"): backups_manage,
+        ("POST", "/api/v1/backups"): backups_manage,
+        ("POST", "/api/v1/backups/restore"): backups_manage,
         ("GET", "/api/v1/settings/order-number-code"): orders_manage,
         ("PUT", "/api/v1/settings/order-number-code"): settings_manage,
         ("GET", "/api/v1/settings/pricing"): pricing_view,
