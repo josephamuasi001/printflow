@@ -5,6 +5,7 @@ import { ApiError } from "../../../api/client";
 import { listServices, type ServiceRecord } from "../../../api/pricing";
 import { describeError, FormError, type ErrorView } from "../../../components/Form";
 import { CurrentPrices } from "./CurrentPrices";
+import { CostsPanel } from "./CostsPanel";
 import { DraftEditor } from "./DraftEditor";
 import { PriceCalculator } from "./PriceCalculator";
 import { PriceListHistory } from "./PriceListHistory";
@@ -16,7 +17,7 @@ interface Props {
   refreshMe: () => Promise<void>;
 }
 
-type Tab = "services" | "draft" | "current" | "history" | "calculator" | "settings";
+type Tab = "services" | "draft" | "current" | "history" | "calculator" | "costs" | "settings";
 
 const MANAGER_TABS: { id: Tab; label: string }[] = [
   { id: "services", label: "Services" },
@@ -24,6 +25,7 @@ const MANAGER_TABS: { id: Tab; label: string }[] = [
   { id: "current", label: "Current prices" },
   { id: "history", label: "History" },
   { id: "calculator", label: "Calculator" },
+  { id: "costs", label: "Direct costs" },
   { id: "settings", label: "Settings" },
 ];
 
@@ -118,6 +120,7 @@ export function PricingPage({ currentEmployee, refreshMe }: Props) {
             {tab === "current" && <CurrentPrices services={services} canManage={canManage} explain={explain} />}
             {tab === "history" && canManage && <PriceListHistory services={services} explain={explain} />}
             {tab === "calculator" && <PriceCalculator services={services} canUseDraft={canManage} explain={explain} />}
+            {tab === "costs" && canManage && <CostsPanel services={services} explain={explain} />}
             {tab === "settings" && canManage && <PricingSettingsPanel explain={explain} />}
           </>
         )}

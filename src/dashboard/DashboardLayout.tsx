@@ -11,6 +11,7 @@ import { OverviewPage } from "../screens/dashboard/OverviewPage";
 import { PlaceholderPage } from "../screens/dashboard/PlaceholderPage";
 import { PaymentsPage } from "../screens/dashboard/payments/PaymentsPage";
 import { PortalPage } from "../screens/dashboard/portal/PortalPage";
+import { ReportsPage } from "../screens/dashboard/reports/ReportsPage";
 import { PricingPage } from "../screens/dashboard/pricing/PricingPage";
 import { PrintQueuePage } from "../screens/dashboard/documents/PrintQueuePage";
 import { canSee, GROUP_LABELS, sectionById, visibleSections, type SectionGroup, type SectionId } from "./sections";
@@ -116,6 +117,8 @@ export function DashboardLayout({ employee, session, versionLabel, refreshMe, on
         );
       case "employees":
         return <EmployeesPage currentEmployee={employee} refreshMe={refreshMe} />;
+      case "reports":
+        return <ReportsPage refreshMe={refreshMe} />;
       case "account":
         return <MyAccountPage employee={employee} session={session} refreshMe={refreshMe} />;
       default:

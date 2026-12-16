@@ -70,7 +70,7 @@ export const SECTIONS: readonly Section[] = [
   { id: "payments", label: "Payments & receipts", icon: ReceiptText, permission: "payments.record", group: "work", summary: "Record payments and issue receipts.", ready: true },
   { id: "documents", label: "Documents", icon: FileText, permission: "printing.run", group: "work", summary: "Order-linked documents, preparation status and print history.", ready: true },
   { id: "print-queue", label: "Print queue", icon: Printer, permission: "printing.run", group: "work", summary: "Prepared documents and their Windows print attempts.", ready: true },
-  { id: "reports", label: "Reports", icon: ChartColumn, permission: "reports.view", group: "admin", summary: "Business reports.", ready: false },
+  { id: "reports", label: "Reports", icon: ChartColumn, permission: "reports.view", group: "admin", summary: "Order profit and payment activity.", ready: true },
   { id: "employees", label: "Employees", icon: UserCog, permission: "employees.manage", group: "admin", summary: "Accounts, roles and passwords for staff.", ready: true },
   { id: "audit", label: "Audit log", icon: ScrollText, permission: "audit.view", group: "admin", summary: "A permanent record of important actions.", ready: false },
   { id: "backups", label: "Backups", icon: DatabaseBackup, permission: "backups.manage", group: "admin", summary: "Copies of the PrintFlow data.", ready: false },
