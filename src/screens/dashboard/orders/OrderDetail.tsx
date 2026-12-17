@@ -256,6 +256,7 @@ export function OrderDetail({ orderId, message: initialMessage = null, canAddCus
           orderIsOpen={OPEN_STATUSES.includes(order.status)}
           canManage={documents.canManage}
           canPrint={documents.canPrint}
+          lines={order.lines}
           explain={explain}
         />
       )}

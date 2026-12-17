@@ -7,6 +7,10 @@
  * fingerprint; this screen only sends and shows.
  *
  * File names may contain customers' names: never logged or stored.
+ *
+ * Phase 12 M5: every new staff upload names the order line it is printed
+ * for, and a print attempt needs staff's confirmation of that line's
+ * printer settings. No prices are ever part of these settings.
  */
 
 import { apiFile, apiRequest, apiUpload } from "./client";
@@ -16,6 +20,49 @@ export type DocumentStatus = "ready" | "pending_conversion" | "needs_preparation
 export interface EmployeeRef {
   id: string;
   full_name: string | null;
+}
+
+export type ColourChoice = "black_white" | "colour";
+export type SidesChoice = "single" | "double";
+export type SettingName = "paper" | "colour" | "sides" | "copies";
+
+export interface LineRef {
+  id: string;
+  line_no: number;
+  description: string;
+  removed: boolean;
+}
+
+/** null: the request does not say; staff choose it. */
+export interface PrintSettings {
+  paper: string | null;
+  colour: ColourChoice | null;
+  sides: SidesChoice | null;
+  copies: number;
+  /** Manual jobs such as lamination; never printer settings. */
+  extras: string[];
+}
+
+export interface RequestedSettings {
+  state: "ready" | "line_required" | "line_removed";
+  source: "order_line" | "portal_request" | null;
+  line: LineRef | null;
+  settings: PrintSettings | null;
+  missing: SettingName[];
+}
+
+export interface ConfirmedSettings {
+  paper: string;
+  colour: ColourChoice;
+  sides: SidesChoice;
+  copies: number;
+  chosen_by_staff: SettingName[];
+}
+
+export interface SavedSettings extends ConfirmedSettings {
+  source: "order_line" | "portal_request" | null;
+  line_no: number | null;
+  extras: string[];
 }
 
 export interface DocumentRecord {
@@ -39,6 +86,8 @@ export interface DocumentRecord {
   prepared_size_bytes: number | null;
   preview_pages: number;
   preparation_error: string | null;
+  order_line_id: string | null;
+  print_settings: RequestedSettings | null;
 }
 
 export interface VerifyResult {
@@ -58,6 +107,9 @@ export interface PrintAttempt {
   confirmed_at: string | null;
   reason: string | null;
   created_at: string;
+  /** What staff confirmed before printing; null for attempts made before Phase 12 M5. */
+  settings: SavedSettings | null;
+  settings_confirmed_at: string | null;
 }
 
 export interface PrintQueueItem {
@@ -71,6 +123,7 @@ export interface PrintQueueItem {
 /** Same limits as backend/app/models/document.py. */
 export const MAX_FILE_BYTES = 100 * 1024 * 1024;
 export const REASON_MAX_LENGTH = 500;
+export const PAPER_MAX_LENGTH = 60;
 export const ACCEPTED_EXTENSIONS = ".pdf,.jpg,.jpeg,.png,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.rtf,.txt";
 
 const BASE = "/api/v1/documents";
@@ -87,8 +140,14 @@ export function getDocument(documentId: string): Promise<DocumentRecord> {
   return apiRequest(`${BASE}/${id(documentId)}`);
 }
 
-export function uploadDocument(orderId: string, file: File): Promise<DocumentRecord> {
-  return apiUpload(`${BASE}?order_id=${id(orderId)}`, file, { "X-File-Name": encodeURIComponent(file.name) });
+export function uploadDocument(orderId: string, lineId: string, file: File): Promise<DocumentRecord> {
+  const params = new URLSearchParams({ order_id: orderId, order_line_id: lineId });
+  return apiUpload(`${BASE}?${params.toString()}`, file, { "X-File-Name": encodeURIComponent(file.name) });
+}
+
+/** Link a file to (another) active line of its own order. */
+export function linkDocumentLine(documentId: string, lineId: string): Promise<DocumentRecord> {
+  return apiRequest(`${BASE}/${id(documentId)}/line`, { method: "POST", body: { order_line_id: lineId } });
 }
 
 export function downloadOriginal(documentId: string): Promise<Blob> {
@@ -123,8 +182,13 @@ export async function listPrintQueue(): Promise<PrintQueueItem[]> {
   return result.documents;
 }
 
-export function createPrintAttempt(documentId: string): Promise<PrintAttempt> {
-  return apiRequest(PRINT_JOBS, { method: "POST", body: { document_id: documentId } });
+export function getPrintSettings(documentId: string): Promise<RequestedSettings> {
+  return apiRequest(`${PRINT_JOBS}/settings/${id(documentId)}`);
+}
+
+/** Creates the attempt only with a confirmation that matches the file's line. */
+export function createPrintAttempt(documentId: string, confirmed: ConfirmedSettings): Promise<PrintAttempt> {
+  return apiRequest(PRINT_JOBS, { method: "POST", body: { document_id: documentId, confirmed } });
 }
 
 export function downloadAttemptFile(attemptId: string): Promise<Blob> {
@@ -163,4 +227,18 @@ export function isPreparing(document: DocumentRecord): boolean {
   if (document.removed) return false;
   if (document.status === "pending_conversion") return true;
   return document.status === "ready" && document.preparation_error === null && document.prepared_at === null;
+}
+
+export const COLOUR_LABELS: Record<ColourChoice, string> = { black_white: "Black and white", colour: "Colour" };
+export const SIDES_LABELS: Record<SidesChoice, string> = { single: "Single-sided", double: "Double-sided" };
+
+/** "A4 · Bond · Colour · Double-sided · 2 copies" (unknown settings left out). */
+export function describeSettings(settings: Pick<PrintSettings, "paper" | "colour" | "sides" | "copies">): string {
+  const parts = [
+    settings.paper,
+    settings.colour ? COLOUR_LABELS[settings.colour] : null,
+    settings.sides ? SIDES_LABELS[settings.sides] : null,
+    `${settings.copies} ${settings.copies === 1 ? "copy" : "copies"}`,
+  ];
+  return parts.filter((part): part is string => Boolean(part)).join(" · ");
 }

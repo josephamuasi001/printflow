@@ -5,6 +5,7 @@ import type { Employee } from "../../../api/auth";
 import { ApiError } from "../../../api/client";
 import {
   confirmPrintOutcome,
+  describeSettings,
   hasPrintFile,
   isPreparing,
   listPrintQueue,
@@ -125,6 +126,7 @@ export function PrintQueuePage({ currentEmployee, refreshMe, mode }: Props) {
                         {document.page_count ? `, ${plural(document.page_count, "page")}` : ""}
                       </span>
                       <span className="muted">Added {formatDateTime(document.uploaded_at)} by {document.uploaded_by?.full_name ?? "Customer (portal)"}</span>
+                      <QueueLine document={document} />
                       {document.preparation_error && (
                         <span className="queue-error"><AlertTriangle aria-hidden="true" size={14} /> {document.preparation_error}</span>
                       )}
@@ -152,6 +154,12 @@ export function PrintQueuePage({ currentEmployee, refreshMe, mode }: Props) {
                                 <strong>{attempt.outcome}</strong> · {formatDateTime(attempt.created_at)} · {attempt.employee.full_name ?? "Staff"}
                                 {attempt.printer_name ? ` · ${attempt.printer_name}` : ""}
                                 {attempt.reason ? ` · ${attempt.reason}` : ""}
+                                <br />
+                                <span className="muted">
+                                  {attempt.settings
+                                    ? `Confirmed: ${describeSettings(attempt.settings)}${attempt.settings.extras.length ? `, then ${attempt.settings.extras.join(", ")}` : ""}`
+                                    : "Settings not recorded"}
+                                </span>
                                 {["pending", "submitted"].includes(attempt.outcome) && (
                                   <AttemptResolution
                                     attempt={attempt}
@@ -210,7 +218,9 @@ export function PrintQueuePage({ currentEmployee, refreshMe, mode }: Props) {
           key={printing.document.id}
           documentId={printing.document.id}
           name={printing.document.name}
+          orderId={printing.document.order_id ?? ""}
           orderNumber={printing.order_number}
+          canLink={currentEmployee.permissions.includes("documents.manage")}
           explain={explain}
           onClose={() => {
             setPrinting(null);
@@ -219,6 +229,26 @@ export function PrintQueuePage({ currentEmployee, refreshMe, mode }: Props) {
         />
       )}
     </section>
+  );
+}
+
+/** The file's order line and printer settings, or why it cannot be printed yet. */
+function QueueLine({ document }: { document: DocumentRecord }) {
+  const requested = document.print_settings;
+  if (!requested) return null;
+  if (requested.state === "ready" && requested.settings) {
+    return (
+      <span className="document-line">
+        {requested.line ? `Line ${requested.line.line_no}` : "Customer's phone order"} · {describeSettings(requested.settings)}
+        {requested.settings.extras.length > 0 && ` · then ${requested.settings.extras.join(", ")}`}
+      </span>
+    );
+  }
+  return (
+    <span className="document-line document-line--warn">
+      <AlertTriangle aria-hidden="true" size={14} />
+      {requested.state === "line_removed" ? "Its order line was removed: choose another line" : "Not linked to an order line"}
+    </span>
   );
 }
 

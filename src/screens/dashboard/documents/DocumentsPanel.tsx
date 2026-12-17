@@ -1,11 +1,13 @@
-import { Download, Eye, Printer, RefreshCw, ShieldCheck, Trash2, Upload } from "lucide-react";
-import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { AlertTriangle, Download, Eye, Link2, Printer, RefreshCw, ShieldCheck, Trash2, Upload } from "lucide-react";
+import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 
 import {
   ACCEPTED_EXTENSIONS,
+  describeSettings,
   downloadOriginal,
   hasPrintFile,
   isPreparing,
+  linkDocumentLine,
   listDocuments,
   MAX_FILE_BYTES,
   REASON_MAX_LENGTH,
@@ -15,6 +17,7 @@ import {
   verifyDocument,
   type DocumentRecord,
 } from "../../../api/documents";
+import type { OrderLine } from "../../../api/orders";
 import { FormError, Notice, type ErrorView } from "../../../components/Form";
 import { formatBytes, saveFile } from "../../../utils/files";
 import { formatDateTime, plural } from "../../../utils/format";
@@ -29,6 +32,8 @@ interface Props {
   /** documents.manage: upload, remove, retry preparation. */
   canManage: boolean;
   canPrint: boolean;
+  /** The order's lines: every new file is linked to the active line it is printed for. */
+  lines: OrderLine[];
   explain: (error: unknown) => ErrorView;
 }
 
@@ -46,8 +51,12 @@ const STATUS_BADGES: Record<string, string> = {
  * separate process, keeps the original unchanged and prepares print-ready
  * PDFs and previews in the background; this panel refreshes itself while
  * that runs. Nothing is printed or opened automatically.
+ *
+ * Phase 12 M5: staff choose the order line before adding files, and each
+ * row shows its line and printer settings. Older files without a line say
+ * so, and staff choose one; nothing is guessed.
  */
-export function DocumentsPanel({ orderId, orderNumber, orderIsOpen, canManage, canPrint, explain }: Props) {
+export function DocumentsPanel({ orderId, orderNumber, orderIsOpen, canManage, canPrint, lines, explain }: Props) {
   const [documents, setDocuments] = useState<DocumentRecord[] | null>(null);
   const [showRemoved, setShowRemoved] = useState(false);
   const [error, setError] = useState<ErrorView | null>(null);
@@ -58,6 +67,12 @@ export function DocumentsPanel({ orderId, orderNumber, orderIsOpen, canManage, c
   const [printing, setPrinting] = useState<DocumentRecord | null>(null);
   const [removing, setRemoving] = useState<DocumentRecord | null>(null);
   const input = useRef<HTMLInputElement>(null);
+  const activeLines = lines.filter((line) => line.removed_at === null);
+  const onlyLine = activeLines.length === 1 ? activeLines[0].id : "";
+  const [uploadLine, setUploadLine] = useState(onlyLine);
+  const lineChoice = activeLines.some((line) => line.id === uploadLine) ? uploadLine : onlyLine;
+  // Line changes (copies, removal) change what each file shows: load again.
+  const linesKey = lines.map((line) => `${line.id}:${line.copies}:${line.colour_mode}:${line.removed_at ?? ""}`).join("|");
 
   const load = useCallback(async () => {
     try {
@@ -65,7 +80,7 @@ export function DocumentsPanel({ orderId, orderNumber, orderIsOpen, canManage, c
     } catch (caught) {
       setError(explain(caught));
     }
-  }, [orderId, showRemoved, explain]);
+  }, [orderId, showRemoved, explain, linesKey]); // linesKey: reload when the order's lines change
 
   useEffect(() => {
     void load();
@@ -91,7 +106,7 @@ export function DocumentsPanel({ orderId, orderNumber, orderIsOpen, canManage, c
       }
       setUploading(file.name);
       try {
-        await uploadDocument(orderId, file);
+        await uploadDocument(orderId, lineChoice, file);
         added += 1;
       } catch (caught) {
         problems.push(`${file.name}: ${explain(caught).message}`);
@@ -150,7 +165,23 @@ export function DocumentsPanel({ orderId, orderNumber, orderIsOpen, canManage, c
       <div className="section-heading">
         <h2>Documents</h2>
         {canManage && orderIsOpen && (
-          <>
+          <div className="document-upload">
+            <div className="field">
+              <label htmlFor={`upload-line-${orderId}`}>For line</label>
+              <select
+                id={`upload-line-${orderId}`}
+                value={lineChoice}
+                disabled={uploading !== null}
+                onChange={(event) => setUploadLine(event.target.value)}
+              >
+                <option value="">Choose the line…</option>
+                {activeLines.map((line) => (
+                  <option key={line.id} value={line.id}>
+                    {line.line_no}. {line.description}
+                  </option>
+                ))}
+              </select>
+            </div>
             <input
               ref={input}
               id={`upload-${orderId}`}
@@ -158,22 +189,26 @@ export function DocumentsPanel({ orderId, orderNumber, orderIsOpen, canManage, c
               type="file"
               multiple
               accept={ACCEPTED_EXTENSIONS}
-              disabled={uploading !== null}
+              disabled={uploading !== null || !lineChoice}
               onChange={(event) => {
                 if (event.target.files?.length) void upload(event.target.files);
               }}
             />
-            <label htmlFor={`upload-${orderId}`} className="button button--icon">
+            <label
+              htmlFor={`upload-${orderId}`}
+              className={lineChoice ? "button button--icon" : "button button--icon button--disabled"}
+              aria-disabled={!lineChoice}
+            >
               <Upload aria-hidden="true" size={16} />
               Add files
             </label>
-          </>
+          </div>
         )}
       </div>
       <p className="muted">
         PDF, pictures, Word, Excel, PowerPoint, RTF or text, up to {MAX_FILE_BYTES / (1024 * 1024)} MB each. PDFs
         are copied into a verified print file; pictures and text files are turned into PDFs automatically; Office files
-        must be prepared by staff.
+        must be prepared by staff. Choose the order line first: it says how the files are printed.
       </p>
       {uploading && <Notice>Uploading and checking {uploading}…</Notice>}
       {message && <Notice>{message}</Notice>}
@@ -204,6 +239,15 @@ export function DocumentsPanel({ orderId, orderNumber, orderIsOpen, canManage, c
                       {document.type_label}, {formatBytes(document.size_bytes)}
                       {document.page_count ? `, ${plural(document.page_count, "page")}` : ""}
                     </span>
+                    <DocumentLine
+                      document={document}
+                      lines={activeLines}
+                      canLink={canManage && orderIsOpen && !document.removed}
+                      busy={busyId === document.id}
+                      onLink={(lineId) =>
+                        void run(document, () => linkDocumentLine(document.id, lineId), `${document.name} is linked to its line.`)
+                      }
+                    />
                     {document.removed && (
                       <p className="muted">
                         Removed by {document.removed_by?.full_name ?? "—"} ({formatDateTime(document.removed_at)}):{" "}
@@ -276,7 +320,9 @@ export function DocumentsPanel({ orderId, orderNumber, orderIsOpen, canManage, c
           key={printing.id}
           documentId={printing.id}
           name={printing.name}
+          orderId={orderId}
           orderNumber={orderNumber}
+          canLink={canManage && orderIsOpen}
           explain={explain}
           onClose={() => {
             setPrinting(null);
@@ -285,6 +331,86 @@ export function DocumentsPanel({ orderId, orderNumber, orderIsOpen, canManage, c
         />
       )}
     </section>
+  );
+}
+
+interface DocumentLineProps {
+  document: DocumentRecord;
+  lines: OrderLine[];
+  canLink: boolean;
+  busy: boolean;
+  onLink: (lineId: string) => void;
+}
+
+/** The file's order line and printer settings; a way to (re)link it. */
+function DocumentLine({ document, lines, canLink, busy, onLink }: DocumentLineProps) {
+  const [editing, setEditing] = useState(false);
+  const [choice, setChoice] = useState("");
+  const requested = document.print_settings;
+  if (!requested) return null;
+
+  let summary: ReactNode;
+  if (requested.state === "ready" && requested.settings) {
+    const where = requested.line ? `Line ${requested.line.line_no}` : "Customer's phone order";
+    summary = (
+      <span className="document-line">
+        {where} · {describeSettings(requested.settings)}
+        {requested.settings.extras.length > 0 && ` · then ${requested.settings.extras.join(", ")}`}
+        {requested.missing.length > 0 && <span className="muted"> (staff choose: {requested.missing.join(", ")})</span>}
+      </span>
+    );
+  } else {
+    summary = (
+      <span className="document-line document-line--warn">
+        <AlertTriangle aria-hidden="true" size={14} />
+        {requested.state === "line_removed"
+          ? `Its line (${requested.line?.line_no ?? "?"}) was removed: choose another line`
+          : "Not linked to an order line"}
+      </span>
+    );
+  }
+
+  const others = lines.filter((line) => line.id !== document.order_line_id);
+  return (
+    <div className="document-line__wrap">
+      {summary}
+      {canLink && others.length > 0 && !editing && (
+        <button type="button" className="button button--secondary button--small button--icon" disabled={busy} onClick={() => setEditing(true)}>
+          <Link2 aria-hidden="true" size={14} />
+          {document.order_line_id ? "Change line" : "Choose line"}
+        </button>
+      )}
+      {canLink && editing && (
+        <span className="document-line__edit">
+          <label className="visually-hidden" htmlFor={`line-${document.id}`}>
+            Order line for {document.name}
+          </label>
+          <select id={`line-${document.id}`} value={choice} disabled={busy} onChange={(event) => setChoice(event.target.value)}>
+            <option value="">Choose the line…</option>
+            {others.map((line) => (
+              <option key={line.id} value={line.id}>
+                {line.line_no}. {line.description}
+              </option>
+            ))}
+          </select>
+          <button
+            type="button"
+            className="button button--small"
+            disabled={busy || !choice}
+            onClick={() => {
+              onLink(choice);
+              setEditing(false);
+              setChoice("");
+            }}
+          >
+            Link
+          </button>
+          <button type="button" className="button button--secondary button--small" disabled={busy} onClick={() => setEditing(false)}>
+            Cancel
+          </button>
+        </span>
+      )}
+    </div>
   );
 }
 

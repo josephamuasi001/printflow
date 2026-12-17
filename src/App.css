@@ -1532,6 +1532,95 @@ body {
   margin: 0;
 }
 
+/* --- Phase 12 M5: order lines and the printer-settings check --------------- */
+
+.document-upload {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 8px;
+}
+
+.document-upload .field {
+  min-width: 220px;
+  margin: 0;
+}
+
+.button--disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.document-line,
+.document-line__wrap {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.document-line {
+  color: var(--color-text);
+  font-size: 0.9em;
+}
+
+.document-line--warn {
+  color: var(--color-error);
+}
+
+.document-line__wrap {
+  margin-top: 4px;
+}
+
+.document-line__edit {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.print-checklist,
+.print-settings {
+  padding: 14px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+}
+
+.print-checklist h3 {
+  margin-top: 0;
+}
+
+.print-checklist__items {
+  display: grid;
+  gap: 10px;
+  margin: 12px 0;
+  padding: 0;
+  list-style: none;
+}
+
+.print-checklist__items .field {
+  max-width: 360px;
+  margin: 0 0 4px;
+}
+
+.print-settings p {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 6px;
+}
+
+.print-settings__extra {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 10px;
+  color: var(--color-text);
+  background: var(--color-warn-bg);
+  border-radius: var(--radius);
+}
+
 .queue-error {
   display: flex;
   align-items: center;
