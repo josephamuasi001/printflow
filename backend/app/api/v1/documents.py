@@ -3,7 +3,7 @@
 | Route                                  | Permission        |
 |----------------------------------------|-------------------|
 | GET    /documents?order_id=...         | documents.view    |
-| POST   /documents?order_id=...         | documents.manage  |
+| POST   /documents?order_id=...&order_line_id=... | documents.manage |
 | GET    /documents/{id}                 | documents.view    |
 | GET    /documents/{id}/file            | documents.view    |
 | POST   /documents/{id}/verify          | documents.view    |
@@ -11,6 +11,12 @@
 | GET    /documents/{id}/prepared        | documents.view    |
 | GET    /documents/{id}/previews/{page} | documents.view    |
 | POST   /documents/{id}/prepare         | documents.manage  |
+| POST   /documents/{id}/line            | documents.manage  |
+
+Every new staff upload names the line of its order that the file is printed
+for (Phase 12 M5); ``/line`` moves a file to another active line of the same
+order. ``line`` and ``print_settings`` show that line and the settings that
+come from it (never prices, so operators see them too).
 
 Preparation (Phase 7 M2) runs in the background queue
 (services/documents/preparation.py). ``/prepared`` serves the print file
@@ -62,6 +68,7 @@ from backend.app.core.config import Settings
 from backend.app.core.errors import ApiError
 from backend.app.db.session import Database
 from backend.app.models import document as doc
+from backend.app.services import print_settings
 from backend.app.services.documents import detect, isolation, records, storage
 
 router = APIRouter(prefix="/documents", tags=["documents"])
@@ -90,9 +97,40 @@ class RemoveRequest(BaseModel):
     reason: Annotated[str, Field(max_length=1000)]
 
 
+class LinkLineRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    order_line_id: uuid.UUID
+
+
 class EmployeeRef(BaseModel):
     id: uuid.UUID
     full_name: str | None
+
+
+class LineRefOut(BaseModel):
+    id: uuid.UUID
+    line_no: int
+    description: str
+    removed: bool
+
+
+class PrintSettingsOut(BaseModel):
+    """Printer settings for a file; ``None``: the request does not say, staff choose."""
+
+    paper: str | None
+    colour: str | None
+    sides: str | None
+    copies: int
+    extras: list[str]  # manual jobs such as lamination, never printer settings
+
+
+class RequestedSettingsOut(BaseModel):
+    state: str  # "ready", "line_required" or "line_removed"
+    source: str | None  # "order_line", "portal_request" or None
+    line: LineRefOut | None
+    settings: PrintSettingsOut | None
+    missing: list[str]
 
 
 class DocumentOut(BaseModel):
@@ -118,6 +156,31 @@ class DocumentOut(BaseModel):
     prepared_sha256: str | None
     preview_pages: int
     preparation_error: str | None
+    order_line_id: uuid.UUID | None
+    print_settings: RequestedSettingsOut | None
+
+
+def requested_out(requested: print_settings.Requested | None) -> RequestedSettingsOut | None:
+    if requested is None:
+        return None
+    line, settings = requested.line, requested.settings
+    return RequestedSettingsOut(
+        state=requested.state,
+        source=requested.source,
+        line=LineRefOut(id=line.id, line_no=line.line_no, description=line.description, removed=line.removed)
+        if line
+        else None,
+        settings=PrintSettingsOut(
+            paper=settings.paper,
+            colour=settings.colour,
+            sides=settings.sides,
+            copies=settings.copies,
+            extras=list(settings.extras),
+        )
+        if settings
+        else None,
+        missing=requested.missing,
+    )
 
 
 class DocumentListResponse(BaseModel):
@@ -159,6 +222,8 @@ def _out(view: records.DocumentView) -> DocumentOut:
         prepared_sha256=d.prepared_sha256,
         preview_pages=d.preview_pages or 0,
         preparation_error=d.preparation_error,
+        order_line_id=d.order_line_id,
+        print_settings=requested_out(view.requested),
     )
 
 
@@ -262,6 +327,7 @@ async def upload_document(
     request: Request,
     response: Response,
     order_id: Annotated[uuid.UUID, Query()],
+    order_line_id: Annotated[uuid.UUID, Query()],
     auth: AuthContext = require(Permission.DOCUMENTS_MANAGE),
 ) -> DocumentOut:
     _no_store(response)
@@ -270,7 +336,7 @@ async def upload_document(
     name, expected_type = _upload_name(request)
     size = _upload_size(request)
     with translate_service_errors():
-        await anyio.to_thread.run_sync(records.check_upload_allowed, database, auth, order_id)
+        await anyio.to_thread.run_sync(records.check_upload_allowed, database, auth, order_id, order_line_id)
         await anyio.to_thread.run_sync(storage.check_free_space, documents_dir, size)
 
     incoming = await anyio.to_thread.run_sync(storage.new_incoming_path, documents_dir)
@@ -291,6 +357,7 @@ async def upload_document(
                     auth,
                     documents_dir,
                     order_id,
+                    order_line_id=order_line_id,
                     name=name,
                     expected_type=expected_type,
                     received=received,
@@ -349,6 +416,19 @@ def remove_document(
     _no_store(response)
     with translate_service_errors():
         return _out(records.remove_document(_database(request), auth, document_id, body.reason))
+
+
+@router.post("/{document_id}/line", response_model=DocumentOut)
+def link_document_line(
+    document_id: uuid.UUID,
+    body: LinkLineRequest,
+    request: Request,
+    response: Response,
+    auth: AuthContext = require(Permission.DOCUMENTS_MANAGE),
+) -> DocumentOut:
+    _no_store(response)
+    with translate_service_errors():
+        return _out(records.link_line(_database(request), auth, document_id, body.order_line_id))
 
 
 @router.get("/{document_id}/prepared")

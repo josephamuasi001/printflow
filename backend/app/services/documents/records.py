@@ -10,6 +10,10 @@ Rules (Phase 7 M1):
   yet on an order is seen by staff with ``portal.review`` (Phase 7 M3).
 - Removal needs a reason (3-500 characters). The file is kept on disk;
   deleting files waits for the owner's retention decision.
+- Every new staff upload is linked to a line of its own order (Phase 12
+  M5, migration 0014): the line says how the file is printed. Staff may
+  move the link to another active line of the same order while the order
+  is open; a link is never cleared and never guessed for older files.
 - Everything that changes something is audited in the same transaction.
   The audit log records ids, the detected type, size and fingerprint,
   never the file's name (it may contain a customer's name).
@@ -38,8 +42,10 @@ from backend.app.models import document as doc
 from backend.app.models.document import Document
 from backend.app.models.employee import Employee
 from backend.app.models.order import Order
+from backend.app.models.order_line import OrderLine
 from backend.app.services import audit
 from backend.app.services import orders as order_service
+from backend.app.services import print_settings
 from backend.app.services.documents import storage
 
 logger = logging.getLogger("printflow.documents")
@@ -107,6 +113,8 @@ class DocumentView:
     document: Document
     uploaded_by: str | None
     removed_by: str | None
+    # Its order line and the print settings that come from it (Phase 12 M5).
+    requested: print_settings.Requested | None = None
 
     @property
     def analysis(self) -> dict[str, Any]:
@@ -165,9 +173,20 @@ def _views(session: Session, documents: list[Document]) -> list[DocumentView]:
             d,
             names.get(d.uploaded_by_employee_id) if d.uploaded_by_employee_id else None,
             names.get(d.removed_by_employee_id) if d.removed_by_employee_id else None,
+            print_settings.requested_for(session, d) if d.order_id is not None else None,
         )
         for d in documents
     ]
+
+
+def _active_line(session: Session, order: Order, line_id: uuid.UUID) -> OrderLine:
+    """A line the file may be linked to: an active line of the same order."""
+    line = session.get(OrderLine, line_id)
+    if line is None or line.order_id != order.id:
+        raise DocumentInputError("line_not_in_order", "Choose a line of this order.", 422)
+    if line.is_removed:
+        raise DocumentInputError("line_removed", "That line was removed from the order. Choose another line.", 409)
+    return line
 
 
 def _clean_reason(raw: str | None) -> str:
@@ -192,13 +211,15 @@ def fingerprint(path: Path) -> tuple[int, str]:
 # --- upload ------------------------------------------------------------------------------------
 
 
-def check_upload_allowed(database: Database, actor: AuthContext, order_id: uuid.UUID) -> None:
-    """Before receiving any bytes: may this employee upload to this order now?
-
-    Checked again in the transaction that records the document."""
+def check_upload_allowed(
+    database: Database, actor: AuthContext, order_id: uuid.UUID, order_line_id: uuid.UUID
+) -> None:
+    """Before receiving any bytes: may this employee upload to this order and
+    line now? Checked again in the transaction that records the document."""
     with database.read() as session:
         _acting, permissions = order_service._fresh_actor(session, actor, Permission.DOCUMENTS_MANAGE)
-        _open_order(session, order_id, permissions)
+        order = _open_order(session, order_id, permissions)
+        _active_line(session, order, order_line_id)
 
 
 def record_refusal(
@@ -234,6 +255,7 @@ def record_upload(
     documents_dir: Path,
     order_id: uuid.UUID,
     *,
+    order_line_id: uuid.UUID,
     name: str,
     expected_type: str,
     received: Received,
@@ -261,9 +283,11 @@ def record_upload(
         with database.transaction() as session:
             acting, permissions = order_service._fresh_actor(session, actor, Permission.DOCUMENTS_MANAGE)
             order = _open_order(session, order_id, permissions)
+            line = _active_line(session, order, order_line_id)
             row = Document(
                 id=document_id,
                 order_id=order.id,
+                order_line_id=line.id,
                 source=doc.SOURCE_STAFF,
                 original_name=name,
                 detected_type=detected,
@@ -285,6 +309,7 @@ def record_upload(
                 target_id=document_id,
                 details={
                     "order_id": str(order.id),
+                    "line_no": line.line_no,
                     "type": detected,
                     "status": row.status,
                     "size_bytes": received.size,
@@ -298,6 +323,40 @@ def record_upload(
         # Not recorded, so not kept: an original exists only with its row.
         storage.discard(stored)
         raise
+
+
+def link_line(
+    database: Database, actor: AuthContext, document_id: uuid.UUID, order_line_id: uuid.UUID
+) -> DocumentView:
+    """Link a file to (another) active line of its own order. Audited with
+    line numbers only, never the file's name."""
+    with database.transaction() as session:
+        acting, permissions = order_service._fresh_actor(session, actor, Permission.DOCUMENTS_MANAGE)
+        document = _visible_document(session, document_id, permissions)
+        if document.is_removed:
+            raise DocumentRemovedError()
+        if document.order_id is None:
+            raise DocumentNotFoundError()
+        order = _open_order(session, document.order_id, permissions)
+        line = _active_line(session, order, order_line_id)
+        if document.order_line_id != line.id:
+            old = session.get(OrderLine, document.order_line_id) if document.order_line_id else None
+            document.order_line_id = line.id
+            audit.record(
+                session,
+                action="document.line_linked",
+                outcome="success",
+                actor_employee_id=acting.id,
+                target_type="document",
+                target_id=document.id,
+                details={
+                    "order_id": str(order.id),
+                    "from_line_no": old.line_no if old else None,
+                    "to_line_no": line.line_no,
+                },
+            )
+            session.flush()
+        return _views(session, [document])[0]
 
 
 # --- reading -----------------------------------------------------------------------------------

@@ -55,7 +55,7 @@ from backend.app.models import order as order_model
 from backend.app.models import portal as model
 from backend.app.models.document import Document
 from backend.app.models.order import Order
-from backend.app.models.order_line import DESCRIPTION_MAX_LENGTH
+from backend.app.models.order_line import DESCRIPTION_MAX_LENGTH, OrderLine
 from backend.app.models.portal import PortalSubmission, PortalSubmissionItem
 from backend.app.models.price_list import PriceListVersion
 from backend.app.models.service import Service
@@ -661,7 +661,17 @@ def submit(
                 )
                 raise PortalError("price_check_failed", PRICE_CHECK_FAILED, 409)
 
-            for item in items:
+            # Line n was made from file n (same loop above), so each file is
+            # linked to its own line: exact, not guessed (Phase 12 M5).
+            order_lines = list(
+                session.scalars(
+                    select(OrderLine).where(OrderLine.order_id == order.id).order_by(OrderLine.line_no)
+                )
+            )
+            if len(order_lines) != len(items):  # must never happen; rolled back like the price check
+                logger.error("portal order has %s lines for %s files; nothing was sent", len(order_lines), len(items))
+                raise PortalError("price_check_failed", PRICE_CHECK_FAILED, 409)
+            for item, order_line in zip(items, order_lines, strict=True):
                 document_id = new_id()
                 source = storage.portal_draft_path(documents_dir, item.id)
                 size, sha256 = records.fingerprint(source)
@@ -675,6 +685,7 @@ def submit(
                     Document(
                         id=document_id,
                         order_id=order.id,
+                        order_line_id=order_line.id,
                         submission_id=submission.id,
                         source=doc.SOURCE_PORTAL,
                         original_name=item.original_name,
