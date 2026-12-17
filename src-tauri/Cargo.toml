@@ -41,6 +41,30 @@ windows-sys = { version = "0.61", features = [
     "Win32_Graphics_Printing",
 ] }
 
+# Native printing (Guided workflow G1 spike, see src/native_print): the system
+# print dialog prefilled with the customer's settings (Dialogs, Gdi, Printing,
+# Xps, Memory), printer capability checks, and drawing PDF/JPEG/PNG pages with
+# Windows' built-in PDF and image decoders (Data_Pdf, Graphics_Imaging,
+# Storage). This exact version is already in Cargo.lock through Tauri (via
+# webview2-com), so no new third-party code is introduced.
+windows = { version = "=0.62.2", features = [
+    "Data_Pdf",
+    "Foundation",
+    "Graphics_Imaging",
+    "Storage",
+    "Storage_Streams",
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_Graphics_Printing",
+    "Win32_Security",
+    "Win32_Storage_Xps",
+    "Win32_System_Com",
+    "Win32_System_Memory",
+    "Win32_UI_Controls",
+    "Win32_UI_Controls_Dialogs",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration
 [profile.release]
