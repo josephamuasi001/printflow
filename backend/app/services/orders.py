@@ -86,7 +86,7 @@ from backend.app.models.payment import Payment
 from backend.app.models.portal import PortalSubmission
 from backend.app.models.price_list import PriceListVersion
 from backend.app.models.service import PRINTING
-from backend.app.services import audit, order_numbers, order_pricing
+from backend.app.services import audit, order_numbers, order_pricing, order_progress
 from backend.app.services import costs as cost_service
 from backend.app.services.order_pricing import LinePricingInput, PricedLine
 
@@ -485,6 +485,7 @@ class OrderDetail:
     employee_names: dict[uuid.UUID, str]  # who made, approved or voided adjustments
     accepted_by: Employee | None = None  # portal orders, once accepted
     portal_request: PortalSubmission | None = None  # portal orders: name, phone, reference
+    progress: order_progress.Progress | None = None  # guided workflow stage (worked out, not stored)
 
 
 @dataclass(frozen=True)
@@ -635,6 +636,7 @@ def _detail(session: Session, order: Order) -> OrderDetail:
         employee_names=names,
         accepted_by=accepted_by,
         portal_request=portal_request,
+        progress=order_progress.progress_of(session, order),
     )
 
 

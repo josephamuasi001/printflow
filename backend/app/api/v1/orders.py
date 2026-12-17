@@ -274,6 +274,34 @@ class AllowedOut(BaseModel):
     accept: bool  # a customer portal order this viewer may accept now
 
 
+class NextFileOut(BaseModel):
+    id: uuid.UUID
+    name: str
+    ready: bool  # prepared and printable now (else waiting for preparation)
+
+
+class OrderProgressOut(BaseModel):
+    """Where the order stands in the guided workflow (worked out from its
+    records, never stored). Amounts only for viewers with pricing.view;
+    everyone sees whether it is fully paid (owner's decision: operators may
+    know an order is paid, not how much it cost)."""
+
+    stage: Literal["accept", "review", "print", "checkout", "complete", "ready", "collected", "cancelled"]
+    needs_acceptance: bool  # portal orders; desk orders skip the Accept stage
+    files_required: int
+    files_printed: int
+    is_priced: bool
+    fully_paid: bool
+    ready_at: datetime | None
+    # The next required file to print; only for viewers with documents.view.
+    next_file: NextFileOut | None = None
+    # Only for viewers with pricing.view (absent otherwise).
+    total_pesewas: int | None = None
+    paid_pesewas: int | None = None
+    balance_pesewas: int | None = None
+    balance: str | None = None
+
+
 class PortalRequestOut(BaseModel):
     """Where a customer portal order came from."""
 
@@ -374,6 +402,7 @@ class OrderOut(BaseModel):
     updated_at: datetime
     lines: list[OrderLineOut]  # active lines first by number, then removed ones
     allowed: AllowedOut
+    progress: OrderProgressOut
     # Only for viewers with pricing.view (absent otherwise).
     pricing: OrderPricingOut | None = None
 
@@ -627,6 +656,30 @@ def _portal_out(detail: order_service.OrderDetail, permissions: Collection[Permi
     )
 
 
+def _progress_out(detail: order_service.OrderDetail, permissions: Collection[Permission]) -> OrderProgressOut:
+    progress = detail.progress
+    assert progress is not None  # every OrderDetail is built with its progress
+    out = OrderProgressOut(
+        stage=progress.stage,  # type: ignore[arg-type]
+        needs_acceptance=progress.needs_acceptance,
+        files_required=progress.files_required,
+        files_printed=progress.files_printed,
+        is_priced=progress.is_priced,
+        fully_paid=progress.fully_paid,
+        ready_at=progress.ready_at,
+    )
+    if Permission.DOCUMENTS_VIEW in permissions and progress.next_file_id is not None:
+        out.next_file = NextFileOut(
+            id=progress.next_file_id, name=progress.next_file_name or "", ready=progress.next_file_ready
+        )
+    if _shows_prices(permissions):
+        out.total_pesewas = progress.total_pesewas
+        out.paid_pesewas = progress.paid_pesewas
+        out.balance_pesewas = progress.balance_pesewas
+        out.balance = _amount(progress.balance_pesewas)
+    return out
+
+
 def _order_out(detail: order_service.OrderDetail, permissions: Collection[Permission]) -> OrderOut:
     order = detail.order
     allowed = order_service.allowed_actions(order, permissions)
@@ -665,6 +718,7 @@ def _order_out(detail: order_service.OrderDetail, permissions: Collection[Permis
             ],
             accept=allowed.accept,
         ),
+        progress=_progress_out(detail, permissions),
     )
     if _shows_prices(permissions):
         out.pricing = _pricing_out(detail, permissions)
