@@ -63,7 +63,7 @@ def test_every_route_has_exactly_one_access_marker(settings: Settings) -> None:
         rules = _rules(dependant)
         assert len(rules) == 1, f"{sorted(methods)} {path} has {len(rules)} access markers"
     # Existing routes, Phase 9/10, and Phase 11 audit/backup routes.
-    assert len(routes) == 108
+    assert len(routes) == 111
 
 
 def test_marker_check_detects_unmarked_and_double_marked_routes(settings: Settings) -> None:
@@ -154,6 +154,7 @@ def test_route_access_table(settings: Settings) -> None:
         ("PATCH", "/api/v1/orders/{order_id}/lines/{line_id}"): orders_manage,
         ("POST", "/api/v1/orders/{order_id}/lines/{line_id}/remove"): orders_manage,
         ("POST", "/api/v1/orders/{order_id}/status"): orders_status,
+        ("POST", "/api/v1/orders/{order_id}/accept"): orders_status,
         ("POST", "/api/v1/orders/{order_id}/cancel"): orders_cancel,
         ("GET", "/api/v1/orders/{order_id}/history"): orders_view,
         ("POST", "/api/v1/orders/{order_id}/adjustments"): orders_adjust,
@@ -230,6 +231,8 @@ def test_route_access_table(settings: Settings) -> None:
         ("GET", "/api/v1/portal/status"): portal_review,
         ("GET", "/api/v1/portal/qr.svg"): portal_review,
         ("PUT", "/api/v1/portal/settings"): portal_manage,
+        ("PUT", "/api/v1/portal/print-options"): portal_manage,
+        ("PUT", "/api/v1/portal/payment-details"): portal_manage,
         ("POST", "/api/v1/portal/settings/new-key"): portal_manage,
         ("PUT", "/api/v1/portal/services/{service_id}"): portal_manage,
         ("GET", "/api/v1/portal/requests"): portal_review,

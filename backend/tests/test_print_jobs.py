@@ -7,11 +7,10 @@ import uuid
 from typing import Any
 
 import pytest
-from alembic import command
 from fastapi.testclient import TestClient
 
 from backend.app.core.config import Settings
-from backend.app.db.migrations import alembic_config, apply_migrations
+from backend.app.db.migrations import apply_migrations
 from backend.app.db.session import Database
 from backend.app.models.document import Document
 from backend.app.services.documents import preparation, storage
@@ -19,6 +18,7 @@ from backend.tests import document_helpers as h
 from backend.tests.auth_helpers import audit_rows
 from backend.tests.order_helpers import Staff, error_code, new_order, staff  # noqa: F401
 from backend.tests.test_documents_api import DOCS, uploaded
+from backend.tests.test_order_pricing_database import _downgrade
 
 JOBS = "/api/v1/print-jobs"
 
@@ -207,16 +207,17 @@ def test_migration_requeues_existing_pdf_documents(
     order: dict[str, Any],
     database: Database,
 ) -> None:
-    with database.engine.connect() as connection:
-        command.downgrade(alembic_config(connection), "0009")
-        connection.commit()
-
+    # Upload with today's app, then go back to 0009 (foreign keys off while
+    # tables with rows are rebuilt, as the app does) and give the document
+    # its old state in plain SQL: the current models expect today's schema.
     document = uploaded(client, staff.operator, order["id"], "legacy.pdf", h.pdf_bytes())
-    with database.transaction() as session:
-        row = session.get(Document, uuid.UUID(document["id"]))
-        assert row is not None
-        row.preview_pages = 2
-        row.preparation_error = "old_preview_failure"
+    _downgrade(database, "0009")
+    with database.engine.begin() as connection:
+        result = connection.exec_driver_sql(
+            "UPDATE documents SET preview_pages = 2, preparation_error = 'old_preview_failure' WHERE id = ?",
+            (uuid.UUID(document["id"]).hex,),
+        )
+        assert result.rowcount == 1
 
     apply_migrations(database.path)
     with database.read() as session:

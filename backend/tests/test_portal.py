@@ -1,12 +1,15 @@
-"""Phase 7 M3: the customer upload portal (backend)."""
+"""The customer upload portal (Phase 7 M3, updated for Phase 12): settings,
+isolation, files, limits, expiry, protection, privacy and the listener.
+
+Phase 12 portal orders (prices, acceptance, tracking) are in
+test_portal_orders.py.
+"""
 
 from __future__ import annotations
 
-import hashlib
 import logging
 import socket
 import sqlite3
-from collections.abc import Iterator
 from typing import Any
 
 import httpx
@@ -15,70 +18,32 @@ from fastapi.testclient import TestClient
 
 from backend.app.core.config import Settings
 from backend.app.db.session import Database
-from backend.app.portal.app import create_portal_app
 from backend.app.portal.server import PortalServer
 from backend.app.services.documents import storage
 from backend.app.services.portal import requests as portal_requests
 from backend.app.services.portal import settings as portal_settings
 from backend.tests import document_helpers as h
-from backend.tests.auth_helpers import audit_rows
 from backend.tests.order_helpers import Staff, error_code, new_customer, staff  # noqa: F401
-from backend.tests.pricing_helpers import a4, ok, published_printing
-
-HOST, PORT = "192.168.1.20", 8380
-STAFF_PORTAL = "/api/v1/portal"
-NAME, PHONE = "Abena Ofori", "024 555 1234"
-
-
-@pytest.fixture
-def printing(client: TestClient, staff: Staff) -> dict[str, Any]:  # noqa: F811
-    service = published_printing(client, staff.owner)
-    ok(client.put(f"{STAFF_PORTAL}/services/{service['id']}", json={"visible": True}, headers=staff.owner.headers))
-    return service
-
-
-@pytest.fixture
-def key(client: TestClient, staff: Staff) -> str:  # noqa: F811
-    body = ok(
-        client.put(
-            f"{STAFF_PORTAL}/settings", json={"enabled": True, "host": HOST, "port": PORT}, headers=staff.owner.headers
-        )
-    )
-    return str(body["url"]).split("/p/")[1].strip("/")
-
-
-@pytest.fixture
-def portal(settings: Settings, database: Database) -> Iterator[TestClient]:
-    app = create_portal_app(settings, database, host=HOST, port=PORT)
-    with TestClient(app, base_url=f"http://{HOST}:{PORT}", raise_server_exceptions=False) as test_client:
-        yield test_client
-
-
-def start(portal: TestClient, key: str, name: str = NAME, phone: str = PHONE) -> dict[str, Any]:
-    return ok(portal.post(f"/p/{key}/api/requests", json={"full_name": name, "phone": phone}), 201)
-
-
-def upload(portal: TestClient, key: str, token: str, name: str, data: bytes) -> Any:
-    return portal.post(
-        f"/p/{key}/api/request/files",
-        content=data,
-        headers={"X-File-Name": name, "X-Portal-Token": token, "Content-Type": "application/octet-stream"},
-    )
-
-
-def choose(portal: TestClient, key: str, token: str, item_id: str, **body: Any) -> Any:
-    return portal.put(f"/p/{key}/api/request/files/{item_id}", json=body, headers={"X-Portal-Token": token})
-
-
-def submitted(portal: TestClient, key: str, printing: dict[str, Any], copies: int = 3) -> tuple[str, dict[str, Any]]:
-    """A submitted request: one 2-page PDF, A4 black and white single-sided."""
-    draft = start(portal, key)
-    token = draft["token"]
-    item = ok(upload(portal, key, token, "Thesis chapter 1.pdf", h.pdf_bytes(2)), 201)["files"][0]
-    body = ok(choose(portal, key, token, item["id"], service_id=printing["id"], selections=a4(), sides="single", copies=copies))
-    assert body["files"][0]["estimate_pesewas"] == 70 * 2 * copies
-    track = ok(portal.post(f"/p/{key}/api/request/submit", json={"message": "Please staple"}, headers={"X-Portal-Token": token}))
-    return token, track
+from backend.tests.portal_helpers import (  # noqa: F401
+    HOST,
+    NAME,
+    PHONE,
+    PORT,
+    STAFF_PORTAL,
+    choose,
+    draft,
+    key,
+    make_legacy_submitted,
+    one_file_request,
+    portal,
+    printing,
+    send,
+    start,
+    submitted,
+    track,
+    upload,
+)
+from backend.tests.pricing_helpers import ok
 
 
 def staff_list(client: TestClient, staff: Staff) -> list[dict[str, Any]]:  # noqa: F811
@@ -106,160 +71,114 @@ def test_settings_status_qr_and_permissions(client: TestClient, staff: Staff, ke
     assert new["url"] != status["url"]
 
 
-def test_portal_app_is_separate_and_guarded(portal: TestClient, key: str, printing: dict[str, Any]) -> None:
-    catalogue = ok(portal.get(f"/p/{key}/api/catalogue"))
-    assert [s["name"] for s in catalogue["services"]] == ["Document printing"]
-    assert catalogue["max_files"] == 20 and catalogue["max_request_mb"] == 500
-    response = portal.get(f"/p/{key}/api/catalogue")
+def test_portal_app_is_separate_and_guarded(portal: TestClient, key: str, printing: dict[str, Any]) -> None:  # noqa: F811
+    options = ok(portal.get(f"/p/{key}/api/options"))
+    assert (options["available"], options["paper"], options["max_files"], options["max_request_mb"]) == (True, "A4", 20, 500)
+    response = portal.get(f"/p/{key}/api/options")
     assert response.headers["cache-control"] == "no-store"
     assert response.headers["content-security-policy"].startswith("default-src 'none'")
 
-    assert portal.get("/p/wrong-key/api/catalogue").status_code == 404
+    assert portal.get("/p/wrong-key/api/options").status_code == 404
     # None of the employee API exists here.
     for path in ("/health", "/api/v1/orders", "/api/v1/auth/setup-status", "/api/v1/portal/status", "/docs"):
         assert portal.get(path).status_code == 404, path
     # The Host header must be the portal's own address.
-    assert portal.get(f"/p/{key}/api/catalogue", headers={"Host": "evil.example:8380"}).status_code == 400
+    assert portal.get(f"/p/{key}/api/options", headers={"Host": "evil.example:8380"}).status_code == 400
 
 
-def test_portal_off_or_service_not_ticked(
-    client: TestClient, staff: Staff, portal: TestClient, key: str, printing: dict[str, Any]  # noqa: F811
+def test_portal_off_or_printing_not_set_up(
+    client: TestClient, staff: Staff, portal: TestClient, key: str  # noqa: F811
 ) -> None:
-    ok(client.put(f"{STAFF_PORTAL}/services/{printing['id']}", json={"visible": False}, headers=staff.owner.headers))
-    assert ok(portal.get(f"/p/{key}/api/catalogue"))["services"] == []
-    token = start(portal, key)["token"]
-    item = ok(upload(portal, key, token, "a.pdf", h.pdf_bytes(1)), 201)["files"][0]
-    assert error_code(choose(portal, key, token, item["id"], service_id=printing["id"], selections=a4(), sides="single")) == (
-        422,
-        "unknown_service",
-    )
-    assert error_code(client.put(f"{STAFF_PORTAL}/services/{printing['id']}", json={"visible": True}, headers=staff.cashier.headers))[0] == 403
+    # No printing service chosen yet: the page says so and no request can start.
+    options = ok(portal.get(f"/p/{key}/api/options"))
+    assert (options["available"], options["colours"], options["lamination"]) == (False, [], None)
+    assert options["message"]
+    assert error_code(portal.post(f"/p/{key}/api/requests", json={"full_name": NAME, "phone": PHONE})) == (503, "not_available")
+    status = ok(client.get(f"{STAFF_PORTAL}/status", headers=staff.owner.headers))
+    assert status["ordering_available"] is False and status["ordering_problem"]
 
     ok(client.put(f"{STAFF_PORTAL}/settings", json={"enabled": False, "host": HOST}, headers=staff.owner.headers))
-    assert portal.get(f"/p/{key}/api/catalogue").status_code == 404
+    assert portal.get(f"/p/{key}/api/options").status_code == 404
 
 
-# --- the customer's request ----------------------------------------------------------------------------
+# --- files ------------------------------------------------------------------------------------------
 
 
-def test_submit_review_accept_walk_in(
+def test_only_pdf_and_images_and_dangerous_files_never_join(
+    portal: TestClient, key: str, printing: dict[str, Any]  # noqa: F811
+) -> None:
+    token = start(portal, key)["token"]
+    for name, data in (("Letter.docx", h.ooxml_bytes()), ("notes.txt", b"hello"), ("photo.png", h.png_bytes())):
+        response = upload(portal, key, token, name, data)
+        if name.endswith(".png"):
+            assert response.status_code == 201
+        else:
+            assert error_code(response) == (415, "file_type_not_accepted"), name
+    # A refused (dangerous) file never joins the request.
+    assert upload(portal, key, token, "run.pdf", b"MZ\x90\x00" + b"\x00" * 100).status_code == 422
+    assert [f["name"] for f in draft(portal, key, token)["files"]] == ["photo.png"]
+
+
+# --- Phase 7 requests sent before the upgrade -----------------------------------------------------
+
+
+def legacy_request(portal: TestClient, key: str, settings: Settings, copies: int = 3) -> str:  # noqa: F811
+    token, body = one_file_request(portal, key, h.pdf_bytes(2), copies=copies)
+    make_legacy_submitted(settings.database_path, body["reference"])
+    return token
+
+
+def test_legacy_requests_can_still_be_accepted_or_rejected(
     client: TestClient,
     staff: Staff,  # noqa: F811
-    portal: TestClient,
-    key: str,
-    printing: dict[str, Any],
-    database: Database,
+    portal: TestClient,  # noqa: F811
+    key: str,  # noqa: F811
+    printing: dict[str, Any],  # noqa: F811
     settings: Settings,
 ) -> None:
-    token, track = submitted(portal, key, printing)
-    assert (track["status"], track["estimate_pesewas"], track["estimate"], track["estimate_is_final"]) == (
-        "submitted",
-        420,
-        "GHS 4.20",
-        False,
-    )
-    # Tracking shows no name, phone or file name.
-    assert NAME not in str(track) and PHONE not in str(track) and "Thesis" not in str(track)
-    # The draft folder is empty: the file is now a stored original.
-    assert not any((settings.documents_dir / "portal").iterdir())
-
-    [listed] = staff_list(client, staff)
-    assert (listed["reference"], listed["customer_name"], listed["phone"]) == (track["reference"], NAME, PHONE)
-    detail = ok(client.get(f"{STAFF_PORTAL}/requests/{listed['id']}", headers=staff.cashier.headers))
-    [item] = detail["items"]
-    assert (item["name"], item["page_count"], item["estimate_pesewas"], item["document_status"]) == (
-        "Thesis chapter 1.pdf",
-        2,
-        420,
-        "ready",
-    )
-    # Reviewers can open the file before acceptance; operators cannot see it yet.
-    stored = ok(client.get(f"/api/v1/documents/{item['document_id']}", headers=staff.cashier.headers))
-    assert (stored["order_id"], stored["uploaded_by"]) == (None, None)
-    file = client.get(f"/api/v1/documents/{item['document_id']}/file", headers=staff.cashier.headers)
-    assert hashlib.sha256(file.content).hexdigest() == stored["sha256"]
-    assert client.get(f"/api/v1/documents/{item['document_id']}", headers=staff.operator.headers).status_code == 404
-
-    assert ok(client.post(f"{STAFF_PORTAL}/requests/{listed['id']}/review", headers=staff.cashier.headers))["status"] == "under_review"
-    assert ok(portal.get("/api/track", headers={"X-Portal-Token": token}))["status"] == "under_review"
-
-    accepted = ok(
-        client.post(f"{STAFF_PORTAL}/requests/{listed['id']}/accept", json={"customer": "walk_in"}, headers=staff.cashier.headers)
-    )
-    assert accepted["status"] == "accepted" and accepted["order_number"]
-    order = ok(client.get(f"/api/v1/orders/{accepted['order_id']}", headers=staff.cashier.headers))
-    assert (order["walk_in_name"], order["customer_notes"], order["pricing"]["total_pesewas"]) == (NAME, "Please staple", 420)
-    docs = ok(client.get(f"/api/v1/documents?order_id={order['id']}", headers=staff.operator.headers))["documents"]
-    assert [d["id"] for d in docs] == [item["document_id"]]
-
-    track = ok(portal.get("/api/track", headers={"X-Portal-Token": token}))
-    assert (track["status"], track["order_number"], track["order_status"]) == ("accepted", order["order_number"], "Received")
-    # A decision is final.
-    again = client.post(f"{STAFF_PORTAL}/requests/{listed['id']}/reject", json={"message": "Too late"}, headers=staff.owner.headers)
-    assert error_code(again) == (409, "already_decided")
-
-    rows = audit_rows(database)
-    assert {"portal.submitted", "portal.review_started", "portal.accepted"} <= {row.action for row in rows}
-    for row in rows:
-        details = row.details or ""
-        assert NAME not in details and "555" not in details and "Thesis" not in details
-
-
-def test_accept_with_new_or_existing_customer(
-    client: TestClient, staff: Staff, portal: TestClient, key: str, printing: dict[str, Any]  # noqa: F811
-) -> None:
     existing = new_customer(client, staff.cashier, "Abena O.", "+233 24 555 1234")
-    submitted(portal, key, printing)
-    submitted(portal, key, printing, copies=1)
-    first, second = staff_list(client, staff)  # newest first: 1 copy, then 3 copies
-    detail = ok(client.get(f"{STAFF_PORTAL}/requests/{first['id']}", headers=staff.cashier.headers))
-    assert [c["id"] for c in detail["same_phone_customers"]] == [existing]  # same last 9 digits
+    first_token = legacy_request(portal, key, settings)
+    second_token = legacy_request(portal, key, settings, copies=1)
+    assert track(portal, first_token)["status"] == "submitted"
+    newest, oldest = staff_list(client, staff)
+    detail = ok(client.get(f"{STAFF_PORTAL}/requests/{newest['id']}", headers=staff.cashier.headers))
+    assert [c["id"] for c in detail["same_phone_customers"]] == [existing]
+    assert ok(client.post(f"{STAFF_PORTAL}/requests/{newest['id']}/review", headers=staff.cashier.headers))["status"] == (
+        "under_review"
+    )
 
-    url = f"{STAFF_PORTAL}/requests/{first['id']}/accept"
+    url = f"{STAFF_PORTAL}/requests/{newest['id']}/accept"
     assert error_code(client.post(url, json={"customer": "existing"}, headers=staff.cashier.headers)) == (422, "customer_required")
     done = ok(client.post(url, json={"customer": "existing", "customer_id": existing}, headers=staff.cashier.headers))
-    assert ok(client.get(f"/api/v1/orders/{done['order_id']}", headers=staff.cashier.headers))["customer"]["id"] == existing
+    order = ok(client.get(f"/api/v1/orders/{done['order_id']}", headers=staff.cashier.headers))
+    # A legacy acceptance is an ordinary desk order made by the employee.
+    assert (order["customer"]["id"], order["source"], order["created_by"]["id"]) == (existing, "desk", str(staff.cashier.id))
+    assert order["pricing"]["total_pesewas"] == 100  # 2 pages x 1 copy x GHS 0.50
+    assert track(portal, second_token)["status"] == "accepted"
+    again = client.post(f"{url}", json={"customer": "walk_in"}, headers=staff.owner.headers)
+    assert error_code(again) == (409, "already_decided")
 
-    done = ok(client.post(f"{STAFF_PORTAL}/requests/{second['id']}/accept", json={"customer": "new"}, headers=staff.owner.headers))
-    order = ok(client.get(f"/api/v1/orders/{done['order_id']}", headers=staff.owner.headers))
-    assert (order["customer"]["full_name"], order["pricing"]["total_pesewas"]) == (NAME, 420)
-    assert order["customer"]["id"] != existing
-
-
-def test_reject_needs_a_message_shown_to_the_customer(
-    client: TestClient, staff: Staff, portal: TestClient, key: str, printing: dict[str, Any]  # noqa: F811
-) -> None:
-    token, _track = submitted(portal, key, printing)
-    [listed] = staff_list(client, staff)
-    url = f"{STAFF_PORTAL}/requests/{listed['id']}/reject"
-    assert error_code(client.post(url, json={"message": " "}, headers=staff.cashier.headers)) == (422, "message_required")
-    ok(client.post(url, json={"message": "The file is password protected."}, headers=staff.cashier.headers))
-    track = ok(portal.get("/api/track", headers={"X-Portal-Token": token}))
-    assert (track["status"], track["message"]) == ("rejected", "The file is password protected.")
+    reject_url = f"{STAFF_PORTAL}/requests/{oldest['id']}/reject"
+    assert error_code(client.post(reject_url, json={"message": " "}, headers=staff.cashier.headers)) == (422, "message_required")
+    ok(client.post(reject_url, json={"message": "The file is password protected."}, headers=staff.cashier.headers))
+    assert (track(portal, first_token)["status"], track(portal, first_token)["message"]) == (
+        "rejected",
+        "The file is password protected.",
+    )
     assert staff_list(client, staff) == []  # no longer waiting
 
 
-def test_office_file_waits_for_pages_and_bad_choices_are_refused(
-    portal: TestClient, key: str, printing: dict[str, Any]
+def test_new_requests_never_wait_in_the_review_list(
+    client: TestClient, staff: Staff, portal: TestClient, key: str, printing: dict[str, Any]  # noqa: F811
 ) -> None:
-    token = start(portal, key)["token"]
-    item = ok(upload(portal, key, token, "Letter.docx", h.ooxml_bytes()), 201)["files"][0]
-    assert item["page_count"] is None
-    body = ok(choose(portal, key, token, item["id"], service_id=printing["id"], selections=a4(), sides="single"))
-    assert (body["files"][0]["unpriced_reason"], body["estimate"]["complete"]) == ("pages_unknown", False)
-    body = ok(choose(portal, key, token, item["id"], service_id=printing["id"], selections=a4(), sides="single", pages=4))
-    assert body["files"][0]["estimate_pesewas"] == 280 and body["estimate"]["complete"] is True
-    bad = choose(portal, key, token, item["id"], service_id=printing["id"], selections={**a4(), "paper_size": "a9"}, sides="single", pages=1)
-    assert bad.status_code == 422
-    # A refused (dangerous) file never joins the request.
-    assert upload(portal, key, token, "run.pdf", b"MZ\x90\x00" + b"\x00" * 100).status_code == 422
-    assert len(ok(portal.get(f"/p/{key}/api/request", headers={"X-Portal-Token": token}))["files"]) == 1
+    submitted(portal, key, h.pdf_bytes(1))
+    assert staff_list(client, staff) == []
 
 
 # --- limits and expiry ----------------------------------------------------------------------------------
 
 
-def test_limits(portal: TestClient, key: str, printing: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> None:
+def test_limits(portal: TestClient, key: str, printing: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
     token = start(portal, key)["token"]
     monkeypatch.setattr(portal_requests, "MAX_FILES", 1)
     ok(upload(portal, key, token, "a.pdf", h.pdf_bytes(1)), 201)
@@ -275,13 +194,13 @@ def test_limits(portal: TestClient, key: str, printing: dict[str, Any], monkeypa
     monkeypatch.setattr(portal_requests, "MAX_FILES", 5)
     assert error_code(upload(portal, key, token, "c.pdf", h.pdf_bytes(1))) == (507, "disk_full")
     monkeypatch.setattr(portal_requests, "MAX_PENDING", 0)
-    response = portal.post(f"/p/{key}/api/request/submit", json={}, headers={"X-Portal-Token": token})
-    assert error_code(response) == (503, "too_many_pending")
-    assert error_code(portal.post(f"/p/{key}/api/request/submit", json={}, headers={"X-Portal-Token": "nope"}))[0] == 404
+    quote = draft(portal, key, token)["quote"]
+    assert error_code(send(portal, key, token, quote)) == (503, "too_many_pending")
+    assert error_code(send(portal, key, "nope", quote))[0] == 404
 
 
 def test_drafts_expire_and_their_files_are_deleted(
-    portal: TestClient, key: str, printing: dict[str, Any], database: Database, settings: Settings
+    portal: TestClient, key: str, printing: dict[str, Any], database: Database, settings: Settings  # noqa: F811
 ) -> None:
     token = start(portal, key)["token"]
     ok(upload(portal, key, token, "a.pdf", h.pdf_bytes(1)), 201)
@@ -291,22 +210,24 @@ def test_drafts_expire_and_their_files_are_deleted(
     assert error_code(upload(portal, key, token, "b.pdf", h.pdf_bytes(1))) == (410, "expired")
     assert portal_requests.expire_drafts(database, settings.documents_dir) == 1
     assert list((settings.documents_dir / "portal").iterdir()) == []
-    assert ok(portal.get("/api/track", headers={"X-Portal-Token": token}))["status"] == "expired"
+    assert track(portal, token)["status"] == "expired"
 
 
 # --- database protection --------------------------------------------------------------------------------
 
 
-def test_triggers_protect_submitted_requests(
-    portal: TestClient, key: str, printing: dict[str, Any], settings: Settings
+def test_triggers_protect_sent_requests(
+    portal: TestClient, key: str, printing: dict[str, Any], settings: Settings  # noqa: F811
 ) -> None:
-    submitted(portal, key, printing)
+    submitted(portal, key, h.pdf_bytes(1))
     with sqlite3.connect(settings.database_path) as connection:
         for statement in (
             "DELETE FROM portal_submissions",
             "DELETE FROM portal_submission_items",
             "UPDATE portal_submission_items SET copies = 99",
             "UPDATE portal_submissions SET phone = '000'",
+            "UPDATE portal_submissions SET status = 'rejected'",
+            "UPDATE portal_submissions SET order_id = NULL",
             "UPDATE documents SET submission_id = NULL",
         ):
             with pytest.raises(sqlite3.IntegrityError):
@@ -317,11 +238,11 @@ def test_triggers_protect_submitted_requests(
 
 
 def test_logs_never_contain_the_key_token_name_or_file_name(
-    portal: TestClient, key: str, printing: dict[str, Any], caplog: pytest.LogCaptureFixture
+    portal: TestClient, key: str, printing: dict[str, Any], caplog: pytest.LogCaptureFixture  # noqa: F811
 ) -> None:
     with caplog.at_level(logging.DEBUG):
-        token, _track = submitted(portal, key, printing)
-        portal.get("/api/track", headers={"X-Portal-Token": token})
+        token, _track = submitted(portal, key, h.pdf_bytes(1))
+        track(portal, token)
     # Only PrintFlow's own log lines (the test client's httpx logs full URLs).
     text = "\n".join(r.getMessage() for r in caplog.records if r.name.startswith("printflow"))
     assert "portal POST /p/{key}/api/request/submit -> 200" in text
@@ -345,15 +266,15 @@ def test_listener_starts_serves_and_stops(settings: Settings, database: Database
     try:
         status = server.apply()
         assert (status.running, status.port, status.error) == (True, port, None)
-        response = httpx.get(f"http://127.0.0.1:{port}/p/{'k' * 16}/api/catalogue", timeout=10)
-        assert response.status_code == 200 and response.json()["services"] == []
+        response = httpx.get(f"http://127.0.0.1:{port}/p/{'k' * 16}/api/options", timeout=10)
+        assert response.status_code == 200 and response.json()["available"] is False
         assert httpx.get(f"http://127.0.0.1:{port}/api/v1/orders", timeout=10).status_code == 404
     finally:
         server.stop()
     assert server.status().running is False
     # Windows retries a refused connection for about 2 s: refused or timed out.
     with pytest.raises((httpx.ConnectError, httpx.ConnectTimeout)):
-        httpx.get(f"http://127.0.0.1:{port}/p/{'k' * 16}/api/catalogue", timeout=2)
+        httpx.get(f"http://127.0.0.1:{port}/p/{'k' * 16}/api/options", timeout=2)
 
 
 # --- the customer pages (M4) ----------------------------------------------------------------------
@@ -379,10 +300,16 @@ def test_pages_and_assets_are_served_with_a_strict_policy(
                 assert portal.get(f"/static/{name}").status_code == 200
     asset = portal.get("/static/portal.js")
     assert asset.headers["content-type"].startswith("text/javascript")
-    assert "innerHTML" not in "".join((STATIC_DIR / n).read_text(encoding="utf-8") for n in STATIC_FILES)
+    scripts = "".join((STATIC_DIR / n).read_text(encoding="utf-8") for n in STATIC_FILES)
+    assert "innerHTML" not in scripts and "insertAdjacentHTML" not in scripts and "eval(" not in scripts
+    # Nothing is kept in the browser; the pages use the Phase 12 routes only.
+    assert "localStorage" not in scripts and "sessionStorage" not in scripts and "document.cookie" not in scripts
+    assert '"/options"' in scripts and "/catalogue" not in scripts
+    # The pages never work out prices: the quote they send is the server's.
+    assert "draft.quote.total_pesewas" in scripts and "price_pesewas *" not in scripts
     for bad in ("/static/portal.html", "/static/..%2Fapp.py", "/static/nothing.js", "/p/wrong/"):
         assert portal.get(bad).status_code == 404, bad
-    assert portal.get(f"/p/{key}/api/catalogue").headers["content-security-policy"].startswith("default-src 'none';")
+    assert portal.get(f"/p/{key}/api/options").headers["content-security-policy"].startswith("default-src 'none';")
 
     ok(client.put(f"{STAFF_PORTAL}/settings", json={"enabled": False, "host": HOST}, headers=staff.owner.headers))
     assert portal.get(f"/p/{key}/").status_code == 404  # off: no upload page

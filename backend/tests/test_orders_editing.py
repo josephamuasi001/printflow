@@ -356,6 +356,7 @@ def test_operator_cannot_edit(client: TestClient, staff: Staff) -> None:
         "edit_requires_reason": False,
         "cancel": False,
         "statuses": [{"status": "in_progress", "label": "In progress", "reason_required": False}],
+        "accept": False,
     }
 
 

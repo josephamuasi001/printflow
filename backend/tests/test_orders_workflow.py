@@ -60,6 +60,7 @@ def test_create_order_with_two_document_lines(client: TestClient, database: Data
         "edit_requires_reason": False,
         "cancel": True,
         "statuses": [{"status": "in_progress", "label": "In progress", "reason_required": False}],
+        "accept": False,
     }
     (created,) = events(database, order["id"])
     assert (created.event_type, created.to_status, created.employee_id) == ("created", "received", staff.cashier.id)
@@ -94,7 +95,7 @@ def test_received_to_collected(client: TestClient, database: Database, staff: St
     order = moved(client, staff.cashier, order, "collected")
     assert (order["status"], order["version"]) == ("collected", 4)
     assert order["collected_at"] is not None
-    assert order["allowed"] == {"edit": False, "edit_requires_reason": False, "cancel": False, "statuses": []}
+    assert order["allowed"] == {"edit": False, "edit_requires_reason": False, "cancel": False, "statuses": [], "accept": False}
 
     steps = [(e.event_type, e.from_status, e.to_status) for e in events(database, order["id"])]
     assert steps == [
@@ -204,7 +205,13 @@ def test_cancel_requires_a_reason(client: TestClient, database: Database, staff:
     cancelled = response.json()
     assert (cancelled["status"], cancelled["cancel_reason"]) == ("cancelled", "Customer no longer needs it")
     assert cancelled["cancelled_at"] is not None
-    assert cancelled["allowed"] == {"edit": False, "edit_requires_reason": False, "cancel": False, "statuses": []}
+    assert cancelled["allowed"] == {
+        "edit": False,
+        "edit_requires_reason": False,
+        "cancel": False,
+        "statuses": [],
+        "accept": False,
+    }
     last = events(database, order["id"])[-1]
     assert (last.event_type, last.from_status, last.to_status, last.reason) == (
         "cancelled",
