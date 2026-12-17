@@ -1813,3 +1813,43 @@ button.stage-bar__button {
     grid-template-columns: 1fr;
   }
 }
+
+/* --- Guided workflow G5: Paid checkout and the "tell the customer" card ---- */
+
+.checkout {
+  display: grid;
+  gap: 12px;
+  margin-top: 4px;
+}
+
+.checkout__balance {
+  margin: 0;
+  font-size: 1.1rem;
+}
+
+.checkout__methods {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 20px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.checkout__methods legend {
+  margin-bottom: 6px;
+  padding: 0;
+  font-weight: 600;
+}
+
+.customer-notice__message {
+  width: 100%;
+  margin: 4px 0 10px;
+  padding: 8px 10px;
+  font: inherit;
+  color: var(--color-text);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  resize: none;
+}

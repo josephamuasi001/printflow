@@ -76,11 +76,21 @@ export function getOrderPayments(orderId: string): Promise<PaymentHistory> {
   return apiRequest(`${BASE}/orders/${encodeURIComponent(orderId)}`);
 }
 
-export function recordPayment(orderId: string, method: PaymentMethod, amount: string, idempotencyKey: string): Promise<PaymentHistory> {
-  return apiRequest(`${BASE}/orders/${encodeURIComponent(orderId)}`, {
-    method: "POST",
-    body: { method, amount, idempotency_key: idempotencyKey },
-  });
+/**
+ * ``expectedBalancePesewas`` (G5 "Paid"): the balance the screen showed. If
+ * the balance changed meanwhile the backend records nothing and answers 409
+ * ``balance_changed``.
+ */
+export function recordPayment(
+  orderId: string,
+  method: PaymentMethod,
+  amount: string,
+  idempotencyKey: string,
+  expectedBalancePesewas?: number,
+): Promise<PaymentHistory> {
+  const body: Record<string, unknown> = { method, amount, idempotency_key: idempotencyKey };
+  if (expectedBalancePesewas !== undefined) body.expected_balance_pesewas = expectedBalancePesewas;
+  return apiRequest(`${BASE}/orders/${encodeURIComponent(orderId)}`, { method: "POST", body });
 }
 
 export function issuePaymentReceipt(paymentId: string): Promise<PaymentReceipt> {

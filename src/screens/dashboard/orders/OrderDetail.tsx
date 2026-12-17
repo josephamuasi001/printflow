@@ -187,6 +187,19 @@ export function OrderDetail({ orderId, message: initialMessage = null, canAddCus
         apply={apply}
         canPrint={Boolean(documents?.canPrint)}
         canTakePayment={payments !== undefined}
+        // Only staff with customers.view get onOpenCustomer (and phone numbers).
+        canSeePhone={onOpenCustomer !== undefined}
+        explain={explain}
+        onPaid={(history) => {
+          if (history) {
+            setPaymentHistory(history);
+            setPaymentLoadError(null);
+            void refresh();
+          } else {
+            // The balance changed elsewhere: load the order and its payments again.
+            void load();
+          }
+        }}
         viewing={viewingNow}
         onBackToCurrent={() => setViewing(null)}
         onPrintFile={setPrintingFile}

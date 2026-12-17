@@ -276,8 +276,16 @@ export interface Order {
   lines: OrderLine[];
   allowed: AllowedActions;
   progress: OrderProgress;
+  /** G5: staff confirmed they told the customer it is ready (null until then). */
+  notification: OrderNotification | null;
   /** Absent without pricing.view (operators). */
   pricing?: OrderPricing;
+}
+
+export interface OrderNotification {
+  method: "sms";
+  sent_at: string;
+  sent_by: string | null;
 }
 
 export interface OrderPage {
@@ -444,6 +452,11 @@ export function changeOrderStatus(id: string, body: Versioned & { to_status: Ord
 /** Accept an order a customer sent from the portal (the status stays Received). */
 export function acceptOrder(id: string, body: { version: number }): Promise<Order> {
   return apiRequest(orderUrl(id, "/accept"), { method: "POST", body });
+}
+
+/** G5: staff sent the "ready for pickup" SMS themselves; PrintFlow records it (customers.view). */
+export function recordCustomerNotified(id: string): Promise<Order> {
+  return apiRequest(orderUrl(id, "/customer-notified"), { method: "POST", body: { method: "sms" } });
 }
 
 export function cancelOrder(id: string, body: { version: number; reason: string }): Promise<Order> {

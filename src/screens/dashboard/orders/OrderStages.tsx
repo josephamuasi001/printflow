@@ -1,9 +1,10 @@
 import { useState, type ReactNode } from "react";
 
 import { acceptOrder, changeOrderStatus, type Order, type OrderStage } from "../../../api/orders";
+import type { PaymentHistory } from "../../../api/payments";
 import { FormError, type ErrorView } from "../../../components/Form";
 import { formatDateTime } from "../../../utils/format";
-import { formatPesewas } from "../../../utils/money";
+import { CustomerNotice, PaidCheckout } from "./OrderCheckout";
 
 /**
  * Guided workflow (G4): the order's code, customer and stage always at the
@@ -117,6 +118,11 @@ interface StagePanelProps {
   canPrint: boolean;
   /** payments.record: this person takes the money at Checkout. */
   canTakePayment: boolean;
+  /** customers.view: this person sees the phone number and sends the "ready" SMS. */
+  canSeePhone: boolean;
+  explain: (error: unknown) => ErrorView;
+  /** Checkout recorded a payment (or found the balance changed). */
+  onPaid: (history: PaymentHistory | null) => void;
   /** A completed stage the user clicked to look back at (read-only). */
   viewing: OrderStage | null;
   onBackToCurrent: () => void;
@@ -125,7 +131,19 @@ interface StagePanelProps {
 }
 
 /** The current stage: what it needs, and its one main action. */
-export function StagePanel({ order, apply, canPrint, canTakePayment, viewing, onBackToCurrent, onPrintFile, onTakePayment }: StagePanelProps) {
+export function StagePanel({
+  order,
+  apply,
+  canPrint,
+  canTakePayment,
+  canSeePhone,
+  explain,
+  onPaid,
+  viewing,
+  onBackToCurrent,
+  onPrintFile,
+  onTakePayment,
+}: StagePanelProps) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<ErrorView | null>(null);
   const { progress } = order;
@@ -160,6 +178,7 @@ export function StagePanel({ order, apply, canPrint, canTakePayment, viewing, on
   let title: string;
   let body: ReactNode;
   let action: ReactNode = null;
+  let extra: ReactNode = null;
 
   switch (progress.stage) {
     case "accept":
@@ -219,17 +238,8 @@ export function StagePanel({ order, apply, canPrint, canTakePayment, viewing, on
         body = "This order is not fully priced yet, so its payment cannot be recorded.";
         action = <p className="muted">Price every line first (front desk).</p>;
       } else if (canTakePayment) {
-        body = (
-          <>
-            Balance due: <strong>{formatPesewas(progress.balance_pesewas ?? null)}</strong>
-            {progress.paid_pesewas ? ` (already paid ${formatPesewas(progress.paid_pesewas)})` : ""}.
-          </>
-        );
-        action = (
-          <button type="button" className="button" onClick={onTakePayment}>
-            Take payment
-          </button>
-        );
+        body = "Everything is printed. Take the full balance, then complete the order.";
+        extra = <PaidCheckout order={order} explain={explain} onPaid={onPaid} onOtherAmount={onTakePayment} />;
       } else {
         body = "Everything is printed. The customer still has to pay.";
         action = <p className="muted">Waiting for the cashier to take payment.</p>;
@@ -237,10 +247,10 @@ export function StagePanel({ order, apply, canPrint, canTakePayment, viewing, on
       break;
     case "complete":
       title = "Complete the order";
-      body = "Everything is printed and fully paid.";
+      body = "Everything is printed and fully paid. Completing marks it ready for pickup and updates the customer's tracking page.";
       action = allowedTo("ready_for_pickup") ? (
-        <button type="button" className="button" disabled={busy} onClick={() => moveTo("ready_for_pickup", "The order is ready for pickup.")}>
-          {busy ? "Saving…" : "Mark ready for pickup"}
+        <button type="button" className="button" disabled={busy} onClick={() => moveTo("ready_for_pickup", "Order complete: ready for pickup.")}>
+          {busy ? "Saving…" : "Complete order"}
         </button>
       ) : (
         <p className="muted">You cannot complete this order.</p>
@@ -249,6 +259,7 @@ export function StagePanel({ order, apply, canPrint, canTakePayment, viewing, on
     case "ready":
       title = "Ready for pickup";
       body = progress.ready_at ? `Ready since ${formatDateTime(progress.ready_at)}.` : "Waiting for the customer to collect it.";
+      extra = <CustomerNotice order={order} canSeePhone={canSeePhone} apply={apply} />;
       action = allowedTo("collected") ? (
         <button type="button" className="button" disabled={busy} onClick={() => moveTo("collected", "The order was collected.")}>
           {busy ? "Saving…" : "Mark collected"}
@@ -260,6 +271,7 @@ export function StagePanel({ order, apply, canPrint, canTakePayment, viewing, on
     case "collected":
       title = "Collected";
       body = order.collected_at ? `Collected on ${formatDateTime(order.collected_at)}. This order is finished.` : "This order is finished.";
+      extra = <CustomerNotice order={order} canSeePhone={canSeePhone} apply={apply} />;
       break;
     case "cancelled":
     default:
@@ -272,6 +284,7 @@ export function StagePanel({ order, apply, canPrint, canTakePayment, viewing, on
     <section className="panel stage-panel" aria-live="polite">
       <h2>{title}</h2>
       <p>{body}</p>
+      {extra}
       {action && <div className="button-row">{action}</div>}
       <FormError error={error} />
     </section>
