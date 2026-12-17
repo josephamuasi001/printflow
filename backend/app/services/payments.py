@@ -187,7 +187,12 @@ def record_payment(
     method: str,
     amount: object,
     idempotency_key: uuid.UUID,
+    expected_balance_pesewas: int | None = None,
 ) -> PaymentHistory:
+    """``expected_balance_pesewas`` (G5, the one-tap "Paid" button): the
+    balance the screen showed. If it no longer matches, nothing is recorded
+    and the caller gets a 409, so a stale screen never takes a wrong amount.
+    A repeated request key still returns the first result unchanged."""
     if method not in PAYMENT_METHODS:
         raise PaymentError("invalid_method", "Choose Cash, Mobile Money, or bank transfer.", 422)
     received = money.parse_amount(amount, what="payment amount")
@@ -216,6 +221,11 @@ def record_payment(
         balance = order.total_pesewas - _paid_total(session, order.id)
         if balance <= 0:
             raise PaymentError("already_paid", "This order has no balance due.")
+        if expected_balance_pesewas is not None and expected_balance_pesewas != balance:
+            raise PaymentError(
+                "balance_changed",
+                "The balance changed since this screen loaded. Check the new balance before taking payment.",
+            )
         if received > balance and method != "cash":
             raise PaymentError(
                 "noncash_overpayment",

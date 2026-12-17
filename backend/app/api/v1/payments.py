@@ -78,6 +78,8 @@ class RecordPaymentBody(BaseModel):
     method: PaymentMethod
     amount: Annotated[StrictStr, Field(min_length=1, max_length=12)]
     idempotency_key: uuid.UUID
+    # G5: the balance the screen showed; a different current balance gives 409.
+    expected_balance_pesewas: Annotated[int, Field(strict=True, ge=0, le=10**12)] | None = None
 
 
 class ReceiptOut(_Out):
@@ -180,6 +182,7 @@ def record_payment(
             method=body.method,
             amount=body.amount,
             idempotency_key=body.idempotency_key,
+            expected_balance_pesewas=body.expected_balance_pesewas,
         )
     return _history_out(result)
 
