@@ -35,6 +35,7 @@ from backend.tests.pricing_helpers import (
     new_service,
     ok,
     publish,
+    publish_with_old_taxes,
     published_printing,
     set_prices,
     start_draft,
@@ -332,12 +333,14 @@ def test_removing_a_line_updates_the_totals(client: TestClient, staff: Staff, pr
     assert done["pricing"]["total_pesewas"] == 70
 
 
-def test_taxes_of_the_price_list_are_added_when_configured(
-    client: TestClient, staff: Staff, printing: dict[str, Any]  # noqa: F811
+def test_taxes_of_an_old_price_list_are_added(
+    client: TestClient, staff: Staff, printing: dict[str, Any], monkeypatch: pytest.MonkeyPatch  # noqa: F811
 ) -> None:
+    """Taxes are off and cannot be published now, but a list published with
+    taxes before that (the real list 3) still prices orders consistently."""
     start_draft(client, staff.owner)
     ok(client.put(f"{DRAFT}/taxes", json={"taxes": [{"name": "Test tax", "rate_percent": "12.5"}]}, headers=staff.owner.headers))
-    publish(client, staff.owner)
+    publish_with_old_taxes(client, staff.owner, monkeypatch)
     order = create(client, staff.cashier, priced_line(printing["id"], pages=3))  # 2.10
     pricing = order["pricing"]
     assert pricing["subtotal_pesewas"] == 210

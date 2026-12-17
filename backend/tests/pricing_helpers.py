@@ -9,8 +9,10 @@ from __future__ import annotations
 
 from typing import Any
 
+import pytest
 from fastapi.testclient import TestClient
 
+from backend.app.services.pricing import price_lists
 from backend.tests.order_helpers import Person
 
 PRICING = "/api/v1/pricing"
@@ -70,6 +72,16 @@ def set_prices(client: TestClient, who: Person, service_id: str, rates: list[dic
 def publish(client: TestClient, who: Person) -> dict[str, Any]:
     draft = ok(client.get(DRAFT, headers=who.headers))
     return ok(client.post(f"{DRAFT}/publish", json={"revision": draft["revision"]}, headers=who.headers))
+
+
+def publish_with_old_taxes(client: TestClient, who: Person, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
+    """Publish a draft that holds taxes, as was possible before taxes were
+    blocked at publishing (the real list 3 has a 1% tax). Only for tests of
+    what happens with such a list; normal publishing refuses it."""
+    check = price_lists._check_draft
+    with monkeypatch.context() as patch:
+        patch.setattr(price_lists, "_check_draft", lambda session, draft: [p for p in check(session, draft) if p.code != "taxes_off"])
+        return publish(client, who)
 
 
 def published_printing(client: TestClient, who: Person) -> dict[str, Any]:

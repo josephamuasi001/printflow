@@ -17,6 +17,9 @@ from fastapi.testclient import TestClient
 from backend.app.core.config import Settings
 from backend.app.db.migrations import apply_migrations
 from backend.app.db.session import Database
+from backend.app.services import order_pricing
+from backend.app.services.portal import print_options
+from backend.app.services.portal import requests as portal_requests
 from backend.tests import document_helpers as h
 from backend.tests.auth_helpers import audit_rows
 from backend.tests.db_helpers import HEAD, raw_query, revision_of
@@ -40,7 +43,16 @@ from backend.tests.portal_helpers import (  # noqa: F401
     track,
     upload,
 )
-from backend.tests.pricing_helpers import SERVICES, new_service, ok, printing_service, publish, set_prices, start_draft
+from backend.tests.pricing_helpers import (
+    SERVICES,
+    new_service,
+    ok,
+    printing_service,
+    publish,
+    publish_with_old_taxes,
+    set_prices,
+    start_draft,
+)
 from backend.tests.test_order_pricing_database import _downgrade
 
 
@@ -508,3 +520,147 @@ def test_only_portal_orders_record_a_payment_choice(client: TestClient, staff: S
         ):
             with pytest.raises(sqlite3.IntegrityError):
                 connection.execute(statement)
+
+
+# --- prices stay consistent: quote, order and tracking (FCP-Y9H regression) ----------------------------------
+# A customer's order failed with "An unexpected error occurred" because the
+# published list held a 1% tax: the order's total included it, the price the
+# customer confirmed did not. Taxes are off; these keep every total in step.
+
+TWO_FILES_PESEWAS = 2 * 200 + 12 * 50 * 15  # 2 colour sides, plus 12 B&W sides x 15 copies = GHS 94.00
+
+
+def two_file_request(portal: TestClient, key: str) -> tuple[str, dict[str, Any]]:  # noqa: F811
+    """A draft like FCP-Y9H, with made-up files: (token, draft)."""
+    token = start(portal, key)["token"]
+    first = ok(upload(portal, key, token, "Transcript.pdf", h.pdf_bytes(2, landscape_last=False)), 201)["files"][0]
+    ok(choose(portal, key, token, first["id"], colour="colour"))
+    files = ok(upload(portal, key, token, "Group work.pdf", h.pdf_bytes(12, landscape_last=False)), 201)["files"]
+    [second] = [f for f in files if f["id"] != first["id"]]
+    return token, ok(choose(portal, key, token, second["id"], copies=15))
+
+
+def draft_files(settings: Settings) -> list[str]:
+    folder = settings.documents_dir / "portal"
+    return sorted(p.name for p in folder.iterdir()) if folder.exists() else []
+
+
+def nothing_was_created(client: TestClient, staff: Staff, database: Database) -> None:  # noqa: F811
+    assert portal_orders(client, staff) == []
+    for table in ("orders", "order_lines", "order_events", "documents"):
+        assert raw_query(database.path, f"SELECT count(*) FROM {table}") == [(0,)], table
+    assert raw_query(database.path, "SELECT status, order_id FROM portal_submissions") == [("draft", None)]
+    assert audit_rows(database, "portal.order_submitted") == []
+
+
+def test_pages_and_copies_give_the_same_total_everywhere(
+    client: TestClient, staff: Staff, portal: TestClient, key: str, printing: dict[str, Any]  # noqa: F811
+) -> None:
+    token, body = two_file_request(portal, key)
+    assert [f["price_pesewas"] for f in body["files"]] == [400, 9000]
+    assert body["quote"]["total_pesewas"] == TWO_FILES_PESEWAS
+    tracked = ok(send(portal, key, token, body["quote"]))
+    assert tracked["total_pesewas"] == TWO_FILES_PESEWAS
+    order = the_order(client, staff)
+    assert sum(line["price"]["subtotal_pesewas"] for line in order["lines"]) == TWO_FILES_PESEWAS
+    assert (order["pricing"]["tax_pesewas"], order["pricing"]["total_pesewas"]) == (0, TWO_FILES_PESEWAS)
+    assert track(portal, token)["payment"]["total_pesewas"] == TWO_FILES_PESEWAS
+
+
+def test_a_changed_price_with_copies_is_confirmed_then_matches(
+    client: TestClient, staff: Staff, portal: TestClient, key: str, printing: dict[str, Any]  # noqa: F811
+) -> None:
+    token, body = two_file_request(portal, key)
+    start_draft(client, staff.owner)
+    ok(set_prices(client, staff.owner, printing["id"], [{**PORTAL_RATES[0], "amount": "0.60"}, *PORTAL_RATES[1:]]))
+    publish(client, staff.owner)
+
+    response = send(portal, key, token, body["quote"])
+    assert error_code(response) == (409, "price_changed")
+    new_quote = response.json()["error"]["details"]["request"]["quote"]
+    assert new_quote["total_pesewas"] == 2 * 200 + 12 * 60 * 15
+    assert portal_orders(client, staff) == []
+
+    assert ok(send(portal, key, token, new_quote))["total_pesewas"] == new_quote["total_pesewas"]
+    assert the_order(client, staff)["pricing"]["total_pesewas"] == new_quote["total_pesewas"]
+    assert track(portal, token)["payment"]["total_pesewas"] == new_quote["total_pesewas"]
+
+
+def test_a_price_list_with_taxes_stops_phone_orders_safely(
+    client: TestClient,
+    staff: Staff,  # noqa: F811
+    portal: TestClient,  # noqa: F811
+    key: str,  # noqa: F811
+    printing: dict[str, Any],  # noqa: F811
+    settings: Settings,
+    database: Database,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    token, body = two_file_request(portal, key)
+    files = draft_files(settings)
+    assert len(files) == 2
+
+    # Like the real list 3: published with a 1% tax before taxes were blocked.
+    start_draft(client, staff.owner)
+    ok(client.put("/api/v1/pricing/price-lists/draft/taxes", json={"taxes": [{"name": "Joe", "rate_percent": "1"}]}, headers=staff.owner.headers))
+    publish_with_old_taxes(client, staff.owner, monkeypatch)
+
+    options = ok(portal.get(f"/p/{key}/api/options"))
+    assert (options["available"], options["message"]) == (False, print_options.NOT_AVAILABLE)
+    status = ok(client.get(f"{STAFF_PORTAL}/status", headers=staff.owner.headers))
+    assert status["ordering_available"] is False
+    assert "has taxes (Joe)" in status["ordering_problem"]
+
+    response = send(portal, key, token, body["quote"])
+    assert error_code(response) == (503, "not_available")
+    assert response.json()["error"]["message"] == print_options.NOT_AVAILABLE
+    nothing_was_created(client, staff, database)
+    assert draft_files(settings) == files
+
+    # A new list without the tax: the same draft goes through at the same price.
+    start_draft(client, staff.owner)
+    ok(client.put("/api/v1/pricing/price-lists/draft/taxes", json={"taxes": []}, headers=staff.owner.headers))
+    publish(client, staff.owner)
+    assert ok(portal.get(f"/p/{key}/api/options"))["available"] is True
+    response = send(portal, key, token, body["quote"])
+    assert error_code(response) == (409, "price_changed")  # a newer price list: confirm again
+    new_quote = response.json()["error"]["details"]["request"]["quote"]
+    assert new_quote["total_pesewas"] == TWO_FILES_PESEWAS
+    assert ok(send(portal, key, token, new_quote))["total_pesewas"] == TWO_FILES_PESEWAS
+    assert the_order(client, staff)["pricing"]["total_pesewas"] == TWO_FILES_PESEWAS
+
+
+def test_a_failed_price_check_answers_plainly_and_changes_nothing(
+    client: TestClient,
+    staff: Staff,  # noqa: F811
+    portal: TestClient,  # noqa: F811
+    key: str,  # noqa: F811
+    printing: dict[str, Any],  # noqa: F811
+    settings: Settings,
+    database: Database,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    token, body = two_file_request(portal, key)
+    files = draft_files(settings)
+    refresh = order_pricing.refresh_totals
+
+    def off_by_one(session: Any, order: Any) -> None:  # forces the "must never happen" case
+        refresh(session, order)
+        if order.total_pesewas is not None:  # as an unexpected tax would (totals must still add up)
+            order.tax_pesewas += 1
+            order.total_pesewas += 1
+
+    with monkeypatch.context() as patch:
+        patch.setattr(order_pricing, "refresh_totals", off_by_one)
+        response = send(portal, key, token, body["quote"])
+    assert error_code(response) == (409, "price_check_failed")
+    assert response.json()["error"]["message"] == portal_requests.PRICE_CHECK_FAILED
+    nothing_was_created(client, staff, database)
+    assert draft_files(settings) == files
+    logged = caplog.text
+    assert "differs from the confirmed price" in logged
+    assert NAME not in logged and PHONE not in logged and "Group work" not in logged
+
+    # Nothing was lost: the same request sends normally afterwards.
+    assert ok(send(portal, key, token, body["quote"]))["total_pesewas"] == TWO_FILES_PESEWAS

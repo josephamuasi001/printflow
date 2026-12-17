@@ -271,8 +271,8 @@ def update_payment_details(
 def ordering_problem(database: Database) -> str | None:
     """Why customers cannot order from their phones now (for staff), or
     None when everything needed is in place: the printing service, a
-    published price list with A4 prices for each colour, and a price for the
-    lamination extra when one is chosen."""
+    published price list without taxes (taxes are off) with A4 prices for
+    each colour, and a price for the lamination extra when one is chosen."""
     from backend.app.services import order_pricing
     from backend.app.services.portal import print_options
     from backend.app.services.pricing import engine
@@ -290,6 +290,10 @@ def ordering_problem(database: Database) -> str | None:
             version = order_pricing.current_version(session)
         except NotFoundError:
             return "Publish a price list first."
+        taxes = order_pricing.version_taxes(session, version)
+        if taxes:
+            names = ", ".join(tax.name for tax in taxes)
+            return f"The published price list has taxes ({names}). Taxes are off: publish a price list without taxes."
 
         def priced(colour: str, laminate: bool) -> bool:
             inputs = setup.inputs(pages=1, colour=colour, sides=engine.SINGLE, laminate=laminate)

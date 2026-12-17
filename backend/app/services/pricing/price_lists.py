@@ -8,7 +8,8 @@ Workflow (owner's decisions):
    At most one draft exists at a time.
 2. They enter or change prices in the draft: per service, the full set of
    rates plus the minimum charge (and, for size-priced services, the minimum
-   billable area); and the taxes (none by default).
+   billable area); and the taxes (none by default). Taxes are OFF at Faya
+   Consult: a draft holding any tax cannot be published.
 3. PUBLISH checks the whole draft. Any error (a service without prices, a
    price for something archived, overlapping page ranges, an extra without a
    price...) blocks publishing and every problem is listed. Missing
@@ -270,6 +271,9 @@ def get_draft(database: Database) -> DraftView:
 # --- validation -----------------------------------------------------------------------------------
 
 
+TAXES_OFF_MESSAGE = "Taxes are off at Faya Consult: remove the taxes before publishing."
+
+
 def _check_draft(session: Session, draft: PriceListVersion) -> list[engine.Problem]:
     """Every problem with the draft: errors first, then warnings."""
     problems: list[engine.Problem] = []
@@ -295,6 +299,11 @@ def _check_draft(session: Session, draft: PriceListVersion) -> list[engine.Probl
         rows = load_service(session, service.id)
         service_rates = [r for r in rates if r.service_id == service.id]
         problems.extend(engine.validate(definition(rows), _prices(terms.get(service.id), service_rates)))
+    # Taxes are off at Faya Consult (Phase 6). Tax rows stay stored, but a
+    # list holding any cannot be published: order totals would include them
+    # while prices shown elsewhere (the customer portal) do not.
+    if session.scalar(select(func.count()).select_from(PriceListTax).where(PriceListTax.version_id == draft.id)):
+        problems.append(engine.Problem("error", "taxes_off", TAXES_OFF_MESSAGE))
     problems.sort(key=lambda p: p.level != "error")
     return problems
 

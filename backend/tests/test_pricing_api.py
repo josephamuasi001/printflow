@@ -19,6 +19,7 @@ from backend.app.models.employee import Employee
 from backend.app.services.pricing import catalogue, common, price_lists
 from backend.app.services.pricing import settings as pricing_settings
 from backend.tests.auth_helpers import OWNER_PASSWORD, OWNER_USERNAME, audit_rows, details_of, login_token
+from backend.tests.db_helpers import raw_query
 from backend.tests.order_helpers import Staff, error_code, staff  # noqa: F401
 from backend.tests.pricing_helpers import (
     DRAFT,
@@ -33,6 +34,7 @@ from backend.tests.pricing_helpers import (
     option,
     printing_service,
     publish,
+    publish_with_old_taxes,
     published_printing,
     set_prices,
     start_draft,
@@ -481,7 +483,9 @@ def test_banner_calculation_with_minimum_area_and_extras(client: TestClient, sta
     assert result["total"] == "117.00"
 
 
-def test_taxes_are_configurable_but_none_by_default(client: TestClient, database: Database, staff: Staff) -> None:  # noqa: F811
+def test_taxes_are_stored_on_drafts_but_none_by_default(
+    client: TestClient, database: Database, staff: Staff, monkeypatch: pytest.MonkeyPatch  # noqa: F811
+) -> None:
     service = new_service(client, staff.owner)
     draft = start_draft(client, staff.owner)
     assert draft["taxes"] == []
@@ -491,10 +495,31 @@ def test_taxes_are_configurable_but_none_by_default(client: TestClient, database
     assert error_code(
         client.put(f"{DRAFT}/taxes", json={"taxes": [{"name": "A", "rate_percent": "1"}, {"name": "a", "rate_percent": "2"}]}, headers=staff.owner.headers)
     ) == (422, "duplicate_tax")
-    publish(client, staff.owner)
+    publish_with_old_taxes(client, staff.owner, monkeypatch)  # as list 3 was, before taxes were blocked
     result = ok(calc(client, staff.cashier, service["id"], quantity="3"))
     assert (result["subtotal_pesewas"], result["taxes"][0]["amount_pesewas"], result["total_pesewas"]) == (3000, 75, 3075)
     assert details_of(audit_rows(database, "pricing.draft_taxes_set")[-1]) == {"taxes": 1}
+
+
+def test_a_draft_with_taxes_cannot_be_published(client: TestClient, database: Database, staff: Staff) -> None:  # noqa: F811
+    """Taxes are off at Faya Consult (Phase 6): the draft shows the problem at
+    once, publishing is refused, and the tax rows are kept, not deleted."""
+    service = new_service(client, staff.owner)
+    start_draft(client, staff.owner)
+    ok(set_prices(client, staff.owner, service["id"], [{"component": "unit_rate", "amount": "10.00"}]))
+    draft = ok(client.put(f"{DRAFT}/taxes", json={"taxes": [{"name": "Joe", "rate_percent": "1"}]}, headers=staff.owner.headers))
+    assert {"level": "error", "code": "taxes_off"} in [{"level": p["level"], "code": p["code"]} for p in draft["problems"]]
+    response = client.post(f"{DRAFT}/publish", json={"revision": draft["revision"]}, headers=staff.owner.headers)
+    assert response.status_code == 422, response.text
+    body = response.json()["error"]
+    assert body["code"] == "price_list_invalid"
+    assert "Taxes are off" in response.text
+    assert raw_query(database.path, "SELECT count(*) FROM price_list_versions WHERE status = 'published'") == [(0,)]
+    assert raw_query(database.path, "SELECT name, rate_basis_points FROM price_list_taxes") == [("Joe", 100)]
+    # Without the tax the same draft publishes.
+    draft = ok(client.put(f"{DRAFT}/taxes", json={"taxes": []}, headers=staff.owner.headers))
+    assert "taxes_off" not in [p["code"] for p in draft["problems"]]
+    assert publish(client, staff.owner)["version_no"] == 1
 
 
 def test_archived_or_unpriced_services_cannot_be_calculated(client: TestClient, staff: Staff) -> None:  # noqa: F811

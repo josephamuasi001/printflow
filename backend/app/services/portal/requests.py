@@ -71,6 +71,8 @@ from backend.app.services.pricing.common import NotFoundError, PricingRuleError
 
 logger = logging.getLogger("printflow.portal")
 
+PRICE_CHECK_FAILED = "We could not confirm your price, so nothing was sent. Please ask at the counter."
+
 MAX_FILES = 20
 MAX_REQUEST_BYTES = 500 * 1024 * 1024
 MAX_NEW_PER_ADDRESS_PER_HOUR = 5
@@ -269,10 +271,18 @@ def _clean_note(raw: str | None, what: str = "note") -> str | None:
 
 
 def _current_version(session: Session) -> PriceListVersion | None:
+    """The price list portal prices come from, or None when none is usable:
+    nothing published, or the published list holds taxes. Taxes are off
+    (Phase 6), and the portal's price is the sum of its lines: with a tax
+    the order's total would differ from the price the customer confirmed.
+    Publishing refuses taxes; this guards lists published before that."""
     try:
-        return order_pricing.current_version(session)
+        version = order_pricing.current_version(session)
     except NotFoundError:
         return None
+    if order_pricing.version_taxes(session, version):
+        return None
+    return version
 
 
 def check_upload_type(expected_type: str) -> None:
@@ -641,7 +651,15 @@ def submit(
             new = order_service.prepare_order(lines=lines, walk_in_name=submission.customer_name, customer_notes=clean)
             order = order_service.insert_order(session, None, (), new, source=order_model.PORTAL)
             if order.total_pesewas != total:
-                raise RuntimeError("the order's total differs from the price the customer confirmed")
+                # Must never happen: the order is priced like the quote. Roll
+                # everything back (files too, below) and tell the customer
+                # plainly. Logged without names, phones or file names.
+                logger.error(
+                    "portal order total %s differs from the confirmed price %s; nothing was sent",
+                    order.total_pesewas,
+                    total,
+                )
+                raise PortalError("price_check_failed", PRICE_CHECK_FAILED, 409)
 
             for item in items:
                 document_id = new_id()

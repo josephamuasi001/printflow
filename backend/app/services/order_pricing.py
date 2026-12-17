@@ -271,6 +271,18 @@ def adjustment_amount(adjustment: OrderAdjustment, subtotal: int) -> int:
     raise ValueError(f"unknown adjustment kind {adjustment.kind!r}")  # pragma: no cover - CHECK constraint
 
 
+def version_taxes(session: Session, version: PriceListVersion) -> list[PriceListTax]:
+    """The taxes stored on a price list, in order. Faya Consult keeps taxes
+    off (Phase 6): publishing refuses a draft with taxes, and the customer
+    portal refuses a published list that has any (e.g. one published before
+    that check existed). Order totals still apply what a list holds."""
+    return list(
+        session.scalars(
+            select(PriceListTax).where(PriceListTax.version_id == version.id).order_by(PriceListTax.sort_order, PriceListTax.name)
+        )
+    )
+
+
 def refresh_totals(session: Session, order: Order) -> None:
     """Recalculate the order's totals from its active lines and adjustments.
     Raises TotalBelowZeroError instead of saving a negative total."""
@@ -288,13 +300,7 @@ def refresh_totals(session: Session, order: Order) -> None:
     # Taxes of the newest price list used by the order (none by default).
     versions = [session.get(PriceListVersion, line.price_list_version_id) for line in lines]
     newest = max((v for v in versions if v is not None), key=lambda v: v.version_no or 0)
-    tax_rows = list(
-        session.scalars(
-            select(PriceListTax)
-            .where(PriceListTax.version_id == newest.id)
-            .order_by(PriceListTax.sort_order, PriceListTax.name)
-        )
-    )
+    tax_rows = version_taxes(session, newest)
     taxes = engine.compute_taxes(base, [(t.name, t.rate_basis_points) for t in tax_rows])
     order.subtotal_pesewas = subtotal
     order.adjustments_pesewas = adjustments
