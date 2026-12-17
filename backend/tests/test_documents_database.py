@@ -158,7 +158,9 @@ def test_upgrading_a_phase6_database_keeps_everything(tmp_path: Path) -> None:
     added = set(after) - set(before)
     portal = {name for name in added if "portal" in name}  # Phase 7 M3 (migration 0009)
     assert portal >= {"portal_submissions", "portal_submission_items", "trg_portal_submissions_no_delete"}
-    assert added - portal == {
+    # Later phases add more tables (print attempts, payments, cost lists);
+    # this test is about the documents and portal ones.
+    assert added - portal >= {
         "documents",
         "ix_documents_order_id",
         "ix_documents_uploaded_by_employee_id",
@@ -167,8 +169,9 @@ def test_upgrading_a_phase6_database_keeps_everything(tmp_path: Path) -> None:
         "trg_documents_no_delete",
         "trg_documents_facts_fixed",
     }
-    # No existing table, index or trigger changed, except the services table
-    # gaining portal_visible (0009, ADD COLUMN).
+    # No existing table, index or trigger changed, except: services gaining
+    # portal_visible (0009, ADD COLUMN), order_lines gaining its cost list
+    # (Phase 10), and orders and order_events rebuilt for portal orders (0013).
     changed = {name for name in before if after[name] != before[name]}
-    assert changed == {"services"}
+    assert changed == {"services", "order_lines", "orders", "order_events"}
     assert after["services"].replace(" portal_visible BOOLEAN DEFAULT 0 NOT NULL,", "") == before["services"]
