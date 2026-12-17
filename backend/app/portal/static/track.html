@@ -4,28 +4,66 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="referrer" content="no-referrer">
-  <title>Faya Consult – Your request</title>
+  <title>Faya Consult – Your order</title>
   <link rel="stylesheet" href="/static/portal.css">
   <script src="/static/common.js" defer></script>
   <script src="/static/track.js" defer></script>
 </head>
 <body>
-  <header class="top"><h1>Faya Consult</h1><p>Your print request</p></header>
+  <header class="top"><h1>Faya Consult</h1><p>Your print order</p></header>
   <main>
     <p id="message" class="message" role="alert" hidden></p>
     <section id="request" hidden>
+      <p id="sent-note" class="message ok" hidden>Thank you, your order was sent to the shop.</p>
+
+      <!-- Portal orders: the price, how to pay, and payment confirmation. -->
+      <div id="pay" class="pay-card" hidden>
+        <div id="pay-due" hidden>
+          <p class="amount-label">Your printing costs</p>
+          <p id="amount" class="amount"></p>
+          <p id="pay-order" class="pay-order"></p>
+          <p id="pay-part" class="pay-part" hidden></p>
+
+          <div id="pay-choose" hidden>
+            <h2>How will you pay?</h2>
+            <div class="pay-buttons">
+              <button id="pay-momo" type="button" class="pay-option">Mobile Money (MoMo)</button>
+              <button id="pay-cash" type="button" class="pay-option">Cash at the counter</button>
+            </div>
+          </div>
+
+          <div id="pay-processing" hidden>
+            <p class="badge badge-wait"><span class="pulse"></span> Payment in process</p>
+            <p id="pay-instructions" class="pay-instructions"></p>
+            <dl id="momo-details" class="momo" hidden>
+              <dt>MoMo number</dt><dd id="momo-number"></dd>
+              <dt>Name</dt><dd id="momo-name"></dd>
+              <dt>Reference</dt><dd id="momo-reference"></dd>
+            </dl>
+            <p class="hint">The shop confirms your payment when it arrives. This page updates by itself.</p>
+            <button id="pay-change" type="button" class="secondary">Change how I pay</button>
+          </div>
+        </div>
+
+        <div id="pay-done" class="pay-done" hidden>
+          <div class="tick" aria-hidden="true"></div>
+          <p class="done-title">Payment complete</p>
+          <p class="done-text">You paid <strong id="paid-amount"></strong>.</p>
+          <p class="badge badge-paid">Paid</p>
+        </div>
+      </div>
+
+      <h2>Your order</h2>
       <p class="ref">Request <strong id="reference"></strong></p>
       <p class="status" id="status"></p>
       <dl class="facts">
+        <dt class="order-row" hidden>Order number</dt><dd class="order-row" id="order-number" hidden></dd>
         <dt>Sent</dt><dd id="submitted"></dd>
         <dt>Files</dt><dd id="file-count"></dd>
-        <dt>Estimate</dt><dd id="estimate"></dd>
-        <dt class="order-row" hidden>Order number</dt><dd class="order-row" id="order-number" hidden></dd>
-        <dt class="order-row" hidden>Order status</dt><dd class="order-row" id="order-status" hidden></dd>
+        <dt id="total-label">Total</dt><dd id="total"></dd>
       </dl>
       <p id="shop-message" class="shop-message" hidden></p>
-      <p class="hint">The estimate is not final: staff confirm the price at the counter.
-        Keep this page's address (bookmark it) to check again. It updates every minute.</p>
+      <p class="hint">Keep this page's address (bookmark it) to check again. It updates by itself.</p>
       <button id="refresh" type="button" class="secondary">Check now</button>
     </section>
   </main>

@@ -1,34 +1,93 @@
-/* The tracking page (Phase 7 M4): status of one request, using the private
-   token from the address's #fragment. No file names, phone or payment. */
+/* The tracking page (Phase 7 M4; Phase 12): the order a customer sent, using
+   the private token from the address's #fragment. No file names or phone.
+
+   For an order sent from the portal it is also the payment page: the price in
+   large print, then cash or MoMo. Choosing only tells the shop how the
+   customer will pay; the shop records the payment when the money arrives and
+   the page then shows it as paid. */
 "use strict";
 
 (function () {
   var P = Portal;
   var token = location.hash.slice(1);
   var REFRESH_MS = 60 * 1000;
+  var WAITING_REFRESH_MS = 15 * 1000; // while a payment is in process
+  // "?sent": arriving straight from the upload page (not secret; dropped from
+  // the address at once so a bookmark does not show the note again).
+  var justSent = location.search === "?sent";
+  if (justSent) history.replaceState(null, "", location.pathname + location.hash);
+  var current = null;
+  var changing = false; // the customer pressed "Change how I pay"
+  var timer = null;
 
   function set(id, text) {
     P.byId(id).textContent = text;
   }
 
+  function renderPayment(track) {
+    var payment = track.payment;
+    P.byId("pay").hidden = !payment;
+    if (!payment) return;
+    var paid = payment.status === "paid";
+    P.byId("pay-due").hidden = paid;
+    P.byId("pay-done").hidden = !paid;
+    if (paid) {
+      set("paid-amount", payment.paid);
+      return;
+    }
+    // The full cost; what is still to pay (after a part payment) is below it.
+    set("amount", payment.total);
+    set("pay-order", "Order " + track.order_number + " · Request " + track.reference);
+    var choosing = payment.status === "unpaid" || changing;
+    P.byId("pay-choose").hidden = !choosing;
+    P.byId("pay-processing").hidden = choosing;
+    P.byId("pay-momo").hidden = !payment.momo_number;
+
+    var momo = payment.choice === "mobile_money" && payment.momo_number;
+    P.byId("momo-details").hidden = !momo;
+    if (momo) {
+      set("pay-instructions", "Send " + payment.balance + " by Mobile Money to the shop's number below.");
+      set("momo-number", payment.momo_number);
+      set("momo-name", payment.momo_name);
+      set("momo-reference", track.reference);
+    } else {
+      set("pay-instructions", "Pay " + payment.balance + " in cash at the counter. Give the staff your order number, " + track.order_number + ".");
+    }
+    var part = P.byId("pay-part");
+    part.hidden = !payment.paid_pesewas;
+    part.textContent = payment.paid_pesewas ? "Received so far: " + payment.paid + ". Still to pay: " + payment.balance + "." : "";
+  }
+
   function render(track) {
+    current = track;
     P.byId("request").hidden = false;
+    var ordered = track.status === "ordered";
     set("reference", track.reference);
     set("status", track.status_label);
     set("submitted", track.submitted_at ? P.time(track.submitted_at) : "Not sent");
     set("file-count", String(track.files));
-    var estimate = track.estimate ? track.estimate + " (not final)" : "Staff will price your files";
-    if (track.estimate && track.unpriced_files) estimate += ", plus " + track.unpriced_files + " file(s) staff will price";
-    set("estimate", estimate);
+    // Requests sent before ordering from phones began only had an estimate.
+    set("total-label", ordered ? "Total" : "Estimate");
+    var total = track.total || "Not priced yet";
+    if (!ordered && track.total) total += " (not final)";
+    set("total", total);
     var hasOrder = Boolean(track.order_number);
     document.querySelectorAll(".order-row").forEach(function (node) {
       node.hidden = !hasOrder;
     });
     set("order-number", track.order_number || "");
-    set("order-status", track.order_status || "");
     var shop = P.byId("shop-message");
     shop.hidden = !track.message;
     shop.textContent = track.message ? "Message from the shop: " + track.message : "";
+    P.byId("sent-note").hidden = !(justSent && ordered);
+    renderPayment(track);
+    schedule();
+  }
+
+  function schedule() {
+    clearTimeout(timer);
+    var waiting = current && current.payment && current.payment.status === "processing";
+    timer = setTimeout(load, waiting ? WAITING_REFRESH_MS : REFRESH_MS);
   }
 
   function load() {
@@ -39,6 +98,24 @@
       },
       function (error) {
         P.showMessage(error.status === 404 ? "This request was not found. Ask at the counter." : error.message);
+        schedule();
+      }
+    );
+  }
+
+  function choose(method, button) {
+    button.disabled = true;
+    P.showMessage("");
+    P.api("/api/track/payment", { method: "POST", body: { method: method }, token: token }).then(
+      function (track) {
+        button.disabled = false;
+        changing = false;
+        render(track);
+      },
+      function (error) {
+        button.disabled = false;
+        P.showMessage(error.message);
+        load();
       }
     );
   }
@@ -48,6 +125,15 @@
     return;
   }
   P.byId("refresh").addEventListener("click", load);
+  P.byId("pay-momo").addEventListener("click", function (event) {
+    choose("mobile_money", event.target);
+  });
+  P.byId("pay-cash").addEventListener("click", function (event) {
+    choose("cash", event.target);
+  });
+  P.byId("pay-change").addEventListener("click", function () {
+    changing = true;
+    if (current) renderPayment(current);
+  });
   load();
-  setInterval(load, REFRESH_MS);
 })();

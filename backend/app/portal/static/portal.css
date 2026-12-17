@@ -1,4 +1,4 @@
-/* Faya Consult customer upload portal (Phase 7 M4). Plain CSS, no web fonts
+/* Faya Consult customer upload portal (Phase 7 M4; Phase 12). Plain CSS, no web fonts
    (works offline on the shop's Wi-Fi). */
 
 [hidden] { display: none !important; }
@@ -76,18 +76,89 @@ button:disabled { opacity: 0.6; cursor: wait; }
 }
 .file-head { margin: 0 0 6px; word-break: break-word; }
 .file-facts { color: #57606a; font-size: 0.9rem; }
-.file-estimate { font-weight: 600; }
-.file-estimate.unpriced { color: #9a6700; }
+.file-price { font-weight: 600; }
+.file-price.pending { color: #57606a; font-weight: 400; }
+.file-price.unpriced { color: #9a6700; }
 .file-actions button { margin-right: 8px; }
-.addon { display: flex; align-items: center; gap: 8px; font-weight: 400; }
-.addon input[type="checkbox"] { width: auto; }
-.size-row { display: flex; gap: 12px; }
-.size-row label { flex: 1; }
+.choice-row { display: flex; flex-wrap: wrap; gap: 0 12px; }
+.choice-row label { flex: 1 1 140px; }
+.check { display: flex; align-items: flex-start; gap: 8px; font-weight: 400; margin-top: 12px; }
+.check input[type="checkbox"] { width: auto; margin: 4px 0 0; flex: none; }
 
-.estimate { font-size: 1.2rem; font-weight: 700; }
+.total { font-size: 1.25rem; font-weight: 700; }
+.price-changed { padding: 4px 12px; border-left: 4px solid #9a6700; background: #fff8c5; }
+.price-changed p { margin: 8px 0; }
 
 .status { font-size: 1.3rem; font-weight: 700; color: #1f3a5f; }
 .facts { display: grid; grid-template-columns: max-content 1fr; gap: 6px 16px; }
 .facts dt { font-weight: 600; }
 .facts dd { margin: 0; }
 .shop-message { padding: 12px; border-left: 4px solid #9a6700; background: #fff8c5; }
+
+/* Payment (Phase 12): the price in large print, cash or MoMo, then paid. */
+.pay-card {
+  background: #fff;
+  border: 1px solid #d0d7de;
+  border-radius: 12px;
+  padding: 20px 16px;
+  margin: 16px 0 8px;
+  text-align: center;
+}
+.pay-card h2 { margin-top: 20px; }
+.amount-label { margin: 0; color: #57606a; font-weight: 600; }
+.amount { margin: 4px 0; font-size: 2.8rem; font-weight: 800; line-height: 1.1; color: #1f3a5f; }
+.pay-order { margin: 0; color: #57606a; font-size: 0.92rem; }
+.pay-part { margin: 8px 0 0; font-weight: 600; color: #7d4e00; }
+.pay-buttons { display: flex; flex-direction: column; gap: 10px; }
+.pay-buttons .pay-option { margin-top: 0; width: 100%; padding: 16px; font-size: 1.05rem; }
+.pay-instructions { font-weight: 600; }
+.momo {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 6px 16px;
+  text-align: left;
+  background: #f4f6f9;
+  border-radius: 8px;
+  padding: 12px;
+}
+.momo dt { font-weight: 600; }
+.momo dd { margin: 0; font-size: 1.1rem; word-break: break-word; }
+
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin: 12px 0 4px;
+  padding: 6px 14px;
+  border-radius: 999px;
+  font-weight: 700;
+}
+.badge-wait { background: #fff8c5; color: #7d4e00; }
+.badge-paid { background: #dafbe1; color: #116329; border: 1px solid #1f883d; }
+.pulse { width: 10px; height: 10px; border-radius: 50%; background: #bf8700; animation: pulse 1.4s ease-in-out infinite; }
+@keyframes pulse { 50% { opacity: 0.25; } }
+@media (prefers-reduced-motion: reduce) { .pulse { animation: none; } }
+
+.pay-done { padding: 8px 0; }
+.tick {
+  position: relative;
+  width: 96px;
+  height: 96px;
+  margin: 0 auto 12px;
+  border-radius: 50%;
+  background: #1f883d;
+  box-shadow: 0 0 0 8px #dafbe1;
+}
+.tick::after {
+  content: "";
+  position: absolute;
+  left: 35px;
+  top: 18px;
+  width: 22px;
+  height: 44px;
+  border: solid #fff;
+  border-width: 0 9px 9px 0;
+  transform: rotate(45deg);
+}
+.done-title { margin: 0; font-size: 1.5rem; font-weight: 800; color: #116329; }
+.done-text { margin: 4px 0 0; font-size: 1.1rem; }
