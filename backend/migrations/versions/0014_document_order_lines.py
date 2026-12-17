@@ -21,6 +21,10 @@ messages):
 - trg_documents_facts_fixed (recreated with two more rules)
       a removed document's link cannot change, and a link can be moved to
       another line but never cleared.
+- trg_print_attempts_state (recreated with one more rule)
+      the print settings staff confirmed (requested_settings and
+      settings_confirmed_at, added by 0013 and saved when the attempt is
+      created) never change afterwards. print_attempts is not rebuilt.
 
 documents is rebuilt (batch mode) so the new foreign key is named like every
 other; a rebuild drops the table's triggers, so they are dropped first and
@@ -100,6 +104,25 @@ _SAME_ORDER_UPDATE = """
             SELECT RAISE(ABORT, 'a document can only be linked to an active line of its own order');
         END
 """
+_ATTEMPT_STATE = """
+        CREATE TRIGGER trg_print_attempts_state
+        BEFORE UPDATE ON print_attempts
+        WHEN NEW.id IS NOT OLD.id
+          OR NEW.document_id IS NOT OLD.document_id
+          OR NEW.order_id IS NOT OLD.order_id
+          OR NEW.employee_id IS NOT OLD.employee_id
+          OR NEW.created_at IS NOT OLD.created_at
+          OR OLD.outcome IN ('printed', 'cancelled', 'failed')
+          OR (OLD.outcome = 'pending' AND NEW.outcome NOT IN ('submitted', 'cancelled', 'failed'))
+          OR (OLD.outcome = 'submitted' AND NEW.outcome NOT IN ('printed', 'cancelled', 'failed'))
+          OR (OLD.outcome = NEW.outcome){extra}
+        BEGIN
+            SELECT RAISE(ABORT, 'print attempt identity and final outcome cannot change');
+        END
+"""
+_SETTINGS_FIXED = """
+          OR NEW.requested_settings IS NOT OLD.requested_settings
+          OR NEW.settings_confirmed_at IS NOT OLD.settings_confirmed_at"""
 TRIGGERS = (
     "trg_documents_no_delete",
     "trg_documents_facts_fixed",
@@ -115,15 +138,10 @@ def _drop_document_triggers(names: Sequence[str]) -> None:
 
 def _check_triggers(expected: Sequence[str]) -> None:
     bind = op.get_bind()
-    existing = {
-        row[0]
-        for row in bind.execute(
-            sa.text("SELECT name FROM sqlite_master WHERE type = 'trigger' AND tbl_name = 'documents'")
-        )
-    }
+    existing = {row[0] for row in bind.execute(sa.text("SELECT name FROM sqlite_master WHERE type = 'trigger'"))}
     missing = set(expected) - existing
     if missing:
-        raise RuntimeError(f"documents triggers missing after migration 0014: {sorted(missing)}")
+        raise RuntimeError(f"triggers missing after migration 0014: {sorted(missing)}")
 
 
 def upgrade() -> None:
@@ -142,7 +160,9 @@ def upgrade() -> None:
     op.execute(_FACTS.format(extra=_LINE_RULES))
     op.execute(_SAME_ORDER_INSERT)
     op.execute(_SAME_ORDER_UPDATE)
-    _check_triggers(TRIGGERS)
+    op.execute("DROP TRIGGER trg_print_attempts_state")
+    op.execute(_ATTEMPT_STATE.format(extra=_SETTINGS_FIXED))
+    _check_triggers((*TRIGGERS, "trg_print_attempts_state"))
 
 
 def downgrade() -> None:
@@ -160,4 +180,6 @@ def downgrade() -> None:
         batch.drop_column("order_line_id")
     op.execute(_NO_DELETE)
     op.execute(_FACTS.format(extra=""))
-    _check_triggers(("trg_documents_no_delete", "trg_documents_facts_fixed"))
+    op.execute("DROP TRIGGER trg_print_attempts_state")
+    op.execute(_ATTEMPT_STATE.format(extra=""))
+    _check_triggers(("trg_documents_no_delete", "trg_documents_facts_fixed", "trg_print_attempts_state"))

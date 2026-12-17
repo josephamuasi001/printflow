@@ -55,8 +55,8 @@ def _hex(value: str) -> str:
 # --- migration ---------------------------------------------------------------------------------------
 
 
-def test_head_is_0013() -> None:
-    assert HEAD == "0013"  # Phase 12 M2: customer portal submissions become orders
+def test_head_is_0014() -> None:
+    assert HEAD == "0014"  # Phase 12 M5: each file is linked to its order line
 
 
 def test_migration_creates_tables_but_no_services_or_prices(database: Database) -> None:
