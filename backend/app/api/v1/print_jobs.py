@@ -1,4 +1,9 @@
-"""Staff-initiated Windows printing and print-attempt history (Phase 8)."""
+"""Staff-initiated Windows printing and print-attempt history (Phase 8).
+
+Phase 12 M5: ``GET /print-jobs/settings/{document_id}`` gives the settings the
+file's order line asks for; ``POST /print-jobs`` needs staff's confirmation
+of them and saves it on the attempt. No prices are ever returned here.
+"""
 
 from __future__ import annotations
 
@@ -8,18 +13,38 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, Request, Response
 from fastapi import Path as Path_
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StrictInt
 
-from backend.app.api.v1.documents import DocumentOut, EmployeeRef, _database, _documents_dir, _no_store, _out
+from backend.app.api.v1.documents import (
+    DocumentOut,
+    EmployeeRef,
+    RequestedSettingsOut,
+    _database,
+    _documents_dir,
+    _no_store,
+    _out,
+    requested_out,
+)
 from backend.app.api.v1.service_errors import translate_service_errors
 from backend.app.auth.dependencies import require
 from backend.app.auth.roles import Permission
 from backend.app.auth.sessions import AuthContext
 from backend.app.models.order import STATUS_LABELS as ORDER_STATUS_LABELS
 from backend.app.models.print_attempt import PrintAttempt
-from backend.app.services import printing
+from backend.app.services import print_settings, printing
 
 router = APIRouter(prefix="/print-jobs", tags=["printing"])
+
+
+class ConfirmedSettingsOut(BaseModel):
+    source: str | None
+    line_no: int | None
+    paper: str
+    colour: str
+    sides: str
+    copies: int
+    extras: list[str]
+    chosen_by_staff: list[str]
 
 
 class PrintAttemptOut(BaseModel):
@@ -33,6 +58,9 @@ class PrintAttemptOut(BaseModel):
     confirmed_at: datetime | None
     reason: str | None
     created_at: datetime
+    # What staff confirmed before printing (Phase 12 M5); empty for older attempts.
+    settings: ConfirmedSettingsOut | None
+    settings_confirmed_at: datetime | None
 
 
 class QueueItemOut(BaseModel):
@@ -47,10 +75,23 @@ class QueueOut(BaseModel):
     documents: list[QueueItemOut]
 
 
+class ConfirmedSettingsBody(BaseModel):
+    """Every printer setting, as staff checked it on the printer."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    paper: Annotated[str, Field(min_length=1, max_length=print_settings.PAPER_MAX_LENGTH)]
+    colour: Literal["black_white", "colour"]
+    sides: Literal["single", "double"]
+    copies: Annotated[StrictInt, Field(ge=1, le=10_000)]
+    chosen_by_staff: Annotated[list[Literal["paper", "colour", "sides", "copies"]], Field(max_length=4)] = []
+
+
 class CreateAttemptBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     document_id: uuid.UUID
+    confirmed: ConfirmedSettingsBody
 
 
 class SubmissionBody(BaseModel):
@@ -79,6 +120,24 @@ def _attempt_out(attempt: PrintAttempt, full_name: str | None = None) -> PrintAt
         confirmed_at=attempt.confirmed_at,
         reason=attempt.reason,
         created_at=attempt.created_at,
+        settings=_settings_out(attempt),
+        settings_confirmed_at=attempt.settings_confirmed_at,
+    )
+
+
+def _settings_out(attempt: PrintAttempt) -> ConfirmedSettingsOut | None:
+    saved = print_settings.from_json(attempt.requested_settings)
+    if saved is None:
+        return None
+    return ConfirmedSettingsOut(
+        source=saved.get("source"),
+        line_no=saved.get("line_no"),
+        paper=saved["paper"],
+        colour=saved["colour"],
+        sides=saved["sides"],
+        copies=saved["copies"],
+        extras=list(saved.get("extras", [])),
+        chosen_by_staff=list(saved.get("chosen_by_staff", [])),
     )
 
 
@@ -115,9 +174,34 @@ def create_print_attempt(
     _no_store(response)
     with translate_service_errors():
         attempt = printing.create_attempt(
-            _database(request), auth, _documents_dir(request), body.document_id
+            _database(request),
+            auth,
+            _documents_dir(request),
+            body.document_id,
+            print_settings.Confirmed(
+                paper=body.confirmed.paper,
+                colour=body.confirmed.colour,
+                sides=body.confirmed.sides,
+                copies=body.confirmed.copies,
+                chosen_by_staff=list(body.confirmed.chosen_by_staff),
+            ),
         )
     return _attempt_out(attempt)
+
+
+@router.get("/settings/{document_id}", response_model=RequestedSettingsOut)
+def get_print_settings(
+    document_id: Annotated[uuid.UUID, Path_()],
+    request: Request,
+    response: Response,
+    auth: AuthContext = require(Permission.PRINTING_RUN),
+) -> RequestedSettingsOut:
+    _no_store(response)
+    with translate_service_errors():
+        requested = printing.requested_settings(_database(request), auth, document_id)
+    out = requested_out(requested)
+    assert out is not None
+    return out
 
 
 @router.get("/{attempt_id}/file")

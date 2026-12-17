@@ -1,4 +1,12 @@
-"""Staff-initiated printing and immutable attempt history (Phase 8)."""
+"""Staff-initiated printing and immutable attempt history (Phase 8).
+
+Phase 12 M5: before an attempt exists staff confirm the printer settings
+the file's order line asks for (services/print_settings.py). The attempt is
+created only with a confirmation that matches the request, and saves the
+confirmed settings and the time in the same transaction; a trigger keeps
+them unchanged afterwards. Every reprint is a new attempt with a new
+confirmation. Nothing is ever printed automatically.
+"""
 
 from __future__ import annotations
 
@@ -21,6 +29,7 @@ from backend.app.models.order import OPEN_STATUSES, Order
 from backend.app.models.print_attempt import PRINT_OUTCOMES, PrintAttempt
 from backend.app.services import audit
 from backend.app.services import orders as order_service
+from backend.app.services import print_settings
 from backend.app.services.documents import records, storage
 
 FINAL_OUTCOMES = set(PRINT_OUTCOMES) - {"pending", "submitted"}
@@ -111,11 +120,28 @@ def list_queue(database: Database, actor: AuthContext) -> list[QueueItem]:
         ]
 
 
+def requested_settings(database: Database, actor: AuthContext, document_id: uuid.UUID) -> print_settings.Requested:
+    """What the file should be printed with, for the confirmation checklist."""
+    with database.read() as session:
+        _acting, permissions = order_service._fresh_actor(session, actor, Permission.PRINTING_RUN)
+        document = records._visible_document(session, document_id, permissions)
+        if document.is_removed:
+            raise records.DocumentRemovedError()
+        if document.order_id is None:
+            raise records.DocumentNotFoundError()
+        return print_settings.requested_for(session, document)
+
+
 def create_attempt(
-    database: Database, actor: AuthContext, documents_dir: Path, document_id: uuid.UUID
+    database: Database,
+    actor: AuthContext,
+    documents_dir: Path,
+    document_id: uuid.UUID,
+    confirmed: print_settings.Confirmed,
 ) -> PrintAttempt:
     with database.read() as session:
         _acting, document = _get_actor_and_document(session, actor, document_id)
+        print_settings.check_confirmation(print_settings.requested_for(session, document), confirmed)
         data, integrity = _read_prepared(documents_dir, document)
     if not integrity.ok or data is None:
         records._audit_integrity(database, actor, integrity)
@@ -123,11 +149,15 @@ def create_attempt(
 
     with database.transaction() as session:
         acting, document = _get_actor_and_document(session, actor, document_id)
+        # Checked again here: the order may have changed meanwhile.
+        settings = print_settings.check_confirmation(print_settings.requested_for(session, document), confirmed)
         attempt = PrintAttempt(
             document_id=document.id,
             order_id=document.order_id,
             employee_id=acting.id,
             outcome="pending",
+            requested_settings=print_settings.to_json(settings),
+            settings_confirmed_at=clock.utc_now(),
         )
         session.add(attempt)
         session.flush()
@@ -138,7 +168,18 @@ def create_attempt(
             actor_employee_id=acting.id,
             target_type="print_attempt",
             target_id=attempt.id,
-            details={"document_id": str(document.id), "order_id": str(document.order_id)},
+            details={
+                "document_id": str(document.id),
+                "order_id": str(document.order_id),
+                "settings_source": settings["source"],
+                "line_no": settings["line_no"],
+                "paper": settings["paper"],
+                "colour": settings["colour"],
+                "sides": settings["sides"],
+                "copies": settings["copies"],
+                "extras": ", ".join(settings["extras"]) or None,
+                "chosen_by_staff": ", ".join(settings["chosen_by_staff"]) or None,
+            },
         )
         return attempt
 
