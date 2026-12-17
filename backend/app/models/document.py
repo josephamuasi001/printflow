@@ -40,6 +40,14 @@ This row records what the file is and where it is:
                       always belongs to an order and records who uploaded it.
                       A portal document has ``submission_id`` (its request)
                       and gets its order once staff accept the request.
+- ``order_line_id``   the line of its own order that says how the file is
+                      printed (Phase 12 M5, migration 0014). Required for
+                      new staff uploads; a portal file gets the line made
+                      from it. Files older than 0014 stay unlinked (nothing
+                      is guessed) until staff choose a line. A link can be
+                      moved to another active line of the same order, never
+                      cleared, and never changes once the file is removed
+                      (triggers).
 
 Documents are never deleted: staff REMOVE one (who, when, why) and it
 disappears from the order. The file stays on disk until a retention rule is
@@ -61,7 +69,15 @@ from backend.app.db.base import Base
 from backend.app.db.mixins import TimestampMixin, UUIDPrimaryKeyMixin
 from backend.app.db.types import UTCDateTime, UUIDType
 
-DOCUMENT_TRIGGERS: frozenset[str] = frozenset({"trg_documents_no_delete", "trg_documents_facts_fixed"})
+DOCUMENT_TRIGGERS: frozenset[str] = frozenset(
+    {
+        "trg_documents_no_delete",
+        "trg_documents_facts_fixed",
+        # Phase 12 M5 (migration 0014): a link only to a line of the same order.
+        "trg_documents_line_same_order_insert",
+        "trg_documents_line_same_order_update",
+    }
+)
 
 # Detected types (what the content is).
 PDF = "pdf"
@@ -175,6 +191,9 @@ class Document(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     # Phase 7 M3 (migration 0009): the portal request it came from (set once).
     submission_id: Mapped[uuid.UUID | None] = mapped_column(
         UUIDType, ForeignKey("portal_submissions.id", ondelete="RESTRICT"), nullable=True, index=True
+    )
+    order_line_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUIDType, ForeignKey("order_lines.id", ondelete="RESTRICT"), nullable=True, index=True
     )
 
     @property
