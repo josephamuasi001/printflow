@@ -46,7 +46,7 @@ export function OrderHistory({ orderId, version, explain }: Props) {
               <p className="history__what">{describe(event)}</p>
               {event.reason && <p className="history__reason">Reason: {event.reason}</p>}
               <p className="history__who muted">
-                {event.employee.full_name} · {formatDateTime(event.occurred_at)}
+                {event.employee ? event.employee.full_name : "Customer (from their phone)"} · {formatDateTime(event.occurred_at)}
               </p>
             </li>
           ))}
@@ -83,7 +83,8 @@ export function describe(event: OrderEvent): string {
   const d = event.details ?? {};
   switch (event.event_type) {
     case "created": {
-      const parts = [`Order created with ${plural(Number(d.lines ?? 0), "line")}`];
+      const sent = d.source === "portal" ? "Order sent from the customer's phone" : "Order created";
+      const parts = [`${sent} with ${plural(Number(d.lines ?? 0), "line")}`];
       if (d.walk_in === true) parts.push("walk-in");
       if (d.is_urgent === true) parts.push("urgent");
       if (typeof d.due_date === "string") parts.push(`collection ${formatDate(d.due_date)}`);
@@ -121,6 +122,8 @@ export function describe(event: OrderEvent): string {
       return `Status: ${statusLabel(event.from_status)} → ${statusLabel(event.to_status)}.`;
     case "cancelled":
       return `Order cancelled (was ${statusLabel(event.from_status)}).`;
+    case "accepted":
+      return "Customer's order accepted: work can start.";
     default:
       return "Order changed.";
   }

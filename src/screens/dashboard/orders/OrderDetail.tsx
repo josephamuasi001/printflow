@@ -4,12 +4,14 @@ import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { ApiError } from "../../../api/client";
 import { getOrderPayments, type PaymentHistory } from "../../../api/payments";
 import {
+  acceptOrder,
   addOrderLine,
   cancelOrder,
   changeOrderStatus,
   getOrder,
   LIMITS,
   OPEN_STATUSES,
+  PAYMENT_CHOICE_LABELS,
   removeOrderLine,
   updateOrder,
   updateOrderLine,
@@ -158,7 +160,14 @@ export function OrderDetail({ orderId, message: initialMessage = null, canAddCus
 
       <section className="panel">
         <h2 className="order-number">{order.order_number}</h2>
-        <OrderBadges status={order.status} label={order.status_label} isUrgent={order.is_urgent} dueDate={order.due_date} />
+        <OrderBadges
+          status={order.status}
+          label={order.status_label}
+          isUrgent={order.is_urgent}
+          dueDate={order.due_date}
+          source={order.source}
+          awaitingAcceptance={awaitingAcceptance(order)}
+        />
         {message && <Notice>{message}</Notice>}
         <FormError error={conflict} />
         <dl className="details">
@@ -189,7 +198,8 @@ export function OrderDetail({ orderId, message: initialMessage = null, canAddCus
           )}
           <dt>Received</dt>
           <dd>
-            {formatDateTime(order.created_at)} by {order.created_by.full_name}
+            {formatDateTime(order.created_at)}
+            {order.created_by ? ` by ${order.created_by.full_name}` : " from the customer's phone"}
           </dd>
           <dt>Status since</dt>
           <dd>{formatDateTime(order.status_changed_at)}</dd>
@@ -216,6 +226,7 @@ export function OrderDetail({ orderId, message: initialMessage = null, canAddCus
         )}
       </section>
 
+      {order.portal && <PortalRequestPanel key={`portal-${order.version}`} order={order} apply={apply} />}
       {showActions && <StatusPanel key={`status-${order.version}`} order={order} apply={apply} hasPayments={Boolean(paymentHistory && paymentHistory.payments.length > 0)} />}
       <LinesPanel order={order} apply={apply} pricing={pricing} financialLocked={financialLocked} />
       {order.pricing && <OrderPricePanel order={order} apply={apply} explain={explain} financialLocked={financialLocked} onShowSummary={() => setShowSummary(true)} />}
@@ -278,6 +289,87 @@ function CustomerSummary({ order, onOpenCustomer }: { order: Order; onOpenCustom
     );
   }
   return <>{order.walk_in_name ? `${order.walk_in_name} (walk-in)` : "Walk-in"}</>;
+}
+
+// --- the customer's request (phone orders, Phase 12) ------------------------------------
+
+/** Same rule as Order.awaiting_acceptance in backend/app/models/order.py. */
+function awaitingAcceptance(order: Order): boolean {
+  return order.source === "portal" && order.accepted_at === null && order.status === "received";
+}
+
+/**
+ * What the customer sent from their phone: their reference, name as typed,
+ * phone (only for employees who may see phone numbers), how they will pay,
+ * and acceptance. Work can start only after a staff member accepts it.
+ */
+function PortalRequestPanel({ order, apply }: { order: Order; apply: Apply }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<ErrorView | null>(null);
+  const portal = order.portal;
+  if (!portal) return null;
+  const waiting = awaitingAcceptance(order);
+
+  async function accept() {
+    setBusy(true);
+    setError(null);
+    const problem = await apply(
+      (version) => acceptOrder(order.id, { version }),
+      "Order accepted. The customer's page now says the shop accepted it; work can start.",
+    );
+    setBusy(false);
+    if (problem) setError(problem);
+  }
+
+  return (
+    <section className="panel">
+      <h2>Customer's request</h2>
+      <dl className="details">
+        <dt>Request</dt>
+        <dd>
+          <strong>{portal.reference}</strong>
+          {portal.submitted_at && <span className="muted"> · sent {formatDateTime(portal.submitted_at)}</span>}
+        </dd>
+        <dt>Name given</dt>
+        <dd>{portal.customer_name}</dd>
+        {portal.phone && (
+          <>
+            <dt>Phone given</dt>
+            <dd>{portal.phone}</dd>
+          </>
+        )}
+        <dt>Will pay by</dt>
+        <dd>{order.payment_choice ? PAYMENT_CHOICE_LABELS[order.payment_choice] : <span className="muted">Not chosen yet</span>}</dd>
+        <dt>Accepted</dt>
+        <dd>
+          {order.accepted_at
+            ? `${formatDateTime(order.accepted_at)}${order.accepted_by ? ` by ${order.accepted_by.full_name}` : ""}`
+            : <span className="muted">Not yet</span>}
+        </dd>
+      </dl>
+      {order.payment_choice === "mobile_money" && (
+        <p className="muted">
+          The customer sends MoMo to the shop's number with the reference {portal.reference}. When the money arrives, record the
+          payment as Mobile Money.
+        </p>
+      )}
+      {waiting && order.allowed.accept && (
+        <>
+          <p>Check the files and the customer's choices below, then accept the order. Work can start only after it is accepted.</p>
+          <div className="button-row">
+            <button type="button" className="button" disabled={busy} onClick={() => void accept()}>
+              {busy ? "Accepting…" : "Accept order"}
+            </button>
+          </div>
+        </>
+      )}
+      {waiting && !order.allowed.accept && <p className="muted">Waiting for a staff member to accept this order.</p>}
+      {!order.customer && order.allowed.edit && (
+        <p className="muted">To keep this customer's orders together, link a customer record under Customer below.</p>
+      )}
+      <FormError error={error} />
+    </section>
+  );
 }
 
 // --- reasons ---------------------------------------------------------------------

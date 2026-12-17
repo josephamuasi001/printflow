@@ -17,6 +17,12 @@
  * backend calculates the price inside the same transaction and returns it.
  * Prices, totals and adjustments are only present for employees with
  * `pricing.view` (operators get none).
+ *
+ * Portal orders (Phase 12): a customer can send an order from their phone on
+ * the shop's Wi-Fi. It arrives as Received with no employee as its creator
+ * (`source: "portal"`), and must be accepted (`acceptOrder`) before work can
+ * start. The customer also says how they will pay (cash or MoMo); staff
+ * still record every payment themselves.
  */
 
 import { apiRequest } from "./client";
@@ -24,6 +30,14 @@ import type { ChargeRecord, TaxAmount } from "./pricing";
 
 export type OrderStatus = "received" | "in_progress" | "ready_for_pickup" | "collected" | "cancelled";
 export type ColourMode = "black_white" | "colour";
+export type OrderSource = "desk" | "portal";
+export type PaymentChoice = "cash" | "mobile_money";
+
+/** How a portal customer said they will pay. */
+export const PAYMENT_CHOICE_LABELS: Record<PaymentChoice, string> = {
+  cash: "Cash at the counter",
+  mobile_money: "Mobile Money (MoMo)",
+};
 
 /** Same order and labels as STATUS_LABELS in backend/app/models/order.py. */
 export const STATUS_LABELS: Record<OrderStatus, string> = {
@@ -175,6 +189,18 @@ export interface AllowedActions {
   edit_requires_reason: boolean;
   cancel: boolean;
   statuses: StatusOption[];
+  /** A portal order this employee may accept now. */
+  accept: boolean;
+}
+
+/** The customer's request behind a portal order. */
+export interface PortalRequestRef {
+  reference: string;
+  /** As the customer typed it. */
+  customer_name: string;
+  /** null for viewers without customers.view (operators). */
+  phone: string | null;
+  submitted_at: string | null;
 }
 
 export interface OrderSummary {
@@ -187,6 +213,9 @@ export interface OrderSummary {
   due_date: string | null;
   customer: CustomerRef | null;
   walk_in_name: string | null;
+  source: OrderSource;
+  /** A portal order nobody has accepted yet. */
+  awaiting_acceptance: boolean;
   line_count: number;
   total_copies: number;
   version: number;
@@ -211,7 +240,15 @@ export interface Order {
   cancel_reason: string | null;
   cancelled_at: string | null;
   collected_at: string | null;
-  created_by: EmployeeRef;
+  /** null: the customer sent it from the portal. */
+  created_by: EmployeeRef | null;
+  source: OrderSource;
+  accepted_at: string | null;
+  accepted_by: EmployeeRef | null;
+  /** Portal orders: how the customer said they will pay. */
+  payment_choice: PaymentChoice | null;
+  /** Portal orders only. */
+  portal: PortalRequestRef | null;
   version: number;
   created_at: string;
   updated_at: string;
@@ -235,7 +272,8 @@ export type OrderEventType =
   | "line_changed"
   | "line_removed"
   | "status_changed"
-  | "cancelled";
+  | "cancelled"
+  | "accepted";
 
 export interface OrderEvent {
   id: string;
@@ -245,7 +283,8 @@ export interface OrderEvent {
   reason: string | null;
   /** Which fields changed; never names, phone numbers or notes. */
   details: Record<string, unknown> | null;
-  employee: EmployeeRef;
+  /** null: the customer sent the order from the portal. */
+  employee: EmployeeRef | null;
   occurred_at: string;
 }
 
@@ -298,6 +337,9 @@ export interface OrderFilters {
   statuses?: OrderStatus[];
   urgentOnly?: boolean;
   customerId?: string;
+  source?: OrderSource;
+  /** Portal orders nobody has accepted yet. */
+  awaitingAcceptance?: boolean;
   sort?: "newest" | "due";
   offset?: number;
   limit?: number;
@@ -310,6 +352,8 @@ export function listOrders(filters: OrderFilters, signal?: AbortSignal): Promise
   for (const status of filters.statuses ?? []) params.append("status", status);
   if (filters.urgentOnly) params.set("urgent", "true");
   if (filters.customerId) params.set("customer_id", filters.customerId);
+  if (filters.source) params.set("source", filters.source);
+  if (filters.awaitingAcceptance) params.set("awaiting_acceptance", "true");
   params.set("sort", filters.sort ?? "newest");
   params.set("limit", String(filters.limit ?? PAGE_SIZE));
   params.set("offset", String(filters.offset ?? 0));
@@ -373,6 +417,11 @@ export function removeOrderLine(id: string, lineId: string, body: Versioned): Pr
 
 export function changeOrderStatus(id: string, body: Versioned & { to_status: OrderStatus }): Promise<Order> {
   return apiRequest(orderUrl(id, "/status"), { method: "POST", body });
+}
+
+/** Accept an order a customer sent from the portal (the status stays Received). */
+export function acceptOrder(id: string, body: { version: number }): Promise<Order> {
+  return apiRequest(orderUrl(id, "/accept"), { method: "POST", body });
 }
 
 export function cancelOrder(id: string, body: { version: number; reason: string }): Promise<Order> {

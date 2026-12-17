@@ -37,6 +37,15 @@ interface Props {
 
 type View = { kind: "list" } | { kind: "create"; customer: CustomerChoice | null } | { kind: "detail"; id: string; message?: string };
 type StatusFilter = "open" | "all" | OrderStatus;
+/** Phase 12: orders made at the counter, sent from phones, or phone orders still to accept. */
+type SourceFilter = "any" | "desk" | "portal" | "awaiting";
+
+const SOURCE_OPTIONS: { value: SourceFilter; label: string }[] = [
+  { value: "any", label: "Counter and phones" },
+  { value: "desk", label: "Made at the counter" },
+  { value: "portal", label: "Sent from phones" },
+  { value: "awaiting", label: "Phone orders to accept" },
+];
 
 const SEARCH_DELAY_MS = 300;
 
@@ -77,6 +86,7 @@ export function OrdersPage({ currentEmployee, refreshMe, request, onOpenCustomer
   const [searched, setSearched] = useState("");
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("open");
   const [urgentOnly, setUrgentOnly] = useState(false);
+  const [sourceFilter, setSourceFilter] = useState<SourceFilter>("any");
   const [sort, setSort] = useState<"newest" | "due">("newest");
   const [offset, setOffset] = useState(0);
   const [page, setPage] = useState<OrderPage | null>(null);
@@ -106,7 +116,9 @@ export function OrdersPage({ currentEmployee, refreshMe, request, onOpenCustomer
     if (!onList) return;
     const statuses = statusFilter === "open" ? OPEN_STATUSES : statusFilter === "all" ? [] : [statusFilter];
     const controller = new AbortController();
-    listOrders({ query: searched, statuses, urgentOnly, sort, offset }, controller.signal).then(
+    const source = sourceFilter === "any" ? undefined : sourceFilter === "desk" ? "desk" : "portal";
+    const awaitingAcceptance = sourceFilter === "awaiting";
+    listOrders({ query: searched, statuses, urgentOnly, source, awaitingAcceptance, sort, offset }, controller.signal).then(
       (result) => {
         setPage(result);
         setLoadError(null);
@@ -117,7 +129,7 @@ export function OrdersPage({ currentEmployee, refreshMe, request, onOpenCustomer
       },
     );
     return () => controller.abort();
-  }, [onList, searched, statusFilter, urgentOnly, sort, offset, reloadCount, explain]);
+  }, [onList, searched, statusFilter, urgentOnly, sourceFilter, sort, offset, reloadCount, explain]);
 
   const reload = useCallback(() => setReloadCount((count) => count + 1), []);
 
@@ -198,7 +210,7 @@ export function OrdersPage({ currentEmployee, refreshMe, request, onOpenCustomer
   const first = page && page.total > 0 ? page.offset + 1 : 0;
   const last = page ? page.offset + page.orders.length : 0;
   const pending = query.trim() !== searched;
-  const filtered = searched !== "" || urgentOnly || statusFilter !== "open";
+  const filtered = searched !== "" || urgentOnly || statusFilter !== "open" || sourceFilter !== "any";
 
   return (
     <>
@@ -246,6 +258,23 @@ export function OrdersPage({ currentEmployee, refreshMe, request, onOpenCustomer
             }}
           >
             {statusOptions.map((option) => (
+              <option key={option.value} value={option.value}>
+                {option.label}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="filters__item" htmlFor="order_source_filter">
+          From
+          <select
+            id="order_source_filter"
+            value={sourceFilter}
+            onChange={(event) => {
+              setSourceFilter(event.target.value as SourceFilter);
+              setOffset(0);
+            }}
+          >
+            {SOURCE_OPTIONS.map((option) => (
               <option key={option.value} value={option.value}>
                 {option.label}
               </option>
@@ -321,7 +350,14 @@ export function OrdersPage({ currentEmployee, refreshMe, request, onOpenCustomer
                     <td className="order-number">{order.order_number}</td>
                     <td>{customerLabel(order)}</td>
                     <td>
-                      <OrderBadges status={order.status} label={order.status_label} isUrgent={order.is_urgent} dueDate={order.due_date} />
+                      <OrderBadges
+                        status={order.status}
+                        label={order.status_label}
+                        isUrgent={order.is_urgent}
+                        dueDate={order.due_date}
+                        source={order.source}
+                        awaitingAcceptance={order.awaiting_acceptance}
+                      />
                     </td>
                     <td>{formatDate(order.due_date)}</td>
                     <td>
