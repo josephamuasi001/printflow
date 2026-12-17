@@ -9,6 +9,14 @@
                         people who merely scan the network from finding the
                         upload page. Changed only by hand (owner's decision);
                         old tracking links keep working (they need no key).
+- ``portal_print_service_id``   (Phase 12) the printing service customers
+                        order (A4, standard paper; see print_options.py).
+- ``portal_lamination_addon``   (Phase 12) the key of that service's
+                        flat-fee extra used for lamination; empty: none.
+- ``portal_momo_number`` / ``portal_momo_name``   (Phase 12) the shop's
+                        Mobile Money number and account name shown to
+                        customers who choose to pay by MoMo; empty: MoMo is
+                        not offered on the customer's page.
 
 Owner's decisions: same password-protected Wi-Fi as the PC (WPA2/WPA3, no
 guest isolation), plain HTTP accepted on that network.
@@ -19,6 +27,7 @@ from __future__ import annotations
 import ipaddress
 import secrets
 import socket
+import uuid
 from dataclasses import dataclass
 
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
@@ -37,6 +46,11 @@ ENABLED_KEY = "portal_enabled"
 HOST_KEY = "portal_host"
 PORT_KEY = "portal_port"
 ACCESS_KEY_KEY = "portal_access_key"
+PRINT_SERVICE_KEY = "portal_print_service_id"
+LAMINATION_KEY = "portal_lamination_addon"
+MOMO_NUMBER_KEY = "portal_momo_number"
+MOMO_NAME_KEY = "portal_momo_name"
+MOMO_NAME_MAX_LENGTH = 60
 
 DEFAULT_PORT = 8380
 MIN_PORT = 1024
@@ -50,6 +64,10 @@ class PortalSettings:
     host: str | None
     port: int
     access_key: str | None
+    print_service_id: uuid.UUID | None = None
+    lamination_addon: str | None = None
+    momo_number: str | None = None
+    momo_name: str | None = None
 
     def url(self) -> str | None:
         if self.host is None or self.access_key is None:
@@ -92,7 +110,25 @@ def read(session: Session) -> PortalSettings:
     if not is_valid_access_key(key):
         key = None
     enabled = _get(session, ENABLED_KEY) == "1" and host is not None and key is not None
-    return PortalSettings(enabled=enabled, host=host, port=port, access_key=key)
+    try:
+        service_id = uuid.UUID(_get(session, PRINT_SERVICE_KEY) or "")
+    except ValueError:
+        service_id = None
+    lamination = _get(session, LAMINATION_KEY) or None
+    momo_number = _get(session, MOMO_NUMBER_KEY) or None
+    momo_name = _get(session, MOMO_NAME_KEY) or None
+    if momo_number is None or momo_name is None:
+        momo_number = momo_name = None  # offered only with both
+    return PortalSettings(
+        enabled=enabled,
+        host=host,
+        port=port,
+        access_key=key,
+        print_service_id=service_id,
+        lamination_addon=lamination if service_id is not None else None,
+        momo_number=momo_number,
+        momo_name=momo_name,
+    )
 
 
 def get_settings(database: Database) -> PortalSettings:
@@ -176,6 +212,99 @@ def update_settings(
             {"enabled": after.enabled, "host": after.host, "port": after.port, "was_enabled": before.enabled},
         )
         return after
+
+
+def update_print_options(
+    database: Database, actor: AuthContext, *, service_id: uuid.UUID | None, lamination_addon: str | None
+) -> PortalSettings:
+    """Choose the printing service (and its lamination extra) the portal
+    offers. None turns ordering from phones off. Checked against the
+    catalogue now; checked again on every customer request."""
+    from backend.app.services.portal import print_options
+
+    if service_id is None and lamination_addon is not None:
+        raise PortalError("print_setup_invalid", "Choose the printing service before its lamination extra.")
+    with database.transaction() as session:
+        employee, _permissions = order_service._fresh_actor(session, actor, Permission.PORTAL_MANAGE)
+        if service_id is not None:
+            print_options.resolve(session, service_id, lamination_addon)
+        _put(session, PRINT_SERVICE_KEY, str(service_id) if service_id is not None else "")
+        _put(session, LAMINATION_KEY, lamination_addon or "")
+        _audit(
+            session,
+            employee.id,
+            "settings.portal_print_options_changed",
+            {
+                "service_id": str(service_id) if service_id is not None else None,
+                "lamination_addon": lamination_addon,
+            },
+        )
+        return read(session)
+
+
+def update_payment_details(
+    database: Database, actor: AuthContext, *, momo_number: str | None, momo_name: str | None
+) -> PortalSettings:
+    """The shop's Mobile Money number and account name shown to portal
+    customers who choose MoMo. Both empty: MoMo is not offered."""
+    from backend.app.services import customers
+
+    number = (momo_number or "").strip()
+    name = " ".join((momo_name or "").split())
+    if bool(number) != bool(name):
+        raise PortalError("momo_details_incomplete", "Enter both the MoMo number and the account name, or neither.")
+    if number:
+        try:
+            number, _digits = customers.normalise_phone(number)
+        except customers.InvalidPhoneError as error:
+            raise PortalError("invalid_momo_number", str(error)) from error
+        if not 2 <= len(name) <= MOMO_NAME_MAX_LENGTH:
+            raise PortalError("invalid_momo_name", f"The account name must be 2-{MOMO_NAME_MAX_LENGTH} characters.")
+    with database.transaction() as session:
+        employee, _permissions = order_service._fresh_actor(session, actor, Permission.PORTAL_MANAGE)
+        _put(session, MOMO_NUMBER_KEY, number)
+        _put(session, MOMO_NAME_KEY, name)
+        _audit(session, employee.id, "settings.portal_payment_details_changed", {"momo_offered": bool(number)})
+        return read(session)
+
+
+def ordering_problem(database: Database) -> str | None:
+    """Why customers cannot order from their phones now (for staff), or
+    None when everything needed is in place: the printing service, a
+    published price list with A4 prices for each colour, and a price for the
+    lamination extra when one is chosen."""
+    from backend.app.services import order_pricing
+    from backend.app.services.portal import print_options
+    from backend.app.services.pricing import engine
+    from backend.app.services.pricing.common import NotFoundError, PricingRuleError
+
+    with database.read() as session:
+        configured = read(session)
+        if configured.print_service_id is None:
+            return "Choose the printing service customers order with."
+        try:
+            setup = print_options.resolve(session, configured.print_service_id, configured.lamination_addon)
+        except PortalError as error:
+            return error.message
+        try:
+            version = order_pricing.current_version(session)
+        except NotFoundError:
+            return "Publish a price list first."
+
+        def priced(colour: str, laminate: bool) -> bool:
+            inputs = setup.inputs(pages=1, colour=colour, sides=engine.SINGLE, laminate=laminate)
+            try:
+                order_pricing.price_line(session, inputs, 1, version=version, correction=False)
+            except (engine.PricingInputError, engine.NotOfferedError, PricingRuleError):
+                return False
+            return True
+
+        missing = [c.label for c in setup.colours if not priced(c.key, False)]
+        if missing:
+            return f"The published price list has no A4 price for: {', '.join(missing)}."
+        if setup.lamination_key is not None and not priced(setup.colours[0].key, True):
+            return f"The published price list has no price for {setup.lamination_label}."
+        return None
 
 
 def rotate_access_key(database: Database, actor: AuthContext) -> PortalSettings:
