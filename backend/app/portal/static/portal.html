@@ -16,7 +16,7 @@
 
     <section id="start" hidden>
       <h2>1. Your details</h2>
-      <p class="hint">Staff use these to find your request at the counter.</p>
+      <p class="hint">Staff use these to find your order at the counter.</p>
       <form id="start-form" novalidate>
         <label for="full-name">Full name</label>
         <input id="full-name" name="full_name" autocomplete="name" maxlength="100" required>
@@ -35,35 +35,38 @@
       <p id="progress" class="progress" hidden></p>
       <ol id="files" class="files"></ol>
 
-      <h2>3. Estimate</h2>
-      <p id="estimate" class="estimate"></p>
-      <p class="hint">This is an estimate only. Staff check every request and confirm the final price at the counter.</p>
+      <h2>3. Your price</h2>
+      <div id="price-changed" class="price-changed" role="alert" hidden>
+        <p><strong>The price has changed.</strong> <span id="price-changed-text"></span></p>
+        <p>Please check your files below, then press Send again to confirm.</p>
+      </div>
+      <p id="total" class="total"></p>
+      <p class="hint">You pay at the counter when you collect your printing.</p>
 
       <h2>4. Send</h2>
       <label for="send-message">Message for the shop (optional)</label>
       <textarea id="send-message" maxlength="500" rows="3"></textarea>
-      <button id="send" type="button">Send to Faya Consult</button>
+      <button id="send" type="button" disabled>Send my order</button>
+      <p id="send-hint" class="hint"></p>
     </section>
 
     <section id="closed" hidden>
-      <h2>Uploads are not available</h2>
-      <p>Please ask at the counter.</p>
+      <h2>Ordering is not available</h2>
+      <p id="closed-text">Please ask at the counter.</p>
     </section>
   </main>
   <template id="file-template">
     <li class="file">
       <p class="file-head"><strong class="file-name"></strong> <span class="file-facts"></span></p>
-      <label>Service<select class="service"></select></label>
-      <div class="options"></div>
-      <div class="sides-row" hidden><label>Sides<select class="sides"><option value="single">Single-sided</option><option value="double">Double-sided</option></select></label></div>
-      <div class="pages-row" hidden><label>Pages in this file<input class="pages" type="number" min="1" max="10000" inputmode="numeric"></label></div>
-      <div class="size-row" hidden><label>Width (m)<input class="width" inputmode="decimal"></label><label>Height (m)<input class="height" inputmode="decimal"></label></div>
-      <div class="quantity-row" hidden><label><span class="quantity-label">Quantity</span><input class="quantity" inputmode="decimal"></label></div>
-      <div class="copies-row"><label>Copies<input class="copies" type="number" min="1" max="10000" value="1" inputmode="numeric"></label></div>
-      <div class="addons"></div>
+      <div class="choice-row">
+        <label>Colour<select class="colour"></select></label>
+        <label class="sides-field">Sides<select class="sides"></select></label>
+        <label class="copies-field">Copies<input class="copies" type="number" min="1" inputmode="numeric"></label>
+      </div>
+      <label class="laminate-field check" hidden><input class="laminate" type="checkbox"> <span class="laminate-label"></span></label>
       <label>Note about this file (optional)<input class="note" maxlength="500"></label>
-      <p class="file-estimate"></p>
-      <div class="file-actions"><button type="button" class="save">Save choices</button><button type="button" class="remove secondary">Remove</button></div>
+      <p class="file-price"></p>
+      <div class="file-actions"><button type="button" class="remove secondary">Remove</button></div>
     </li>
   </template>
 </body>

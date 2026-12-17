@@ -1,4 +1,4 @@
-/* Shared helpers for the customer portal pages (Phase 7 M4).
+/* Shared helpers for the customer portal pages (Phase 7 M4; Phase 12).
    Data from the server is only ever inserted with textContent, never as HTML.
    Nothing is stored in the browser: the request's private token lives in the
    address's #fragment, which browsers never send to the server. */
@@ -29,6 +29,7 @@ var Portal = (function () {
     var error = new Error(message);
     error.status = status;
     error.code = body && body.error && body.error.code;
+    error.details = (body && body.error && body.error.details) || null;
     return error;
   }
 

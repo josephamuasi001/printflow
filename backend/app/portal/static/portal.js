@@ -1,5 +1,8 @@
-/* The upload page: details -> files and choices -> estimate -> send (Phase 7 M4).
-   All prices come from the server; this page never calculates money. */
+/* The upload page (Phase 7 M4; Phase 12): details -> files and how each is
+   printed -> price -> send. Every price comes from the server; this page never
+   calculates money. Sending creates the order; if the shop's prices changed
+   since the customer last saw them, the server refuses with the new prices
+   and the customer confirms by pressing Send again. */
 "use strict";
 
 (function () {
@@ -7,14 +10,20 @@
   var key = location.pathname.split("/")[2] || "";
   var base = "/p/" + encodeURIComponent(key) + "/api";
   var token = location.hash.slice(1) || null;
-  var catalogue = null;
+  var options = null; // GET /options
+  var draft = null; // the last request the server returned
   var nodes = {}; // file id -> list item
+  var saving = {}; // file id -> {timer, inFlight, again, busy, gone}
+  var invalid = {}; // file id -> true while a choice on the page cannot be saved
+  var sending = false;
 
+  var TYPING_DELAY_MS = 600;
   var UNPRICED = {
-    no_service: "Choose a service to see a price.",
-    pages_unknown: "Enter the number of pages to see a price.",
+    not_offered: "This choice is not available right now. Choose another, or remove the file and ask at the counter.",
+    pages_unknown: "The pages of this file could not be counted. Remove it and ask at the counter.",
   };
-  var DEFAULT_UNPRICED = "Staff will price this file at the counter.";
+  var DEFAULT_UNPRICED = "Prices are not available right now. Please ask at the counter.";
+  var TYPE_REFUSED = "Only PDF files and photos (JPEG or PNG) can be sent here. Ask at the counter for other files.";
 
   function show(section) {
     ["start", "draft", "closed"].forEach(function (id) {
@@ -22,197 +31,213 @@
     });
   }
 
-  function service(id) {
-    if (!catalogue || !id) return null;
-    for (var i = 0; i < catalogue.services.length; i++) {
-      if (catalogue.services[i].id === id) return catalogue.services[i];
+  function closed(text) {
+    P.byId("closed-text").textContent = text || "Please ask at the counter.";
+    show("closed");
+  }
+
+  function fileById(id) {
+    if (!draft) return null;
+    for (var i = 0; i < draft.files.length; i++) {
+      if (draft.files[i].id === id) return draft.files[i];
     }
     return null;
   }
 
-  // --- metres typed by the customer -> whole millimetres, without floating point ---
-  function metresToMm(text) {
-    var value = String(text || "").trim();
-    if (!/^\d{1,3}(\.\d{1,3})?$/.test(value)) return null;
-    var parts = value.split(".");
-    var decimals = ((parts[1] || "") + "000").slice(0, 3);
-    var mm = parseInt(parts[0], 10) * 1000 + parseInt(decimals, 10);
-    return mm > 0 ? mm : null;
-  }
-
-  function mmToMetres(mm) {
-    if (mm === null || mm === undefined) return "";
-    var whole = Math.floor(mm / 1000);
-    var rest = String(mm % 1000);
-    while (rest.length < 3) rest = "0" + rest;
-    rest = rest.replace(/0+$/, "");
-    return rest ? whole + "." + rest : String(whole);
-  }
-
-  // --- one file's form ---------------------------------------------------------------
-
-  function fillServices(select, chosen) {
-    select.textContent = "";
-    select.appendChild(new Option("Not sure: staff will decide", ""));
-    catalogue.services.forEach(function (s) {
-      select.appendChild(new Option(s.name, s.id));
+  function anySaving() {
+    return Object.keys(saving).some(function (id) {
+      return saving[id].busy;
     });
-    select.value = chosen || "";
   }
 
-  function renderService(item, file) {
-    var s = service(item.querySelector(".service").value);
-    var choices = (file && file.service_id === (s && s.id) && file.choices) || {};
-    var method = s ? s.pricing_method : null;
+  // --- one file ------------------------------------------------------------------------------
 
-    var options = item.querySelector(".options");
-    options.textContent = "";
-    if (s) {
-      s.options.forEach(function (option) {
-        if (!option.choices.length) return;
-        var label = P.element("label", option.label);
-        var select = document.createElement("select");
-        select.dataset.option = option.key;
-        option.choices.forEach(function (choice) {
-          select.appendChild(new Option(choice.label, choice.key));
-        });
-        var wanted = (choices.selections || {})[option.key];
-        var standard = option.choices.filter(function (c) { return c.is_standard; })[0];
-        select.value = wanted || (standard ? standard.key : option.choices[0].key);
-        label.appendChild(select);
-        options.appendChild(label);
-      });
-    }
-
-    var needsPages = (method === "printing" || method === "tiered") && file.page_count === null;
-    item.querySelector(".sides-row").hidden = method !== "printing";
-    item.querySelector(".pages-row").hidden = !needsPages;
-    item.querySelector(".size-row").hidden = method !== "area";
-    item.querySelector(".quantity-row").hidden = method !== "per_unit";
-    item.querySelector(".copies-row").hidden = method === "per_unit";
-    if (choices.sides) item.querySelector(".sides").value = choices.sides;
-    if (s && method === "per_unit") item.querySelector(".quantity-label").textContent = "Number of " + s.unit_label + "s";
-    item.querySelector(".quantity").value = choices.quantity || "";
-    item.querySelector(".width").value = mmToMetres(choices.width_mm);
-    item.querySelector(".height").value = mmToMetres(choices.height_mm);
-
-    var addons = item.querySelector(".addons");
-    addons.textContent = "";
-    if (s && s.addons.length) {
-      var picked = {};
-      (choices.addons || []).forEach(function (a) { picked[a.key] = a.quantity; });
-      s.addons.forEach(function (addon) {
-        var row = P.element("label", null, "addon");
-        var box = document.createElement("input");
-        box.type = "checkbox";
-        box.dataset.addon = addon.key;
-        box.checked = addon.key in picked;
-        row.appendChild(box);
-        row.appendChild(P.element("span", addon.label));
-        if (addon.basis !== "flat") {
-          var amount = document.createElement("input");
-          amount.className = "addon-quantity";
-          amount.inputMode = "decimal";
-          amount.placeholder = addon.basis === "per_metre" ? "metres" : "how many";
-          amount.value = picked[addon.key] || "";
-          row.appendChild(amount);
-        }
-        addons.appendChild(row);
-      });
-    }
+  function fillSelect(select, entries) {
+    select.textContent = "";
+    entries.forEach(function (entry) {
+      select.appendChild(new Option(entry.label, entry.key));
+    });
   }
 
-  function updateEstimate(item, file) {
-    var line = item.querySelector(".file-estimate");
-    if (file.estimate) {
-      line.textContent = "Estimate: " + file.estimate;
-      line.className = "file-estimate";
+  function facts(file) {
+    var parts = [file.type_label, P.megabytes(file.size_bytes)];
+    if (file.page_count) parts.push(file.page_count + (file.page_count === 1 ? " page" : " pages"));
+    return "(" + parts.join(", ") + ")";
+  }
+
+  /* Put the server's choices for this file into its controls. */
+  function sync(item, file) {
+    var colour = item.querySelector(".colour");
+    colour.value = file.colour || options.colours[0].key;
+    if (colour.selectedIndex < 0) colour.selectedIndex = 0;
+    item.querySelector(".sides").value = file.sides || "single";
+    item.querySelector(".copies").value = String(file.copies);
+    item.querySelector(".laminate").checked = Boolean(file.laminate);
+    item.querySelector(".note").value = file.note || "";
+    // One page prints on one side whichever is chosen.
+    item.querySelector(".sides-field").hidden = !(file.page_count > 1);
+  }
+
+  function showPrice(item, file) {
+    var line = item.querySelector(".file-price");
+    if (invalid[file.id]) return; // the field's own message stays until it is fixed
+    if (saving[file.id] && saving[file.id].busy) {
+      line.textContent = "Updating the price…";
+      line.className = "file-price pending";
+    } else if (file.price) {
+      line.textContent = "Price: " + file.price;
+      line.className = "file-price";
     } else {
       line.textContent = UNPRICED[file.unpriced_reason] || DEFAULT_UNPRICED;
-      line.className = "file-estimate unpriced";
+      line.className = "file-price unpriced";
     }
   }
 
   function collect(item) {
-    var s = service(item.querySelector(".service").value);
+    var copiesText = item.querySelector(".copies").value.trim();
+    var copies = /^\d{1,6}$/.test(copiesText) ? parseInt(copiesText, 10) : NaN;
+    if (!(copies >= 1 && copies <= options.max_copies)) {
+      throw new Error("Enter a number of copies from 1 to " + options.max_copies + ".");
+    }
     var note = item.querySelector(".note").value.trim();
-    var body = { service_id: s ? s.id : null, note: note || null };
-    if (!s) return body;
-    var method = s.pricing_method;
-    body.selections = {};
-    item.querySelectorAll(".options select").forEach(function (select) {
-      body.selections[select.dataset.option] = select.value;
-    });
-    if (method === "printing") body.sides = item.querySelector(".sides").value;
-    if (!item.querySelector(".pages-row").hidden) {
-      var pages = parseInt(item.querySelector(".pages").value, 10);
-      if (pages > 0) body.pages = pages;
+    return {
+      colour: item.querySelector(".colour").value,
+      sides: item.querySelector(".sides").value,
+      copies: copies,
+      laminate: Boolean(options.lamination) && item.querySelector(".laminate").checked,
+      note: note || null,
+    };
+  }
+
+  /* Save this file's choices after a short pause (typing) or at once.
+     Only one save per file is on its way at a time: the server could handle
+     two at once in either order, so a change made meanwhile is sent after
+     the first save returns, and the last change always wins. */
+  function schedule(id, delay) {
+    var state = saving[id] || (saving[id] = { timer: null, inFlight: false, again: false, busy: false, gone: false });
+    clearTimeout(state.timer);
+    state.busy = true;
+    hidePriceChanged();
+    refresh();
+    state.timer = setTimeout(function () {
+      state.timer = null;
+      save(id);
+    }, delay);
+  }
+
+  /* After a save returns: send the newer change, or show the result. */
+  function settle(id, state) {
+    state.inFlight = false;
+    if (state.gone) return false;
+    if (state.again) {
+      state.again = false;
+      save(id);
+      return false;
     }
-    if (method === "area") {
-      body.width_mm = metresToMm(item.querySelector(".width").value);
-      body.height_mm = metresToMm(item.querySelector(".height").value);
-      if (body.width_mm === null || body.height_mm === null) throw new Error("Enter the width and height in metres, e.g. 1.5");
+    if (state.timer) return false; // a typed change will be saved shortly
+    state.busy = false;
+    return true;
+  }
+
+  function save(id) {
+    var state = saving[id];
+    var item = nodes[id];
+    if (!state || !item || state.gone) return;
+    if (state.inFlight) {
+      state.again = true;
+      return;
     }
-    if (method === "per_unit") {
-      body.quantity = item.querySelector(".quantity").value.trim();
-      if (!body.quantity) throw new Error("Enter the quantity.");
-      body.copies = 1;
-    } else {
-      body.copies = parseInt(item.querySelector(".copies").value, 10) || 1;
+    var body;
+    try {
+      body = collect(item);
+    } catch (error) {
+      state.busy = false;
+      invalid[id] = true;
+      var line = item.querySelector(".file-price");
+      line.textContent = error.message;
+      line.className = "file-price unpriced";
+      refresh();
+      return;
     }
-    body.addons = [];
-    item.querySelectorAll(".addons .addon").forEach(function (row) {
-      var box = row.querySelector("input[type=checkbox]");
-      if (!box.checked) return;
-      var amount = row.querySelector(".addon-quantity");
-      body.addons.push({ key: box.dataset.addon, quantity: amount ? amount.value.trim() || "1" : "1" });
-    });
-    return body;
+    delete invalid[id];
+    state.inFlight = true;
+    P.api(base + "/request/files/" + id, { method: "PUT", body: body, token: token }).then(
+      function (updated) {
+        if (settle(id, state)) render(updated, false);
+        else refresh();
+      },
+      function (error) {
+        if (!settle(id, state)) return;
+        var file = fileById(id);
+        if (file) sync(item, file); // back to what the shop has
+        handle(error);
+        refresh();
+      }
+    );
+  }
+
+  function removeFile(id, button) {
+    button.disabled = true;
+    var state = saving[id];
+    if (state) {
+      clearTimeout(state.timer);
+      state.gone = true; // a save still on its way is ignored
+      state.busy = false;
+    }
+    delete invalid[id];
+    P.showMessage("");
+    P.api(base + "/request/files/" + id, { method: "DELETE", token: token }).then(
+      function (updated) {
+        render(updated, false);
+      },
+      function (error) {
+        button.disabled = false;
+        if (state) state.gone = false;
+        handle(error);
+        refresh();
+      }
+    );
   }
 
   function buildFile(file) {
     var item = P.byId("file-template").content.firstElementChild.cloneNode(true);
     item.querySelector(".file-name").textContent = file.name;
-    var facts = file.type_label + ", " + P.megabytes(file.size_bytes);
-    if (file.page_count) facts += ", " + file.page_count + (file.page_count === 1 ? " page" : " pages");
-    item.querySelector(".file-facts").textContent = "(" + facts + ")";
-    fillServices(item.querySelector(".service"), file.service_id);
-    item.querySelector(".copies").value = file.copies;
-    item.querySelector(".pages").value = file.pages || "";
-    item.querySelector(".note").value = file.note || "";
-    renderService(item, file);
-    item.querySelector(".service").addEventListener("change", function () {
-      renderService(item, file);
+    item.querySelector(".file-facts").textContent = facts(file);
+    fillSelect(item.querySelector(".colour"), options.colours);
+    fillSelect(item.querySelector(".sides"), options.sides);
+    item.querySelector(".copies").max = String(options.max_copies);
+    if (options.lamination) {
+      item.querySelector(".laminate-field").hidden = false;
+      item.querySelector(".laminate-label").textContent =
+        options.lamination.label + " (" + options.lamination.price + " for this file, whatever the pages or copies)";
+    }
+    sync(item, file);
+
+    [".colour", ".sides", ".laminate"].forEach(function (selector) {
+      item.querySelector(selector).addEventListener("change", function () {
+        schedule(file.id, 0);
+      });
     });
-    item.querySelector(".save").addEventListener("click", function (event) {
-      var body;
-      try {
-        body = collect(item);
-      } catch (error) {
-        P.showMessage(error.message);
-        return;
-      }
-      busy(event.target, P.api(base + "/request/files/" + file.id, { method: "PUT", body: body, token: token }).then(function (draft) {
-        render(draft);
-        P.showMessage("Saved.", true);
-      }));
+    [".copies", ".note"].forEach(function (selector) {
+      item.querySelector(selector).addEventListener("input", function () {
+        schedule(file.id, TYPING_DELAY_MS);
+      });
     });
     item.querySelector(".remove").addEventListener("click", function (event) {
-      busy(event.target, P.api(base + "/request/files/" + file.id, { method: "DELETE", token: token }).then(render));
+      removeFile(file.id, event.target);
     });
-    updateEstimate(item, file);
     return item;
   }
 
-  // --- the whole draft ---------------------------------------------------------------
+  // --- the whole request -----------------------------------------------------------------------
 
-  function render(draft) {
+  /* Show a request from the server. resync: also reset every file's
+     controls to the server's choices (not while the customer is editing). */
+  function render(updated, resync) {
+    draft = updated;
     show("draft");
     P.byId("reference").textContent = draft.reference;
     P.byId("expires").textContent = "send by " + P.time(draft.expires_at);
-    P.byId("limits").textContent =
-      "Up to " + catalogue.max_files + " files, " + catalogue.max_file_mb + " MB each, " +
-      catalogue.max_request_mb + " MB in total. PDF, pictures (JPG, PNG), Word, Excel, PowerPoint, RTF or text files.";
     var list = P.byId("files");
     var seen = {};
     draft.files.forEach(function (file) {
@@ -220,36 +245,65 @@
       if (!nodes[file.id]) {
         nodes[file.id] = buildFile(file);
         list.appendChild(nodes[file.id]);
-      } else {
-        updateEstimate(nodes[file.id], file);
+      } else if (resync && !(saving[file.id] && saving[file.id].busy)) {
+        delete invalid[file.id];
+        sync(nodes[file.id], file);
       }
     });
     Object.keys(nodes).forEach(function (id) {
       if (!seen[id]) {
         nodes[id].remove();
         delete nodes[id];
+        delete saving[id];
+        delete invalid[id];
       }
     });
-    var e = draft.estimate;
-    var text;
-    if (!draft.files.length) text = "Add a file to see an estimate.";
-    else if (e.complete) text = e.total + " (estimate, not final)";
-    else if (e.priced_files) text = e.total + " so far, plus " + e.unpriced_files + " file(s) staff will price (estimate, not final)";
-    else text = "Staff will price your files at the counter.";
-    P.byId("estimate").textContent = text;
-    P.byId("send").disabled = !draft.files.length;
+    refresh();
   }
 
-  function busy(button, promise) {
-    button.disabled = true;
-    P.showMessage("");
-    return promise.then(
-      function () { button.disabled = false; },
-      function (error) {
-        button.disabled = false;
-        handle(error);
-      }
-    );
+  /* Prices, the total and whether Send can be pressed now. */
+  function refresh() {
+    if (!draft) return;
+    draft.files.forEach(function (file) {
+      if (nodes[file.id]) showPrice(nodes[file.id], file);
+    });
+    var quote = draft.quote;
+    var busy = anySaving();
+    var hasInvalid = Object.keys(invalid).length > 0;
+    var total;
+    if (!draft.files.length) total = "Add a file to see the price.";
+    else if (busy) total = "Updating the price…";
+    else if (quote.complete) total = "Total: " + quote.total;
+    else total = quote.total + " so far. " + quote.unpriced_files + " file(s) cannot be ordered here.";
+    P.byId("total").textContent = total;
+
+    var hint = "";
+    if (!draft.files.length) hint = "Add at least one file.";
+    else if (busy) hint = "Updating the price…";
+    else if (hasInvalid) hint = "Check the copies of each file.";
+    else if (!quote.complete) hint = "Remove the files that cannot be priced, or ask at the counter.";
+    P.byId("send-hint").textContent = hint;
+    P.byId("send").disabled = sending || Boolean(hint);
+  }
+
+  function hidePriceChanged() {
+    P.byId("price-changed").hidden = true;
+  }
+
+  function priceChanged(error) {
+    var before = draft ? draft.quote.total : "";
+    var updated = error.details && error.details.request;
+    if (!updated) {
+      P.showMessage(error.message);
+      return;
+    }
+    render(updated, true);
+    var text = updated.quote.total === before
+      ? "The shop updated its prices. Your total is still " + updated.quote.total + "."
+      : "It was " + before + ", it is now " + updated.quote.total + ".";
+    P.byId("price-changed-text").textContent = text;
+    P.byId("price-changed").hidden = false;
+    P.byId("price-changed").scrollIntoView({ block: "nearest" });
   }
 
   function handle(error) {
@@ -257,14 +311,27 @@
       location.replace("/t/#" + token);
       return;
     }
+    if (error.code === "not_available") {
+      closed(error.message);
+      return;
+    }
     if (error.code === "expired" || (error.status === 404 && error.code === "not_found" && token)) {
       token = null;
+      draft = null;
       history.replaceState(null, "", location.pathname);
       nodes = {};
+      saving = {};
+      invalid = {};
       P.byId("files").textContent = "";
       show("start");
     }
     P.showMessage(error.message);
+  }
+
+  function extensionAllowed(name) {
+    var dot = name.lastIndexOf(".");
+    var extension = dot >= 0 ? name.slice(dot).toLowerCase() : "";
+    return options.accepted_extensions.indexOf(extension) >= 0;
   }
 
   function uploadFiles(files) {
@@ -276,8 +343,12 @@
         progress.hidden = true;
         return Promise.resolve();
       }
-      if (file.size > catalogue.max_file_mb * 1024 * 1024) {
-        P.showMessage(file.name + " is larger than " + catalogue.max_file_mb + " MB.");
+      if (!extensionAllowed(file.name)) {
+        P.showMessage(file.name + ": " + TYPE_REFUSED);
+        return next();
+      }
+      if (file.size > options.max_file_mb * 1024 * 1024) {
+        P.showMessage(file.name + " is larger than " + options.max_file_mb + " MB.");
         return next();
       }
       progress.hidden = false;
@@ -285,17 +356,17 @@
       return P.upload(base + "/request/files", file, token, function (percent) {
         progress.textContent = "Uploading " + file.name + "… " + percent + "%" + (percent === 100 ? " (checking the file)" : "");
       }).then(
-        function (draft) {
-          render(draft);
+        function (updated) {
+          render(updated, false);
           return next();
         },
         function (error) {
-          P.showMessage(file.name + ": " + error.message);
-          if (error.code === "expired" || error.code === "already_submitted") {
+          if (["expired", "already_submitted", "not_available"].indexOf(error.code) >= 0) {
             progress.hidden = true;
             handle(error);
             return null;
           }
+          P.showMessage(file.name + ": " + error.message);
           return next();
         }
       );
@@ -303,17 +374,33 @@
     return next();
   }
 
-  // --- start -------------------------------------------------------------------------
+  function setUp() {
+    P.byId("limits").textContent =
+      "PDF files and photos (JPG, PNG), printed on " + (options.paper || "A4") + " paper. Up to " +
+      options.max_files + " files, " + options.max_file_mb + " MB each, " + options.max_request_mb + " MB in total.";
+    P.byId("file-input").accept = options.accepted_extensions.join(",");
+  }
+
+  // --- start and send ----------------------------------------------------------------------------
 
   P.byId("start-form").addEventListener("submit", function (event) {
     event.preventDefault();
     var button = event.target.querySelector("button");
     var body = { full_name: P.byId("full-name").value.trim(), phone: P.byId("phone").value.trim() };
-    busy(button, P.api(base + "/requests", { method: "POST", body: body }).then(function (draft) {
-      token = draft.token;
-      history.replaceState(null, "", location.pathname + "#" + token);
-      render(draft);
-    }));
+    button.disabled = true;
+    P.showMessage("");
+    P.api(base + "/requests", { method: "POST", body: body }).then(
+      function (started) {
+        button.disabled = false;
+        token = started.token;
+        history.replaceState(null, "", location.pathname + "#" + token);
+        render(started, true);
+      },
+      function (error) {
+        button.disabled = false;
+        handle(error);
+      }
+    );
   });
 
   P.byId("file-input").addEventListener("change", function (event) {
@@ -324,24 +411,50 @@
     });
   });
 
-  P.byId("send").addEventListener("click", function (event) {
+  P.byId("send").addEventListener("click", function () {
+    if (!draft || anySaving()) return;
     var message = P.byId("send-message").value.trim();
-    busy(event.target, P.api(base + "/request/submit", { method: "POST", body: { message: message || null }, token: token }).then(function () {
-      location.replace("/t/#" + token);
-    }));
+    var body = {
+      message: message || null,
+      quoted_total_pesewas: draft.quote.total_pesewas,
+      price_list_version: draft.quote.price_list_version,
+    };
+    sending = true;
+    hidePriceChanged();
+    P.showMessage("");
+    refresh();
+    P.api(base + "/request/submit", { method: "POST", body: body, token: token }).then(
+      function () {
+        location.replace("/t/?sent#" + token);
+      },
+      function (error) {
+        sending = false;
+        if (error.code === "price_changed") priceChanged(error);
+        else handle(error);
+        refresh();
+      }
+    );
   });
 
-  P.api(base + "/catalogue").then(
+  P.api(base + "/options").then(
     function (body) {
-      catalogue = body;
+      options = body;
+      if (!options.available) {
+        closed(options.message);
+        if (token) P.byId("closed-text").textContent += " If you already sent your files, open the link you received to check your order.";
+        return;
+      }
+      setUp();
       if (!token) {
         show("start");
         return;
       }
-      return P.api(base + "/request", { token: token }).then(render, handle);
+      return P.api(base + "/request", { token: token }).then(function (current) {
+        render(current, true);
+      }, handle);
     },
     function (error) {
-      if (error.status === 404) show("closed");
+      if (error.status === 404) closed();
       else P.showMessage(error.message);
     }
   );
