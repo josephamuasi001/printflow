@@ -23,6 +23,19 @@ from backend.tests.test_order_pricing_database import _downgrade
 JOBS = "/api/v1/print-jobs"
 
 
+def attempt_body(client: TestClient, who: Any, document_id: str) -> dict[str, Any]:
+    """Confirm what the file's line asks for, choosing what it does not say
+    (as the print dialog does, Phase 12 M5)."""
+    requested = client.get(f"{JOBS}/settings/{document_id}", headers=who.headers).json()
+    wanted = requested.get("settings") or {}
+    defaults = {"paper": "A4", "colour": "black_white", "sides": "single", "copies": 1}
+    confirmed = {name: wanted.get(name) or default for name, default in defaults.items()}
+    return {
+        "document_id": document_id,
+        "confirmed": {**confirmed, "chosen_by_staff": requested.get("missing", [])},
+    }
+
+
 @pytest.fixture
 def order(client: TestClient, staff: Staff) -> dict[str, Any]:  # noqa: F811
     return new_order(client, staff.cashier)
@@ -50,7 +63,7 @@ def test_submission_is_not_printed_until_staff_confirms(
     database: Database,
 ) -> None:
     document, pdf = prepared_pdf
-    created = client.post(JOBS, json={"document_id": document["id"]}, headers=staff.cashier.headers)
+    created = client.post(JOBS, json=attempt_body(client, staff.cashier, document["id"]), headers=staff.cashier.headers)
     assert created.status_code == 201, created.text
     attempt = created.json()
     assert attempt["outcome"] == "pending"
@@ -104,7 +117,7 @@ def test_cancelled_attempt_can_be_retried_without_reupload(
     prepared_pdf: tuple[dict[str, Any], bytes],
 ) -> None:
     document, _pdf = prepared_pdf
-    first = client.post(JOBS, json={"document_id": document["id"]}, headers=staff.operator.headers).json()
+    first = client.post(JOBS, json=attempt_body(client, staff.operator, document["id"]), headers=staff.operator.headers).json()
     assert error_code(
         client.post(
             f"{JOBS}/{first['id']}/confirm",
@@ -121,7 +134,7 @@ def test_cancelled_attempt_can_be_retried_without_reupload(
     assert cancelled.json()["outcome"] == "cancelled"
     assert cancelled.json()["reason"] == "Wrong printer selected"
 
-    second = client.post(JOBS, json={"document_id": document["id"]}, headers=staff.operator.headers)
+    second = client.post(JOBS, json=attempt_body(client, staff.operator, document["id"]), headers=staff.operator.headers)
     assert second.status_code == 201
     assert second.json()["id"] != first["id"]
     submitted = client.post(
@@ -138,7 +151,7 @@ def test_cancelled_attempt_can_be_retried_without_reupload(
     assert failed.status_code == 200
     assert failed.json()["reason"] == "Printer reported a paper jam"
 
-    retry = client.post(JOBS, json={"document_id": document["id"]}, headers=staff.operator.headers)
+    retry = client.post(JOBS, json=attempt_body(client, staff.operator, document["id"]), headers=staff.operator.headers)
     assert retry.status_code == 201
     assert retry.json()["id"] not in {first["id"], second.json()["id"]}
     queue = client.get(JOBS, headers=staff.operator.headers).json()["documents"]
@@ -155,14 +168,14 @@ def test_unprepared_or_changed_documents_cannot_be_printed(
 ) -> None:
     pending = uploaded(client, staff.operator, order["id"], "pending.pdf", h.pdf_bytes())
     assert error_code(
-        client.post(JOBS, json={"document_id": pending["id"]}, headers=staff.operator.headers)
+        client.post(JOBS, json=attempt_body(client, staff.operator, pending["id"]), headers=staff.operator.headers)
     ) == (409, "not_prepared")
     assert client.get(f"{DOCS}/{pending['id']}/prepared", headers=staff.operator.headers).status_code == 409
 
     document = uploaded(client, staff.operator, order["id"], "changed.pdf", h.pdf_bytes())
     while preparation.prepare_next(database, settings.documents_dir) is not None:
         pass
-    started = client.post(JOBS, json={"document_id": document["id"]}, headers=staff.cashier.headers)
+    started = client.post(JOBS, json=attempt_body(client, staff.cashier, document["id"]), headers=staff.cashier.headers)
     assert started.status_code == 201
     attempt_id = started.json()["id"]
     with database.read() as session:
@@ -211,6 +224,11 @@ def test_migration_requeues_existing_pdf_documents(
     # tables with rows are rebuilt, as the app does) and give the document
     # its old state in plain SQL: the current models expect today's schema.
     document = uploaded(client, staff.operator, order["id"], "legacy.pdf", h.pdf_bytes())
+    # A file from before migration 0014 had no line (0014 refuses to go back
+    # once files are linked): clear it with the guarding trigger set aside.
+    with database.engine.begin() as connection:
+        connection.exec_driver_sql("DROP TRIGGER trg_documents_facts_fixed")
+        connection.exec_driver_sql("UPDATE documents SET order_line_id = NULL")
     _downgrade(database, "0009")
     with database.engine.begin() as connection:
         result = connection.exec_driver_sql(

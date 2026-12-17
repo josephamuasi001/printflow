@@ -33,17 +33,34 @@ DOCS = "/api/v1/documents"
 SECRET_NAME = "Kwabena Owusu-Private CV.pdf"
 
 
+def first_line_id(client: TestClient, who: Person, order_id: str) -> str:
+    """The order's first active line (every new staff upload names a line, Phase 12 M5)."""
+    response = client.get(f"/api/v1/orders/{order_id}", headers=who.headers)
+    if response.status_code != 200:  # an order this person cannot see: any id
+        return str(uuid.uuid4())
+    return str(next(line["id"] for line in response.json()["lines"] if line["removed_at"] is None))
+
+
 def upload(
-    client: TestClient, who: Person, order_id: str, name: str | None, data: bytes, **headers: str
+    client: TestClient,
+    who: Person,
+    order_id: str,
+    name: str | None,
+    data: bytes,
+    line_id: str | None = None,
+    **headers: str,
 ) -> Response:
     sent = {**who.headers, **headers}
     if name is not None:
         sent["X-File-Name"] = quote(name)
-    return client.post(DOCS, params={"order_id": order_id}, content=data, headers=sent)
+    line = line_id if line_id is not None else first_line_id(client, who, order_id)
+    return client.post(DOCS, params={"order_id": order_id, "order_line_id": line}, content=data, headers=sent)
 
 
-def uploaded(client: TestClient, who: Person, order_id: str, name: str, data: bytes) -> dict[str, Any]:
-    response = upload(client, who, order_id, name, data)
+def uploaded(
+    client: TestClient, who: Person, order_id: str, name: str, data: bytes, line_id: str | None = None
+) -> dict[str, Any]:
+    response = upload(client, who, order_id, name, data, line_id)
     assert response.status_code == 201, response.text
     return dict(response.json())
 
@@ -94,6 +111,7 @@ def test_operator_uploads_a_pdf(
     assert (row.target_type, row.target_id) == ("document", body["id"])
     assert details_of(row) == {
         "order_id": order["id"],
+        "line_no": 1,
         "type": "pdf",
         "status": "ready",
         "size_bytes": len(data),
@@ -164,7 +182,8 @@ def test_requests_refused_before_any_bytes_are_kept(
     assert error_code(upload(client, staff.operator, order["id"], "macro.docm", pdf)) == (422, "unsupported_type")
     assert error_code(upload(client, staff.operator, order["id"], "", pdf)) == (422, "invalid_file_name")
     bad_encoding = {**staff.operator.headers, "X-File-Name": "%FF%FE.pdf"}
-    response = client.post(DOCS, params={"order_id": order["id"]}, content=pdf, headers=bad_encoding)
+    line = first_line_id(client, staff.operator, order["id"])
+    response = client.post(DOCS, params={"order_id": order["id"], "order_line_id": line}, content=pdf, headers=bad_encoding)
     assert error_code(response) == (422, "invalid_file_name")
     assert error_code(upload(client, staff.operator, order["id"], "empty.pdf", b"")) == (422, "empty_file")
 
@@ -173,7 +192,7 @@ def test_requests_refused_before_any_bytes_are_kept(
 
     response = client.post(
         DOCS,
-        params={"order_id": order["id"]},
+        params={"order_id": order["id"], "order_line_id": line},
         content=chunks(),
         headers={**staff.operator.headers, "X-File-Name": "a.pdf"},
     )

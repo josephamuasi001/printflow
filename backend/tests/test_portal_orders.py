@@ -401,7 +401,8 @@ def test_downgrade_refuses_while_portal_orders_exist(
     database: Database, portal: TestClient, key: str, printing: dict[str, Any]  # noqa: F811
 ) -> None:
     submitted(portal, key, h.pdf_bytes(1))
-    with pytest.raises(RuntimeError, match="portal orders exist"):
+    # 0014 refuses first (the order's files are linked to its lines), then 0013 would.
+    with pytest.raises(RuntimeError, match="refusing to downgrade"):
         _downgrade(database, "0012")
     assert revision_of(database.path) == HEAD
 

@@ -63,7 +63,7 @@ def test_every_route_has_exactly_one_access_marker(settings: Settings) -> None:
         rules = _rules(dependant)
         assert len(rules) == 1, f"{sorted(methods)} {path} has {len(rules)} access markers"
     # Existing routes, Phase 9/10, and Phase 11 audit/backup routes.
-    assert len(routes) == 111
+    assert len(routes) == 113
 
 
 def test_marker_check_detects_unmarked_and_double_marked_routes(settings: Settings) -> None:
@@ -221,10 +221,12 @@ def test_route_access_table(settings: Settings) -> None:
         ("GET", "/api/v1/documents/{document_id}/prepared"): documents_view,
         ("GET", "/api/v1/documents/{document_id}/previews/{page}"): documents_view,
         ("POST", "/api/v1/documents/{document_id}/prepare"): documents_manage,
+        ("POST", "/api/v1/documents/{document_id}/line"): documents_manage,
         # Phase 8: printing is separate from document management.
         ("GET", "/api/v1/print-jobs"): printing_run,
         ("POST", "/api/v1/print-jobs"): printing_run,
         ("GET", "/api/v1/print-jobs/{attempt_id}/file"): printing_run,
+        ("GET", "/api/v1/print-jobs/settings/{document_id}"): printing_run,
         ("POST", "/api/v1/print-jobs/{attempt_id}/submitted"): printing_run,
         ("POST", "/api/v1/print-jobs/{attempt_id}/confirm"): printing_run,
         # Phase 7 M3: customer upload portal (staff side)

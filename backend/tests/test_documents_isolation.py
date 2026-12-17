@@ -259,7 +259,7 @@ def test_startup_cleans_incoming_and_uploads_work_in_the_real_process(tmp_path: 
         status, document = _call(
             port,
             "POST",
-            f"/api/v1/documents?order_id={order['id']}",
+            f"/api/v1/documents?order_id={order['id']}&order_line_id={order['lines'][0]['id']}",
             {**session, "X-File-Name": quote("Ama's thesis.pdf"), "Content-Type": "application/octet-stream"},
             pdf,
         )
@@ -268,7 +268,7 @@ def test_startup_cleans_incoming_and_uploads_work_in_the_real_process(tmp_path: 
         status, refused = _call(
             port,
             "POST",
-            f"/api/v1/documents?order_id={order['id']}",
+            f"/api/v1/documents?order_id={order['id']}&order_line_id={order['lines'][0]['id']}",
             {**session, "X-File-Name": "x.pdf", "Content-Type": "application/octet-stream"},
             b"MZ" + b"\x00" * 100,
         )
