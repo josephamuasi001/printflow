@@ -27,7 +27,16 @@ from backend.app.services.documents import records, storage
 from backend.tests import document_helpers as h
 from backend.tests.auth_helpers import audit_rows, details_of
 from backend.tests.db_helpers import raw_query
-from backend.tests.order_helpers import ORDERS, Person, Staff, error_code, moved, new_order, staff  # noqa: F401
+from backend.tests.order_helpers import (  # noqa: F401
+    ORDERS,
+    Person,
+    Staff,
+    error_code,
+    moved,
+    new_order,
+    skip_complete_rule,
+    staff,
+)
 
 DOCS = "/api/v1/documents"
 SECRET_NAME = "Kwabena Owusu-Private CV.pdf"
@@ -280,6 +289,7 @@ def test_signing_in_is_required(client: TestClient, staff: Staff, order: dict[st
     assert error_code(client.get(DOCS, params={"order_id": order["id"]}, headers=AUTH_HEADERS)) == (401, "session_invalid")
 
 
+@pytest.mark.usefixtures("skip_complete_rule")
 def test_documents_follow_their_orders_visibility(
     client: TestClient, staff: Staff, order: dict[str, Any]  # noqa: F811
 ) -> None:

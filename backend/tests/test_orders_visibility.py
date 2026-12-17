@@ -29,8 +29,12 @@ from backend.tests.order_helpers import (  # noqa: F401
     moved,
     new_customer,
     new_order,
+    skip_complete_rule,
     staff,
 )
+
+# These tests are about status moves, not G5's "printed and fully paid" rule.
+pytestmark = pytest.mark.usefixtures("skip_complete_rule")
 
 
 def _list(client: TestClient, who: Person, **params: Any) -> dict[str, Any]:

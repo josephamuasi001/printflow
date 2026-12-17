@@ -40,6 +40,16 @@ class Staff:
 
 
 @pytest.fixture
+def skip_complete_rule(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Switch off G5's "printed and fully paid" rule for Complete. Only for
+    tests about status moves, history, editing or visibility, whose orders
+    are unpriced on purpose. The rule itself is tested in test_order_checkout.py."""
+    from backend.app.services import orders as order_service
+
+    monkeypatch.setattr(order_service, "_check_complete", lambda session, order: None)
+
+
+@pytest.fixture
 def staff(client: TestClient, database: Database) -> Staff:
     body = setup_owner(client)
     owner = Person(uuid.UUID(body["employee"]["id"]), session_headers(body["session_token"]))

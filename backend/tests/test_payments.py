@@ -13,7 +13,7 @@ from sqlalchemy.exc import IntegrityError
 from backend.app.db.session import Database
 from backend.app.models.payment import Payment
 from backend.tests.auth_helpers import audit_rows, details_of
-from backend.tests.order_helpers import ORDERS, Staff, error_code, moved, new_order, staff  # noqa: F401
+from backend.tests.order_helpers import ORDERS, Staff, error_code, move, moved, new_order, staff  # noqa: F401
 from backend.tests.pricing_helpers import a4, ok, published_printing
 
 PAYMENTS = "/api/v1/payments"
@@ -52,10 +52,11 @@ def test_partial_payment_cash_change_collection_and_receipt(
     assert first_data["order"]["balance_due_pesewas"] == 5000
     assert first_data["payments"][0]["applied_pesewas"] == 2000
 
-    # Collection remains independent of payment completion.
+    # G5 (owner's decision A): an order with a balance cannot be completed.
     order = moved(client, staff.cashier, order, "in_progress")
-    order = moved(client, staff.cashier, order, "ready_for_pickup")
-    order = moved(client, staff.cashier, order, "collected")
+    refused = move(client, staff.cashier, order, "ready_for_pickup")
+    assert error_code(refused) == (409, "not_ready_to_complete")
+    assert "full payment" in refused.json()["error"]["message"]
     due = client.get(f"{PAYMENTS}/orders", headers=staff.cashier.headers)
     assert due.status_code == 200
     row = next(item for item in due.json()["orders"] if item["order_id"] == order["id"])
@@ -86,6 +87,10 @@ def test_partial_payment_cash_change_collection_and_receipt(
         "receipt.issued",
     ]
     assert details_of(audit_rows(database, "payment.recorded")[0])["method"] == "mobile_money"
+
+    # Fully paid (and nothing to print): now it can be completed and collected.
+    order = moved(client, staff.cashier, ok(client.get(f"{ORDERS}/{order['id']}", headers=staff.cashier.headers)), "ready_for_pickup")
+    assert moved(client, staff.cashier, order, "collected")["status"] == "collected"
 
 
 def test_payment_locks_total_edits_and_cancellation_keeps_history(
