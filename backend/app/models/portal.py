@@ -20,6 +20,11 @@ or reject it with a message to the customer.
 Statuses: draft -> submitted -> under_review -> accepted | rejected; a draft
 not submitted within 2 hours becomes expired and its files are deleted.
 
+Phase 12 (migration 0013, owner's decision): sending a request now creates
+a real order straight away, so new requests go draft -> ordered (with
+``order_id``). The name goes on the walk-in order; the phone stays here.
+Requests sent before Phase 12 keep the review flow above until decided.
+
 Like the other protected tables, the triggers are not absolute protection
 against someone with direct access to the database file.
 """
@@ -50,7 +55,8 @@ UNDER_REVIEW = "under_review"
 ACCEPTED = "accepted"
 REJECTED = "rejected"
 EXPIRED = "expired"
-STATUSES = (DRAFT, SUBMITTED, UNDER_REVIEW, ACCEPTED, REJECTED, EXPIRED)
+ORDERED = "ordered"
+STATUSES = (DRAFT, SUBMITTED, UNDER_REVIEW, ACCEPTED, REJECTED, EXPIRED, ORDERED)
 PENDING_STATUSES = (SUBMITTED, UNDER_REVIEW)
 
 STATUS_LABELS = {
@@ -60,6 +66,7 @@ STATUS_LABELS = {
     ACCEPTED: "Accepted",
     REJECTED: "Not accepted",
     EXPIRED: "Expired (not sent in time)",
+    ORDERED: "Order received",
 }
 
 NOTE_MAX_LENGTH = 500
@@ -85,7 +92,7 @@ class PortalSubmission(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         CheckConstraint(_HEX64.format(c="token_hash"), name="token_hash_is_hex"),
         CheckConstraint("estimate_pesewas IS NULL OR estimate_pesewas >= 0", name="estimate_not_negative"),
         CheckConstraint("status IN ('draft', 'expired') OR submitted_at IS NOT NULL", name="submitted_has_time"),
-        CheckConstraint("(status = 'accepted') = (order_id IS NOT NULL)", name="accepted_has_order"),
+        CheckConstraint("(status IN ('accepted', 'ordered')) = (order_id IS NOT NULL)", name="order_linked"),
         CheckConstraint(
             "status NOT IN ('accepted', 'rejected') OR (decided_at IS NOT NULL AND decided_by_employee_id IS NOT NULL)",
             name="decision_recorded",

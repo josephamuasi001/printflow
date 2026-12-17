@@ -13,6 +13,9 @@ Two triggers reject UPDATE and DELETE (created by migration 0004; startup and
 every migration check they exist). As with the audit log, this is not
 absolute protection: someone with direct access to the database file can
 drop the triggers.
+
+``employee_id`` is empty only for the "created" event of an order a customer
+sent from the portal (Phase 12, migration 0013).
 """
 
 from __future__ import annotations
@@ -30,7 +33,16 @@ from backend.app.db.types import UTCDateTime, UUIDType
 
 ORDER_EVENT_TRIGGERS: frozenset[str] = frozenset({"trg_order_events_no_update", "trg_order_events_no_delete"})
 
-EVENT_TYPES = ("created", "edited", "line_added", "line_changed", "line_removed", "status_changed", "cancelled")
+EVENT_TYPES = (
+    "created",
+    "edited",
+    "line_added",
+    "line_changed",
+    "line_removed",
+    "status_changed",
+    "cancelled",
+    "accepted",  # Phase 12: a staff member accepted a customer portal order
+)
 
 
 def _now() -> datetime:
@@ -42,17 +54,19 @@ class OrderEvent(UUIDPrimaryKeyMixin, Base):
     __table_args__ = (
         CheckConstraint(
             "event_type IN ('created', 'edited', 'line_added', 'line_changed', 'line_removed', "
-            "'status_changed', 'cancelled')",
+            "'status_changed', 'cancelled', 'accepted')",
             name="event_type_valid",
         ),
         CheckConstraint("details IS NULL OR json_valid(details)", name="details_is_json"),
+        # Only a customer portal order is created without a staff member.
+        CheckConstraint("employee_id IS NOT NULL OR event_type = 'created'", name="employee_recorded"),
     )
 
     order_id: Mapped[uuid.UUID] = mapped_column(
         UUIDType, ForeignKey("orders.id", ondelete="RESTRICT"), nullable=False, index=True
     )
-    employee_id: Mapped[uuid.UUID] = mapped_column(
-        UUIDType, ForeignKey("employees.id", ondelete="RESTRICT"), nullable=False, index=True
+    employee_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUIDType, ForeignKey("employees.id", ondelete="RESTRICT"), nullable=True, index=True
     )
     occurred_at: Mapped[datetime] = mapped_column(UTCDateTime, nullable=False, default=_now)
     event_type: Mapped[str] = mapped_column(String(20), nullable=False)

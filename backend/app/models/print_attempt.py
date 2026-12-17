@@ -5,7 +5,7 @@ from __future__ import annotations
 import uuid
 from datetime import datetime
 
-from sqlalchemy import CheckConstraint, ForeignKey, Index, String
+from sqlalchemy import CheckConstraint, ForeignKey, Index, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from backend.app.db.base import Base
@@ -48,3 +48,8 @@ class PrintAttempt(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     submitted_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
     confirmed_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
     reason: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    # Phase 12 (migration 0013): what the customer asked for (JSON: colour,
+    # sides, copies, paper, lamination) and when staff confirmed the printer
+    # settings matched. Set when the attempt is created.
+    requested_settings: Mapped[str | None] = mapped_column(Text, nullable=True)
+    settings_confirmed_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)

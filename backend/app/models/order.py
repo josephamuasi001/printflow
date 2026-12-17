@@ -21,6 +21,20 @@ unpriced; otherwise ``total = subtotal + adjustments + tax`` and never below 0.
 - ``tax_breakdown``        JSON list of the taxes applied, when any
 
 Documents arrive in Phase 7 (they attach to order_lines).
+
+Customer portal orders (Phase 12, migration 0013):
+
+- ``source``                   'desk' (registered by staff) or 'portal'
+                               (sent by a customer from the shop's Wi-Fi).
+- ``created_by_employee_id``   empty only for portal orders.
+- ``accepted_at`` / ``accepted_by_employee_id``
+                               a staff member accepted the portal order
+                               (no separate status: owner's decision). A
+                               portal order must be accepted before work
+                               starts. Desk orders are never "accepted".
+
+A portal order is a walk-in with the customer's name; their phone number
+stays on the portal request (portal_submissions), not on the order.
 """
 
 from __future__ import annotations
@@ -28,7 +42,7 @@ from __future__ import annotations
 import uuid
 from datetime import date, datetime
 
-from sqlalchemy import Boolean, CheckConstraint, Date, ForeignKey, Integer, String, Text, UniqueConstraint, text
+from sqlalchemy import Boolean, CheckConstraint, Date, ForeignKey, Index, Integer, String, Text, UniqueConstraint, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from backend.app.db.base import Base
@@ -50,6 +64,14 @@ STATUS_LABELS = {
     COLLECTED: "Collected",
     CANCELLED: "Cancelled",
 }
+
+DESK = "desk"
+PORTAL = "portal"
+ORDER_SOURCES = (DESK, PORTAL)
+
+# How a portal customer said they will pay (Phase 12). Payments themselves
+# are recorded by staff (backend/app/models/payment.py).
+PAYMENT_CHOICES = ("cash", "mobile_money")
 
 ORDER_NUMBER_MAX_LENGTH = 24
 WALK_IN_NAME_MAX_LENGTH = 100
@@ -89,6 +111,16 @@ class Order(UUIDPrimaryKeyMixin, TimestampMixin, Base):
             name="totals_add_up",
         ),
         CheckConstraint("tax_breakdown IS NULL OR json_valid(tax_breakdown)", name="tax_breakdown_is_json"),
+        CheckConstraint("source IN ('desk', 'portal')", name="source_valid"),
+        CheckConstraint("source = 'portal' OR created_by_employee_id IS NOT NULL", name="desk_order_has_creator"),
+        CheckConstraint("(accepted_at IS NULL) = (accepted_by_employee_id IS NULL)", name="acceptance_recorded"),
+        CheckConstraint("accepted_at IS NULL OR source = 'portal'", name="accepted_only_portal"),
+        CheckConstraint(
+            "payment_choice IS NULL OR (source = 'portal' AND payment_choice IN ('cash', 'mobile_money'))",
+            name="payment_choice_valid",
+        ),
+        CheckConstraint("(payment_choice IS NULL) = (payment_choice_at IS NULL)", name="payment_choice_recorded"),
+        Index("ix_orders_source_status", "source", "status"),
     )
 
     order_number: Mapped[str] = mapped_column(String(ORDER_NUMBER_MAX_LENGTH), nullable=False, unique=True)
@@ -111,8 +143,8 @@ class Order(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     cancelled_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
     collected_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
 
-    created_by_employee_id: Mapped[uuid.UUID] = mapped_column(
-        UUIDType, ForeignKey("employees.id", ondelete="RESTRICT"), nullable=False, index=True
+    created_by_employee_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUIDType, ForeignKey("employees.id", ondelete="RESTRICT"), nullable=True, index=True
     )
     version: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default=text("1"))
 
@@ -122,6 +154,20 @@ class Order(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     total_pesewas: Mapped[int | None] = mapped_column(Pesewas, nullable=True)
     tax_breakdown: Mapped[str | None] = mapped_column(Text, nullable=True)
 
+    source: Mapped[str] = mapped_column(String(10), nullable=False, default=DESK, server_default=text("'desk'"))
+    accepted_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
+    accepted_by_employee_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUIDType, ForeignKey("employees.id", ondelete="RESTRICT"), nullable=True, index=True
+    )
+    # Portal orders only: how the customer said they will pay, and when.
+    payment_choice: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    payment_choice_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
+
     @property
     def is_open(self) -> bool:
         return self.status in OPEN_STATUSES
+
+    @property
+    def awaiting_acceptance(self) -> bool:
+        """A portal order nobody has accepted yet (work may not start)."""
+        return self.source == PORTAL and self.accepted_at is None and self.status == RECEIVED
