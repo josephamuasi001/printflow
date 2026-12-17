@@ -194,6 +194,27 @@ export interface AllowedActions {
 }
 
 /** The customer's request behind a portal order. */
+/** Guided workflow stage (worked out by the backend from the order's records). */
+export type OrderStage = "accept" | "review" | "print" | "checkout" | "complete" | "ready" | "collected" | "cancelled";
+
+/** Where the order stands. Amounts only for viewers who see prices. */
+export interface OrderProgress {
+  stage: OrderStage;
+  /** Portal orders; desk orders skip the Accept stage. */
+  needs_acceptance: boolean;
+  files_required: number;
+  files_printed: number;
+  is_priced: boolean;
+  fully_paid: boolean;
+  ready_at: string | null;
+  /** The next required file to print (only for employees who can view documents). */
+  next_file?: { id: string; name: string; ready: boolean };
+  total_pesewas?: number | null;
+  paid_pesewas?: number | null;
+  balance_pesewas?: number | null;
+  balance?: string | null;
+}
+
 export interface PortalRequestRef {
   reference: string;
   /** As the customer typed it. */
@@ -254,6 +275,7 @@ export interface Order {
   updated_at: string;
   lines: OrderLine[];
   allowed: AllowedActions;
+  progress: OrderProgress;
   /** Absent without pricing.view (operators). */
   pricing?: OrderPricing;
 }

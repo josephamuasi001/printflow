@@ -35,6 +35,10 @@ interface Props {
   /** The order's lines: every new file is linked to the active line it is printed for. */
   lines: OrderLine[];
   explain: (error: unknown) => ErrorView;
+  /** Something staff did here may change the order's stage (G4): reload it. */
+  onChanged?: () => void;
+  /** Changes when a file was printed elsewhere on the order screen: load again. */
+  refreshKey?: number;
 }
 
 const POLL_MS = 3000;
@@ -56,7 +60,7 @@ const STATUS_BADGES: Record<string, string> = {
  * row shows its line and printer settings. Older files without a line say
  * so, and staff choose one; nothing is guessed.
  */
-export function DocumentsPanel({ orderId, orderNumber, orderIsOpen, canManage, canPrint, lines, explain }: Props) {
+export function DocumentsPanel({ orderId, orderNumber, orderIsOpen, canManage, canPrint, lines, explain, onChanged, refreshKey = 0 }: Props) {
   const [documents, setDocuments] = useState<DocumentRecord[] | null>(null);
   const [showRemoved, setShowRemoved] = useState(false);
   const [error, setError] = useState<ErrorView | null>(null);
@@ -80,7 +84,7 @@ export function DocumentsPanel({ orderId, orderNumber, orderIsOpen, canManage, c
     } catch (caught) {
       setError(explain(caught));
     }
-  }, [orderId, showRemoved, explain, linesKey]); // linesKey: reload when the order's lines change
+  }, [orderId, showRemoved, explain, linesKey, refreshKey]); // linesKey/refreshKey: reload when the order changes
 
   useEffect(() => {
     void load();
@@ -88,6 +92,12 @@ export function DocumentsPanel({ orderId, orderNumber, orderIsOpen, canManage, c
 
   // While a document is being prepared, look again every few seconds.
   const preparing = documents?.some(isPreparing) ?? false;
+  // A file finished preparing: it may now be the next one to print.
+  const wasPreparing = useRef(false);
+  useEffect(() => {
+    if (wasPreparing.current && !preparing) onChanged?.();
+    wasPreparing.current = preparing;
+  }, [preparing, onChanged]);
   useEffect(() => {
     if (!preparing) return undefined;
     const timer = window.setTimeout(() => void load(), POLL_MS);
@@ -117,6 +127,7 @@ export function DocumentsPanel({ orderId, orderNumber, orderIsOpen, canManage, c
     if (added) setMessage(`${plural(added, "file")} added.`);
     if (problems.length) setError({ message: "Some files were not accepted.", items: problems });
     await load();
+    if (added) onChanged?.();
   }
 
   async function run(document: DocumentRecord, action: () => Promise<unknown>, done?: string) {
@@ -127,6 +138,7 @@ export function DocumentsPanel({ orderId, orderNumber, orderIsOpen, canManage, c
       await action();
       if (done) setMessage(done);
       await load();
+      onChanged?.();
     } catch (caught) {
       setError(explain(caught));
     } finally {
@@ -301,6 +313,7 @@ export function DocumentsPanel({ orderId, orderNumber, orderIsOpen, canManage, c
             setMessage(`${removing.name} removed.`);
             setRemoving(null);
             await load();
+            onChanged?.();
           }}
         />
       )}
@@ -327,6 +340,7 @@ export function DocumentsPanel({ orderId, orderNumber, orderIsOpen, canManage, c
           onClose={() => {
             setPrinting(null);
             void load();
+            onChanged?.();
           }}
         />
       )}

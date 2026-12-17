@@ -4,7 +4,6 @@ import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { ApiError } from "../../../api/client";
 import { getOrderPayments, type PaymentHistory } from "../../../api/payments";
 import {
-  acceptOrder,
   addOrderLine,
   cancelOrder,
   changeOrderStatus,
@@ -18,6 +17,7 @@ import {
   type Order,
   type OrderChanges,
   type OrderLine,
+  type OrderStage,
   type OrderStatus,
   type StatusOption,
 } from "../../../api/orders";
@@ -28,6 +28,8 @@ import { CustomerPicker, type CustomerChoice } from "./CustomerPicker";
 import { emptyPricing, pricingFromLine, toPricingInput } from "./LinePricingFields";
 import { emptyLine, LineFields, toLineInput, type DraftLine, type PricingContext } from "./OrderLinesEditor";
 import { DocumentsPanel } from "../documents/DocumentsPanel";
+import { PrintDocumentDialog } from "../documents/PrintDocumentDialog";
+import { OrderStageHeader, StagePanel, stepsOf } from "./OrderStages";
 import { OrderHistory } from "./OrderHistory";
 import { OrderPricePanel } from "./OrderPricePanel";
 import { OrderPriceSummary } from "./OrderPriceSummary";
@@ -72,6 +74,12 @@ export function OrderDetail({ orderId, message: initialMessage = null, canAddCus
   const [loadError, setLoadError] = useState<ErrorView | null>(null);
   // Shown at the top: the forms below are rebuilt when the latest version loads.
   const [conflict, setConflict] = useState<ErrorView | null>(null);
+  // Guided workflow (G4): a finished stage being looked at, the file being
+  // printed from the stage panel, and a counter that makes the documents
+  // list load again after that.
+  const [viewing, setViewing] = useState<OrderStage | null>(null);
+  const [printingFile, setPrintingFile] = useState<{ id: string; name: string } | null>(null);
+  const [documentsRefresh, setDocumentsRefresh] = useState(0);
 
   const load = useCallback(async () => {
     try {
@@ -96,6 +104,17 @@ export function OrderDetail({ orderId, message: initialMessage = null, canAddCus
   useEffect(() => {
     void load();
   }, [load]);
+
+  // Something outside the order's own forms changed it (a file printed,
+  // uploaded or removed; a payment): load the order again for its stage.
+  const refresh = useCallback(async () => {
+    try {
+      setOrder(await getOrder(orderId));
+      onChanged();
+    } catch (error) {
+      setLoadError(notFoundOr(error, explain));
+    }
+  }, [orderId, explain, onChanged]);
 
   const apply: Apply = useCallback(
     async (change, text) => {
@@ -151,12 +170,44 @@ export function OrderDetail({ orderId, message: initialMessage = null, canAddCus
   }
 
   const activeLines = order.lines.filter((line) => line.removed_at === null);
-  const showActions = order.allowed.statuses.length > 0 || order.allowed.cancel;
+  // Moving forward is the stage panel's main action; "More actions" keeps the
+  // explained moves back and cancelling.
+  const showActions = order.allowed.statuses.some((option) => option.reason_required) || order.allowed.cancel;
+  const viewingNow = viewing && stepsOf(order).some((step) => step.key === viewing && step.state === "done") ? viewing : null;
   const financialLocked = payments !== undefined && (paymentHistory === null || paymentHistory.payments.length > 0);
 
   return (
     <>
       {back}
+
+      <OrderStageHeader order={order} viewing={viewingNow} onView={setViewing} />
+      <StagePanel
+        key={`stage-${order.version}-${order.progress.stage}`}
+        order={order}
+        apply={apply}
+        canPrint={Boolean(documents?.canPrint)}
+        canTakePayment={payments !== undefined}
+        viewing={viewingNow}
+        onBackToCurrent={() => setViewing(null)}
+        onPrintFile={setPrintingFile}
+        onTakePayment={() => document.getElementById("order-payments")?.scrollIntoView({ behavior: "smooth", block: "start" })}
+      />
+      {printingFile && (
+        <PrintDocumentDialog
+          key={printingFile.id}
+          documentId={printingFile.id}
+          name={printingFile.name}
+          orderId={order.id}
+          orderNumber={order.order_number}
+          canLink={Boolean(documents?.canManage) && OPEN_STATUSES.includes(order.status)}
+          explain={explain}
+          onClose={() => {
+            setPrintingFile(null);
+            setDocumentsRefresh((count) => count + 1);
+            void refresh();
+          }}
+        />
+      )}
 
       <section className="panel">
         <h2 className="order-number">{order.order_number}</h2>
@@ -226,22 +277,25 @@ export function OrderDetail({ orderId, message: initialMessage = null, canAddCus
         )}
       </section>
 
-      {order.portal && <PortalRequestPanel key={`portal-${order.version}`} order={order} apply={apply} />}
+      {order.portal && <PortalRequestPanel order={order} />}
       {showActions && <StatusPanel key={`status-${order.version}`} order={order} apply={apply} hasPayments={Boolean(paymentHistory && paymentHistory.payments.length > 0)} />}
       <LinesPanel order={order} apply={apply} pricing={pricing} financialLocked={financialLocked} />
       {order.pricing && <OrderPricePanel order={order} apply={apply} explain={explain} financialLocked={financialLocked} onShowSummary={() => setShowSummary(true)} />}
       {payments && (
-        <OrderPaymentsPanel
-          history={paymentHistory}
-          loadError={paymentLoadError}
-          canIssueReceipt={payments.canIssueReceipt}
-          onUpdated={(updated) => {
-            setPaymentHistory(updated);
-            setPaymentLoadError(null);
-          }}
-          onChanged={onChanged}
-          explain={explain}
-        />
+        <div id="order-payments">
+          <OrderPaymentsPanel
+            history={paymentHistory}
+            loadError={paymentLoadError}
+            canIssueReceipt={payments.canIssueReceipt}
+            onUpdated={(updated) => {
+              setPaymentHistory(updated);
+              setPaymentLoadError(null);
+              void refresh();
+            }}
+            onChanged={onChanged}
+            explain={explain}
+          />
+        </div>
       )}
       {order.allowed.edit && (
         <>
@@ -258,6 +312,8 @@ export function OrderDetail({ orderId, message: initialMessage = null, canAddCus
           canPrint={documents.canPrint}
           lines={order.lines}
           explain={explain}
+          onChanged={() => void refresh()}
+          refreshKey={documentsRefresh}
         />
       )}
       <OrderHistory orderId={order.id} version={order.version} explain={explain} />
@@ -304,23 +360,9 @@ function awaitingAcceptance(order: Order): boolean {
  * phone (only for employees who may see phone numbers), how they will pay,
  * and acceptance. Work can start only after a staff member accepts it.
  */
-function PortalRequestPanel({ order, apply }: { order: Order; apply: Apply }) {
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<ErrorView | null>(null);
+function PortalRequestPanel({ order }: { order: Order }) {
   const portal = order.portal;
   if (!portal) return null;
-  const waiting = awaitingAcceptance(order);
-
-  async function accept() {
-    setBusy(true);
-    setError(null);
-    const problem = await apply(
-      (version) => acceptOrder(order.id, { version }),
-      "Order accepted. The customer's page now says the shop accepted it; work can start.",
-    );
-    setBusy(false);
-    if (problem) setError(problem);
-  }
 
   return (
     <section className="panel">
@@ -354,21 +396,9 @@ function PortalRequestPanel({ order, apply }: { order: Order; apply: Apply }) {
           payment as Mobile Money.
         </p>
       )}
-      {waiting && order.allowed.accept && (
-        <>
-          <p>Check the files and the customer's choices below, then accept the order. Work can start only after it is accepted.</p>
-          <div className="button-row">
-            <button type="button" className="button" disabled={busy} onClick={() => void accept()}>
-              {busy ? "Accepting…" : "Accept order"}
-            </button>
-          </div>
-        </>
-      )}
-      {waiting && !order.allowed.accept && <p className="muted">Waiting for a staff member to accept this order.</p>}
       {!order.customer && order.allowed.edit && (
         <p className="muted">To keep this customer's orders together, link a customer record under Customer below.</p>
       )}
-      <FormError error={error} />
     </section>
   );
 }
@@ -437,11 +467,12 @@ function StatusPanel({ order, apply, hasPayments }: { order: Order; apply: Apply
   }
 
   return (
-    <section className="panel">
-      <h2>Progress</h2>
+    <details className="panel more-actions" open={pending !== null || undefined}>
+      <summary>More actions</summary>
+      <p className="muted">Moving the order forward is done in the stage panel at the top.</p>
       {pending === null && (
         <div className="button-row">
-          {order.allowed.statuses.map((option) => (
+          {order.allowed.statuses.filter((option) => option.reason_required).map((option) => (
             <button
               key={option.status}
               type="button"
@@ -499,7 +530,7 @@ function StatusPanel({ order, apply, hasPayments }: { order: Order; apply: Apply
         </form>
       )}
       <FormError error={error} />
-    </section>
+    </details>
   );
 }
 
