@@ -11,6 +11,7 @@
 | POST   /orders/{id}/lines/{line_id}/remove    | orders.manage         |
 | POST   /orders/{id}/status                    | orders.update_status  |
 | POST   /orders/{id}/accept                    | orders.update_status  |
+| POST   /orders/{id}/customer-notified         | orders.update_status  |
 | POST   /orders/{id}/cancel                    | orders.cancel         |
 | GET    /orders/{id}/history                   | orders.view           |
 | POST   /orders/{id}/adjustments               | orders.adjust         |
@@ -187,6 +188,12 @@ class CancelRequest(_Request):
 
 class AcceptRequest(_Request):
     version: Version
+
+
+class NotifiedRequest(_Request):
+    """Staff sent the "ready for pickup" SMS themselves from the shop phone."""
+
+    method: Literal["sms"]
 
 
 class AdjustmentRequest(_Request):
@@ -375,6 +382,12 @@ class OrderPricingOut(BaseModel):
     adjust_unlimited: bool  # no cashier limit for this viewer
 
 
+class NotificationOut(BaseModel):
+    method: Literal["sms"]
+    sent_at: datetime
+    sent_by: str | None
+
+
 class OrderOut(BaseModel):
     id: uuid.UUID
     order_number: str
@@ -403,6 +416,8 @@ class OrderOut(BaseModel):
     lines: list[OrderLineOut]  # active lines first by number, then removed ones
     allowed: AllowedOut
     progress: OrderProgressOut
+    # G5: staff confirmed they told the customer it is ready (null until then).
+    notification: NotificationOut | None
     # Only for viewers with pricing.view (absent otherwise).
     pricing: OrderPricingOut | None = None
 
@@ -719,6 +734,15 @@ def _order_out(detail: order_service.OrderDetail, permissions: Collection[Permis
             accept=allowed.accept,
         ),
         progress=_progress_out(detail, permissions),
+        notification=(
+            NotificationOut(
+                method=detail.notification.method,
+                sent_at=detail.notification.sent_at,
+                sent_by=detail.notification.sent_by,
+            )
+            if detail.notification is not None
+            else None
+        ),
     )
     if _shows_prices(permissions):
         out.pricing = _pricing_out(detail, permissions)
@@ -975,6 +999,22 @@ def accept_order(
     _no_store(response)
     with translate_service_errors():
         detail = order_service.accept_order(_database(request), auth, order_id, version=body.version)
+    return _order_out(detail, auth.permissions)
+
+
+@router.post("/{order_id}/customer-notified", response_model=OrderOut, response_model_exclude_unset=True)
+def customer_notified(
+    order_id: uuid.UUID,
+    body: NotifiedRequest,
+    request: Request,
+    response: Response,
+    auth: AuthContext = require(Permission.ORDERS_UPDATE_STATUS),
+) -> OrderOut:
+    """Record that staff told the customer the order is ready (G5). The
+    service also requires customers.view, since the phone number is shown."""
+    _no_store(response)
+    with translate_service_errors():
+        detail = order_service.record_customer_notified(_database(request), auth, order_id, method=body.method)
     return _order_out(detail, auth.permissions)
 
 

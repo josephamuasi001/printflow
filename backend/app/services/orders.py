@@ -79,6 +79,7 @@ from backend.app.models.order import (
     WALK_IN_NAME_MAX_LENGTH,
     Order,
 )
+from backend.app.models.audit_log import AuditLog
 from backend.app.models.order_event import OrderEvent
 from backend.app.models.order_adjustment import OrderAdjustment
 from backend.app.models.order_line import COLOUR_MODES, DESCRIPTION_MAX_LENGTH, MAX_COPIES, NOTES_MAX_LENGTH, OrderLine
@@ -186,6 +187,24 @@ class AllowedActions:
 
 def _blocked_until_accepted(order: Order, to_status: str) -> bool:
     return order.awaiting_acceptance and to_status == IN_PROGRESS
+
+
+def _check_complete(session: Session, order: Order) -> None:
+    """Completing an order (in progress -> ready for pickup) needs every
+    required file printed and the order fully paid, for desk and portal
+    orders alike (owner's decision A, G5). No balance may stay outstanding."""
+    progress = order_progress.progress_of(session, order)
+    if not progress.all_printed:
+        raise OrderInputError(
+            "not_ready_to_complete",
+            f"Print every file before completing this order ({progress.files_printed} of "
+            f"{progress.files_required} printed).",
+            409,
+        )
+    if not progress.is_priced:
+        raise OrderInputError("not_ready_to_complete", "Price every line before completing this order.", 409)
+    if not progress.fully_paid:
+        raise OrderInputError("not_ready_to_complete", "Take full payment before completing this order.", 409)
 
 
 def allowed_actions(order: Order, permissions: Collection[Permission]) -> AllowedActions:
@@ -486,6 +505,17 @@ class OrderDetail:
     accepted_by: Employee | None = None  # portal orders, once accepted
     portal_request: PortalSubmission | None = None  # portal orders: name, phone, reference
     progress: order_progress.Progress | None = None  # guided workflow stage (worked out, not stored)
+    notification: Notification | None = None  # G5: "SMS sent" since the order became ready
+
+
+@dataclass(frozen=True)
+class Notification:
+    """Staff told the customer their order is ready (G5). Kept in the audit
+    log only (no migration): the action, who and when; never the phone."""
+
+    sent_at: datetime
+    method: str
+    sent_by: str | None  # employee's name
 
 
 @dataclass(frozen=True)
@@ -637,7 +667,85 @@ def _detail(session: Session, order: Order) -> OrderDetail:
         accepted_by=accepted_by,
         portal_request=portal_request,
         progress=order_progress.progress_of(session, order),
+        notification=_notification(session, order),
     )
+
+
+NOTIFIED_ACTION = "orders.customer_notified"
+NOTIFY_METHODS = ("sms",)
+
+
+def _notification(session: Session, order: Order) -> Notification | None:
+    """The latest notification since the order last became ready for pickup
+    (a reprint that goes back to In progress needs a new message)."""
+    if order.status not in (READY_FOR_PICKUP, COLLECTED):
+        return None
+    query = (
+        select(AuditLog, Employee.full_name)
+        .outerjoin(Employee, Employee.id == AuditLog.actor_employee_id)
+        .where(
+            AuditLog.action == NOTIFIED_ACTION,
+            AuditLog.outcome == "success",
+            AuditLog.target_type == "order",
+            AuditLog.target_id == str(order.id),
+        )
+        .order_by(AuditLog.occurred_at.desc(), AuditLog.id.desc())
+        .limit(1)
+    )
+    if order.status == READY_FOR_PICKUP:
+        query = query.where(AuditLog.occurred_at >= order.status_changed_at)
+    row = session.execute(query).first()
+    if row is None:
+        return None
+    entry, name = row
+    method = json.loads(entry.details).get("method", "sms") if entry.details else "sms"
+    return Notification(sent_at=entry.occurred_at, method=method, sent_by=name)
+
+
+def _customer_phone(session: Session, order: Order) -> str | None:
+    if order.customer_id is not None:
+        customer = session.get(Customer, order.customer_id)
+        if customer is not None and customer.phone:
+            return customer.phone
+    if order.source == PORTAL:
+        request = session.scalar(select(PortalSubmission).where(PortalSubmission.order_id == order.id))
+        if request is not None and request.phone:
+            return request.phone
+    return None
+
+
+def record_customer_notified(
+    database: Database, actor: AuthContext, order_id: uuid.UUID, *, method: str
+) -> OrderDetail:
+    """Staff confirm they sent the "ready for pickup" message themselves (from
+    the shop phone; PrintFlow sends nothing over the internet). Needs
+    orders.update_status plus customers.view (the phone number is shown).
+    Recorded once per time the order becomes ready; the order itself and its
+    version are unchanged."""
+    if method not in NOTIFY_METHODS:
+        raise OrderInputError("invalid_method", "Unknown notification method.")
+    with database.transaction() as session:
+        acting, permissions = _fresh_actor(session, actor, Permission.ORDERS_UPDATE_STATUS)
+        if Permission.CUSTOMERS_VIEW not in permissions:
+            raise NotPermittedError()
+        order = _visible_order(session, order_id, permissions)
+        if order.status != READY_FOR_PICKUP:
+            raise InvalidTransitionError("Tell the customer once the order is ready for pickup.")
+        if _customer_phone(session, order) is None:
+            raise OrderInputError("no_phone", "This order has no phone number to message.", 409)
+        if _notification(session, order) is not None:
+            raise OrderInputError("already_notified", "The customer has already been told this order is ready.", 409)
+        audit.record(
+            session,
+            action=NOTIFIED_ACTION,
+            outcome="success",
+            actor_employee_id=acting.id,
+            target_type="order",
+            target_id=order.id,
+            details={"method": method},
+        )
+        session.flush()
+        return _detail(session, order)
 
 
 def get_order(database: Database, permissions: Collection[Permission], order_id: uuid.UUID) -> OrderDetail:
@@ -1100,6 +1208,8 @@ def change_status(
         _check_version(order, version)
         if _blocked_until_accepted(order, to_status):
             raise InvalidTransitionError("Accept this customer order before starting work on it.")
+        if from_status == IN_PROGRESS and to_status == READY_FOR_PICKUP:
+            _check_complete(session, order)
         clean_reason = _clean_reason(reason, required=rule.reason_required)
 
         order.status = to_status
