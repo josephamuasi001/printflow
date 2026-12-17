@@ -5,6 +5,8 @@
 | GET  /portal/status                     | portal.review  |
 | GET  /portal/qr.svg                     | portal.review  |
 | PUT  /portal/settings                   | portal.manage  |
+| PUT  /portal/print-options              | portal.manage  |
+| PUT  /portal/payment-details            | portal.manage  |
 | POST /portal/settings/new-key           | portal.manage  |
 | PUT  /portal/services/{service_id}      | portal.manage  |
 | GET  /portal/requests?status=...        | portal.review  |
@@ -18,6 +20,15 @@ staff route; the customer-facing portal is a different app on a different
 listener (backend/app/portal/). A request's files are read through the
 normal /api/v1/documents/{id}/... routes (portal.review holders can see a
 request's documents before it is accepted).
+
+Phase 12: customers' requests become orders by themselves (see
+/api/v1/orders, ``source=portal``). The Owner/Admin chooses the printing
+service and lamination extra customers order with (PUT /portal/print-options);
+the status says whether ordering from phones works now and, if not, why.
+The shop's MoMo number and account name (PUT /portal/payment-details) are
+shown to customers who choose to pay by Mobile Money; staff still record
+every payment themselves (Phase 9 payments).
+The request review routes remain for requests sent before Phase 12.
 
 Responses are no-store: they contain customers' names and phone numbers.
 """
@@ -66,6 +77,19 @@ class ServiceVisibleRequest(_Body):
     visible: StrictBool
 
 
+class PrintOptionsRequest(_Body):
+    # None turns ordering from phones off.
+    service_id: uuid.UUID | None = None
+    # The key of the service's flat-fee extra used for lamination; None: no lamination.
+    lamination_addon: Annotated[str, Field(min_length=1, max_length=60)] | None = None
+
+
+class PaymentDetailsRequest(_Body):
+    # Both empty (or null): MoMo is not offered to portal customers.
+    momo_number: Annotated[str, Field(max_length=30)] | None = None
+    momo_name: Annotated[str, Field(max_length=100)] | None = None
+
+
 class AcceptLineIn(_Body):
     item_id: uuid.UUID
     description: Annotated[str, Field(max_length=500)] | None = None
@@ -100,6 +124,13 @@ class StatusOut(BaseModel):
     url: str | None
     error: str | None
     addresses: list[str]
+    # Phase 12: what customers order with, and whether that works now.
+    print_service_id: uuid.UUID | None
+    lamination_addon: str | None
+    ordering_available: bool
+    ordering_problem: str | None  # for staff: why customers cannot order now
+    momo_number: str | None  # the shop's MoMo number shown to customers
+    momo_name: str | None
 
 
 class ServiceVisibleOut(BaseModel):
@@ -227,9 +258,11 @@ def _no_store(response: Response) -> None:
 
 
 def _status(request: Request) -> StatusOut:
-    current = portal_settings.get_settings(_database(request))
+    database = _database(request)
+    current = portal_settings.get_settings(database)
     server = getattr(request.app.state, "portal_server", None)
     status = server.status() if server is not None else None
+    problem = portal_settings.ordering_problem(database)
     return StatusOut(
         enabled=current.enabled,
         running=bool(status and status.running),
@@ -238,6 +271,12 @@ def _status(request: Request) -> StatusOut:
         url=current.url(),
         error=status.error if status else None,
         addresses=portal_settings.local_addresses(),
+        print_service_id=current.print_service_id,
+        lamination_addon=current.lamination_addon,
+        ordering_available=problem is None,
+        ordering_problem=problem,
+        momo_number=current.momo_number,
+        momo_name=current.momo_name,
     )
 
 
@@ -275,6 +314,30 @@ def update_settings(
     with translate_service_errors():
         portal_settings.update_settings(_database(request), auth, enabled=body.enabled, host=body.host, port=body.port)
     _apply(request)
+    return _status(request)
+
+
+@router.put("/print-options", response_model=StatusOut)
+def update_print_options(
+    body: PrintOptionsRequest, request: Request, response: Response, auth: AuthContext = require(Permission.PORTAL_MANAGE)
+) -> StatusOut:
+    _no_store(response)
+    with translate_service_errors():
+        portal_settings.update_print_options(
+            _database(request), auth, service_id=body.service_id, lamination_addon=body.lamination_addon
+        )
+    return _status(request)
+
+
+@router.put("/payment-details", response_model=StatusOut)
+def update_payment_details(
+    body: PaymentDetailsRequest, request: Request, response: Response, auth: AuthContext = require(Permission.PORTAL_MANAGE)
+) -> StatusOut:
+    _no_store(response)
+    with translate_service_errors():
+        portal_settings.update_payment_details(
+            _database(request), auth, momo_number=body.momo_number, momo_name=body.momo_name
+        )
     return _status(request)
 
 

@@ -28,6 +28,13 @@ change that affects lines recalculates the order's totals in the same
 transaction. Order history records only flags (priced, price_changed,
 service_changed), never amounts: operators can read it.
 
+Customer portal orders (Phase 12): a customer's request becomes an order
+with ``source = 'portal'`` and no staff creator (``insert_order`` with no
+acting employee; see services/portal/requests.py). A staff member with
+orders.update_status accepts it (``accept_order``: who and when, a history
+event and an audit entry; no new status). Until it is accepted the order
+cannot move to in_progress. Everything else works as for desk orders.
+
 Concurrency: every change states the order ``version`` it was based on; a
 mismatch means someone else changed the order first (OrderChangedError).
 Each change re-checks the acting employee's permissions inside its
@@ -58,9 +65,12 @@ from backend.app.models.order import (
     CANCELLED,
     COLLECTED,
     CUSTOMER_NOTES_MAX_LENGTH,
+    DESK,
     IN_PROGRESS,
     OPEN_STATUSES,
+    ORDER_SOURCES,
     ORDER_STATUSES,
+    PORTAL,
     READY_FOR_PICKUP,
     REASON_MAX_LENGTH,
     REASON_MIN_LENGTH,
@@ -73,6 +83,7 @@ from backend.app.models.order_event import OrderEvent
 from backend.app.models.order_adjustment import OrderAdjustment
 from backend.app.models.order_line import COLOUR_MODES, DESCRIPTION_MAX_LENGTH, MAX_COPIES, NOTES_MAX_LENGTH, OrderLine
 from backend.app.models.payment import Payment
+from backend.app.models.portal import PortalSubmission
 from backend.app.models.price_list import PriceListVersion
 from backend.app.models.service import PRINTING
 from backend.app.services import audit, order_numbers, order_pricing
@@ -170,19 +181,25 @@ class AllowedActions:
     edit_requires_reason: bool
     cancel: bool
     statuses: list[StatusOption]
+    accept: bool = False  # a customer portal order waiting to be accepted
+
+
+def _blocked_until_accepted(order: Order, to_status: str) -> bool:
+    return order.awaiting_acceptance and to_status == IN_PROGRESS
 
 
 def allowed_actions(order: Order, permissions: Collection[Permission]) -> AllowedActions:
     statuses = [
         StatusOption(to, rule.reason_required)
         for (frm, to), rule in TRANSITIONS.items()
-        if frm == order.status and _can_transition(permissions, rule)
+        if frm == order.status and _can_transition(permissions, rule) and not _blocked_until_accepted(order, to)
     ]
     return AllowedActions(
         edit=order.is_open and Permission.ORDERS_MANAGE in permissions,
         edit_requires_reason=order.status in STARTED_STATUSES,
         cancel=order.is_open and Permission.ORDERS_CANCEL in permissions,
         statuses=statuses,
+        accept=order.awaiting_acceptance and Permission.ORDERS_UPDATE_STATUS in permissions,
     )
 
 
@@ -328,7 +345,7 @@ def _active_customer(session: Session, customer_id: uuid.UUID) -> Customer:
 def _event(
     session: Session,
     order: Order,
-    employee: Employee,
+    employee: Employee | None,
     event_type: str,
     now: datetime,
     *,
@@ -340,7 +357,7 @@ def _event(
     session.add(
         OrderEvent(
             order_id=order.id,
-            employee_id=employee.id,
+            employee_id=employee.id if employee is not None else None,
             occurred_at=now,
             event_type=event_type,
             from_status=from_status,
@@ -463,9 +480,11 @@ class OrderDetail:
     order: Order
     customer: Customer | None
     lines: list[OrderLine]  # all lines, removed ones included, by line number
-    created_by: Employee
+    created_by: Employee | None  # None: sent by a customer from the portal
     adjustments: list[OrderAdjustment]  # all, voided ones included, oldest first
     employee_names: dict[uuid.UUID, str]  # who made, approved or voided adjustments
+    accepted_by: Employee | None = None  # portal orders, once accepted
+    portal_request: PortalSubmission | None = None  # portal orders: name, phone, reference
 
 
 @dataclass(frozen=True)
@@ -477,7 +496,7 @@ class OrderPage:
 @dataclass(frozen=True)
 class HistoryEntry:
     event: OrderEvent
-    employee: Employee
+    employee: Employee | None  # None: the customer sent the order from the portal
 
 
 def _search_condition(query: str, permissions: Collection[Permission]) -> ColumnElement[bool] | None:
@@ -512,10 +531,14 @@ def list_orders(
     urgent: bool | None = None,
     due_before: date | None = None,
     customer_id: uuid.UUID | None = None,
+    source: str | None = None,
+    awaiting_acceptance: bool | None = None,
     sort: str = "newest",
     limit: int = DEFAULT_PAGE_SIZE,
     offset: int = 0,
 ) -> OrderPage:
+    if source is not None and source not in ORDER_SOURCES:
+        raise OrderInputError("invalid_source", "Show orders from the desk or from the customer portal.")
     wanted = set(statuses or ())
     unknown = wanted - set(ORDER_STATUSES)
     if unknown:
@@ -532,6 +555,11 @@ def list_orders(
         conditions.append(and_(Order.due_date.is_not(None), Order.due_date <= due_before))
     if customer_id is not None:
         conditions.append(Order.customer_id == customer_id)
+    if source is not None:
+        conditions.append(Order.source == source)
+    if awaiting_acceptance is not None:
+        waiting = and_(Order.source == PORTAL, Order.status == RECEIVED, Order.accepted_at.is_(None))
+        conditions.append(waiting if awaiting_acceptance else ~waiting)
     if query:
         condition = _search_condition(query, permissions)
         if condition is not None:
@@ -575,8 +603,13 @@ def list_orders(
 def _detail(session: Session, order: Order) -> OrderDetail:
     customer = session.get(Customer, order.customer_id) if order.customer_id else None
     lines = list(session.scalars(select(OrderLine).where(OrderLine.order_id == order.id).order_by(OrderLine.line_no)))
-    created_by = session.get(Employee, order.created_by_employee_id)
-    assert created_by is not None
+    created_by = session.get(Employee, order.created_by_employee_id) if order.created_by_employee_id else None
+    accepted_by = session.get(Employee, order.accepted_by_employee_id) if order.accepted_by_employee_id else None
+    portal_request = (
+        session.scalar(select(PortalSubmission).where(PortalSubmission.order_id == order.id))
+        if order.source == PORTAL
+        else None
+    )
     adjustments = list(
         session.scalars(
             select(OrderAdjustment)
@@ -594,7 +627,14 @@ def _detail(session: Session, order: Order) -> OrderDetail:
         {e.id: e.full_name for e in session.scalars(select(Employee).where(Employee.id.in_(people)))} if people else {}
     )
     return OrderDetail(
-        order=order, customer=customer, lines=lines, created_by=created_by, adjustments=adjustments, employee_names=names
+        order=order,
+        customer=customer,
+        lines=lines,
+        created_by=created_by,
+        adjustments=adjustments,
+        employee_names=names,
+        accepted_by=accepted_by,
+        portal_request=portal_request,
     )
 
 
@@ -608,7 +648,7 @@ def order_history(database: Database, permissions: Collection[Permission], order
         order = _visible_order(session, order_id, permissions)
         rows = session.execute(
             select(OrderEvent, Employee)
-            .join(Employee, Employee.id == OrderEvent.employee_id)
+            .outerjoin(Employee, Employee.id == OrderEvent.employee_id)
             .where(OrderEvent.order_id == order.id)
             .order_by(OrderEvent.occurred_at, OrderEvent.id)
         ).all()
@@ -664,12 +704,21 @@ def prepare_order(
 
 
 def insert_order(
-    session: Session, acting: Employee, permissions: Collection[Permission], new: NewOrder
+    session: Session,
+    acting: Employee | None,
+    permissions: Collection[Permission],
+    new: NewOrder,
+    *,
+    source: str = DESK,
 ) -> Order:
     """Create a prepared order inside the caller's transaction (also used by
-    the customer upload portal's acceptance, Phase 7 M3). ``acting`` must
-    already have been checked for orders.manage in this transaction."""
-    if any(line.pricing is not None for line in new.lines):
+    the customer upload portal, Phase 7 M3 and Phase 12). For a desk order
+    ``acting`` must already have been checked for orders.manage in this
+    transaction. A portal order (``source='portal'``) has no acting employee:
+    the customer sent it, and the portal itself decided what may be priced."""
+    if source not in ORDER_SOURCES or (acting is None) != (source == PORTAL):
+        raise ValueError("a desk order needs a staff member; a portal order has none")
+    if acting is not None and any(line.pricing is not None for line in new.lines):
         _require_pricing(permissions)
     if new.customer_id is not None:
         _active_customer(session, new.customer_id)
@@ -688,7 +737,8 @@ def insert_order(
         is_urgent=new.is_urgent,
         due_date=new.due_date,
         customer_notes=new.customer_notes,
-        created_by_employee_id=acting.id,
+        created_by_employee_id=acting.id if acting is not None else None,
+        source=source,
         version=1,
     )
     session.add(order)
@@ -722,6 +772,7 @@ def insert_order(
             "walk_in": new.customer_id is None,
             "is_urgent": new.is_urgent,
             "due_date": _iso(new.due_date),
+            **({"source": PORTAL} if source == PORTAL else {}),
         },
     )
     session.flush()
@@ -1045,6 +1096,8 @@ def change_status(
         if not _can_transition(permissions, rule):
             raise NotPermittedError()
         _check_version(order, version)
+        if _blocked_until_accepted(order, to_status):
+            raise InvalidTransitionError("Accept this customer order before starting work on it.")
         clean_reason = _clean_reason(reason, required=rule.reason_required)
 
         order.status = to_status
@@ -1058,6 +1111,37 @@ def change_status(
             session, order, acting, "status_changed", now, from_status=from_status, to_status=to_status, reason=clean_reason
         )
         session.flush()
+        return _detail(session, order)
+
+
+def accept_order(database: Database, actor: AuthContext, order_id: uuid.UUID, *, version: int) -> OrderDetail:
+    """A staff member accepts an order a customer sent from the portal: who
+    and when are recorded on the order, in its history and in the audit log.
+    The status stays Received (owner's decision); work may start afterwards."""
+    now = clock.utc_now()
+    with database.transaction() as session:
+        acting, permissions = _fresh_actor(session, actor, Permission.ORDERS_UPDATE_STATUS)
+        order = _visible_order(session, order_id, permissions)
+        if order.source != PORTAL:
+            raise InvalidTransitionError("Only orders sent from the customer portal are accepted.")
+        if order.accepted_at is not None:
+            raise InvalidTransitionError("This customer order has already been accepted.")
+        if order.status != RECEIVED:
+            raise InvalidTransitionError(f"A {STATUS_LABELS[order.status].lower()} order cannot be accepted.")
+        _check_version(order, version)
+        order.accepted_at = now
+        order.accepted_by_employee_id = acting.id
+        _bump(order)
+        _event(session, order, acting, "accepted", now)
+        session.flush()
+        audit.record(
+            session,
+            action="orders.portal_order_accepted",
+            outcome="success",
+            actor_employee_id=acting.id,
+            target_type="order",
+            target_id=order.id,
+        )
         return _detail(session, order)
 
 

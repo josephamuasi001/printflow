@@ -10,6 +10,7 @@
 | PATCH  /orders/{id}/lines/{line_id}           | orders.manage         |
 | POST   /orders/{id}/lines/{line_id}/remove    | orders.manage         |
 | POST   /orders/{id}/status                    | orders.update_status  |
+| POST   /orders/{id}/accept                    | orders.update_status  |
 | POST   /orders/{id}/cancel                    | orders.cancel         |
 | GET    /orders/{id}/history                   | orders.view           |
 | POST   /orders/{id}/adjustments               | orders.adjust         |
@@ -27,6 +28,13 @@ in responses ONLY for viewers with ``pricing.view`` (owner's decision:
 operators see no prices). For everyone else those keys are absent, not
 empty (``response_model_exclude_unset``). Adding a priced line also needs
 ``pricing.view`` (checked by the service).
+
+Customer portal orders (Phase 12): ``source`` is "portal", ``created_by`` is
+null (the customer sent it) and ``portal`` carries the request's reference,
+the name the customer typed and their phone number (the phone only for
+viewers with ``customers.view``). ``allowed.accept`` says whether this viewer
+may accept it; until then it cannot move to In progress. GET /orders can
+filter with ``source`` and ``awaiting_acceptance``.
 
 Changes carry the ``version`` the client loaded; a mismatch answers
 409 ``order_changed``. Responses are marked no-store (customer data).
@@ -177,6 +185,10 @@ class CancelRequest(_Request):
     reason: ShortText
 
 
+class AcceptRequest(_Request):
+    version: Version
+
+
 class AdjustmentRequest(_Request):
     version: Version
     kind: AdjustmentKind
@@ -259,6 +271,17 @@ class AllowedOut(BaseModel):
     edit_requires_reason: bool
     cancel: bool
     statuses: list[StatusOptionOut]
+    accept: bool  # a customer portal order this viewer may accept now
+
+
+class PortalRequestOut(BaseModel):
+    """Where a customer portal order came from."""
+
+    reference: str
+    customer_name: str  # as the customer typed it
+    # Only for viewers allowed to see customer details (not operators).
+    phone: str | None
+    submitted_at: datetime | None
 
 
 class OrderSummaryOut(BaseModel):
@@ -270,6 +293,8 @@ class OrderSummaryOut(BaseModel):
     due_date: date | None
     customer: CustomerRef | None
     walk_in_name: str | None
+    source: str  # "desk" or "portal"
+    awaiting_acceptance: bool  # a portal order nobody has accepted yet
     line_count: int
     total_copies: int
     version: int
@@ -336,7 +361,14 @@ class OrderOut(BaseModel):
     cancel_reason: str | None
     cancelled_at: datetime | None
     collected_at: datetime | None
-    created_by: EmployeeRef
+    created_by: EmployeeRef | None  # null: sent by the customer from the portal
+    source: str  # "desk" or "portal"
+    accepted_at: datetime | None
+    # Portal orders: how the customer said they will pay ("cash" or
+    # "mobile_money"); staff still record the payment itself.
+    payment_choice: str | None
+    accepted_by: EmployeeRef | None
+    portal: PortalRequestOut | None  # portal orders only
     version: int
     created_at: datetime
     updated_at: datetime
@@ -353,7 +385,7 @@ class OrderEventOut(BaseModel):
     to_status: str | None
     reason: str | None
     details: dict[str, Any] | None
-    employee: EmployeeRef
+    employee: EmployeeRef | None  # null: the customer sent the order from the portal
     occurred_at: datetime
 
 
@@ -565,6 +597,8 @@ def summary_out(item: order_service.OrderSummary, permissions: Collection[Permis
         due_date=order.due_date,
         customer=_customer_ref(item.customer, permissions),
         walk_in_name=order.walk_in_name,
+        source=order.source,
+        awaiting_acceptance=order.awaiting_acceptance,
         line_count=item.line_count,
         total_copies=item.total_copies,
         version=order.version,
@@ -575,6 +609,22 @@ def summary_out(item: order_service.OrderSummary, permissions: Collection[Permis
         out.total_pesewas = order.total_pesewas
         out.total = _amount(order.total_pesewas)
     return out
+
+
+def _employee_ref(employee: Any) -> EmployeeRef | None:
+    return EmployeeRef(id=employee.id, full_name=employee.full_name) if employee is not None else None
+
+
+def _portal_out(detail: order_service.OrderDetail, permissions: Collection[Permission]) -> PortalRequestOut | None:
+    request = detail.portal_request
+    if request is None:
+        return None
+    return PortalRequestOut(
+        reference=request.reference,
+        customer_name=request.customer_name,
+        phone=request.phone if Permission.CUSTOMERS_VIEW in permissions else None,
+        submitted_at=request.submitted_at,
+    )
 
 
 def _order_out(detail: order_service.OrderDetail, permissions: Collection[Permission]) -> OrderOut:
@@ -595,7 +645,12 @@ def _order_out(detail: order_service.OrderDetail, permissions: Collection[Permis
         cancel_reason=order.cancel_reason,
         cancelled_at=order.cancelled_at,
         collected_at=order.collected_at,
-        created_by=EmployeeRef(id=detail.created_by.id, full_name=detail.created_by.full_name),
+        created_by=_employee_ref(detail.created_by),
+        source=order.source,
+        accepted_at=order.accepted_at,
+        payment_choice=order.payment_choice,
+        accepted_by=_employee_ref(detail.accepted_by),
+        portal=_portal_out(detail, permissions),
         version=order.version,
         created_at=order.created_at,
         updated_at=order.updated_at,
@@ -608,6 +663,7 @@ def _order_out(detail: order_service.OrderDetail, permissions: Collection[Permis
                 StatusOptionOut(status=o.status, label=STATUS_LABELS[o.status], reason_required=o.reason_required)
                 for o in allowed.statuses
             ],
+            accept=allowed.accept,
         ),
     )
     if _shows_prices(permissions):
@@ -689,6 +745,8 @@ def list_orders(
     urgent: bool | None = None,
     due_before: date | None = None,
     customer_id: uuid.UUID | None = None,
+    source: Literal["desk", "portal"] | None = None,
+    awaiting_acceptance: bool | None = None,
     sort: Literal["newest", "due"] = "newest",
     limit: Annotated[int, Query(ge=1, le=order_service.MAX_PAGE_SIZE)] = order_service.DEFAULT_PAGE_SIZE,
     offset: Annotated[int, Query(ge=0, le=1_000_000)] = 0,
@@ -704,6 +762,8 @@ def list_orders(
             urgent=urgent,
             due_before=due_before,
             customer_id=customer_id,
+            source=source,
+            awaiting_acceptance=awaiting_acceptance,
             sort=sort,
             limit=limit,
             offset=offset,
@@ -849,6 +909,21 @@ def change_status(
     return _order_out(detail, auth.permissions)
 
 
+@router.post("/{order_id}/accept", response_model=OrderOut, response_model_exclude_unset=True)
+def accept_order(
+    order_id: uuid.UUID,
+    body: AcceptRequest,
+    request: Request,
+    response: Response,
+    auth: AuthContext = require(Permission.ORDERS_UPDATE_STATUS),
+) -> OrderOut:
+    """Accept an order a customer sent from the portal (status unchanged)."""
+    _no_store(response)
+    with translate_service_errors():
+        detail = order_service.accept_order(_database(request), auth, order_id, version=body.version)
+    return _order_out(detail, auth.permissions)
+
+
 @router.post("/{order_id}/cancel", response_model=OrderOut, response_model_exclude_unset=True)
 def cancel_order(
     order_id: uuid.UUID,
@@ -881,7 +956,7 @@ def order_history(
                 to_status=e.event.to_status,
                 reason=e.event.reason,
                 details=json.loads(e.event.details) if e.event.details else None,
-                employee=EmployeeRef(id=e.employee.id, full_name=e.employee.full_name),
+                employee=_employee_ref(e.employee),
                 occurred_at=e.event.occurred_at,
             )
             for e in entries

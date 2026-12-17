@@ -8,7 +8,7 @@ backend/app/services/portal/requests.py.
 
 | Route                                        | Needs                      |
 |----------------------------------------------|----------------------------|
-| GET    /p/{key}/api/catalogue                | access key                 |
+| GET    /p/{key}/api/options                  | access key                 |
 | POST   /p/{key}/api/requests                 | access key                 |
 | GET    /p/{key}/api/request                  | access key + request token |
 | POST   /p/{key}/api/request/files            | access key + request token |
@@ -16,6 +16,7 @@ backend/app/services/portal/requests.py.
 | DELETE /p/{key}/api/request/files/{item_id}  | access key + request token |
 | POST   /p/{key}/api/request/submit           | access key + request token |
 | GET    /api/track                            | request token              |
+| POST   /api/track/payment                    | request token              |
 | GET    /p/{key}/                             | access key (upload page)   |
 | GET    /t/                                   | nothing (tracking page)    |
 | GET    /static/{file}                        | nothing (page assets)      |
@@ -34,6 +35,10 @@ backend/app/services/portal/requests.py.
   decision: no build step, nothing loaded from the internet). The request
   token stays in the address's #fragment, which is never sent to a server.
 - The Host header must be exactly ``<portal address>:<port>``.
+- Phase 12: sending a request creates the order (see
+  services/portal/requests.py). The customer sends back the total and price
+  list version they were shown; a different price answers 409
+  ``price_changed`` with the new prices (``error.details.request``).
 - Logs show the route's pattern (``/p/{key}/api/request``), never the key,
   the token, names, phone numbers or file names.
 """
@@ -41,20 +46,19 @@ backend/app/services/portal/requests.py.
 from __future__ import annotations
 
 import hmac
-import json
 import logging
 import time
 import uuid
 from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 import anyio
 from fastapi import APIRouter, Depends, FastAPI, Header, Request
 from fastapi.responses import FileResponse
 from fastapi import Path as Path_
-from pydantic import BaseModel, ConfigDict, Field, StrictInt
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt
 from starlette.datastructures import Headers, MutableHeaders
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
@@ -65,9 +69,10 @@ from backend.app.core.config import Settings
 from backend.app.core.errors import ApiError, error_response, register_error_handlers
 from backend.app.db.session import Database
 from backend.app.models import document as doc
-from backend.app.services import money
-from backend.app.services.documents import detect, isolation, storage
-from backend.app.services.pricing.common import components_of
+from backend.app.models import portal as portal_model
+from backend.app.services import money, order_pricing
+from backend.app.services.documents import isolation, storage
+from backend.app.services.portal import print_options
 from backend.app.services.portal import requests as portal_requests
 from backend.app.services.portal import settings as portal_settings
 
@@ -155,67 +160,51 @@ class StartRequest(_Body):
     phone: Annotated[str, Field(max_length=60)]
 
 
-class AddonIn(_Body):
-    key: Annotated[str, Field(min_length=1, max_length=60)]
-    quantity: Annotated[str, Field(max_length=20)] | StrictInt = 1
-
-
 class ChoicesIn(_Body):
-    service_id: uuid.UUID | None = None
-    selections: Annotated[dict[Annotated[str, Field(max_length=60)], Annotated[str, Field(max_length=60)]], Field(max_length=20)] = {}
-    sides: Annotated[str, Field(max_length=10)] | None = None
+    """How one file is printed (A4, standard paper). The service, paper and
+    prices are decided by the shop, never sent by the customer."""
+
+    colour: Annotated[str, Field(max_length=60)]
+    sides: Literal["single", "double"]
     copies: StrictInt = 1
-    pages: StrictInt | None = None
-    width_mm: StrictInt | None = None
-    height_mm: StrictInt | None = None
-    quantity: Annotated[str, Field(max_length=20)] | StrictInt | None = None
-    addons: Annotated[list[AddonIn], Field(max_length=20)] = []
+    laminate: StrictBool = False
     note: Annotated[str, Field(max_length=1000)] | None = None
 
 
 class SubmitRequest(_Body):
     message: Annotated[str, Field(max_length=1000)] | None = None
+    # The price the customer was shown and confirms (from the last quote).
+    quoted_total_pesewas: Annotated[StrictInt, Field(ge=0)]
+    price_list_version: StrictInt
 
 
-class ChoiceOut(BaseModel):
+class ColourOut(BaseModel):
     key: str
     label: str
-    is_standard: bool
-    width_mm: int | None
-    height_mm: int | None
-    is_custom_size: bool
-    components: list[str]
 
 
-class OptionOut(BaseModel):
+class SidesOut(BaseModel):
     key: str
     label: str
-    choices: list[ChoiceOut]
 
 
-class AddonOut(BaseModel):
-    key: str
+class LaminationOut(BaseModel):
     label: str
-    basis: str
+    price_pesewas: int
+    price: str
 
 
-class ServiceOut(BaseModel):
-    id: uuid.UUID
-    name: str
-    category: str
-    pricing_method: str
-    unit_label: str
-    description: str | None
-    priced: bool
-    options: list[OptionOut]
-    addons: list[AddonOut]
-
-
-class CatalogueOut(BaseModel):
-    services: list[ServiceOut]
+class OptionsOut(BaseModel):
+    available: bool
+    message: str | None  # why ordering is not available now
+    paper: str | None  # e.g. "A4"
+    colours: list[ColourOut]
+    sides: list[SidesOut]
+    lamination: LaminationOut | None  # None: not offered now
     max_files: int
     max_file_mb: int
     max_request_mb: int
+    max_copies: int
     accepted_extensions: list[str]
 
 
@@ -225,23 +214,24 @@ class FileOut(BaseModel):
     type_label: str
     size_bytes: int
     page_count: int | None
-    service_id: uuid.UUID | None
-    choices: dict[str, Any] | None
+    colour: str | None
+    sides: str | None
+    laminate: bool
     copies: int
-    pages: int | None
     note: str | None
-    estimate_pesewas: int | None
-    estimate: str | None
+    price_pesewas: int | None
+    price: str | None
     unpriced_reason: str | None
 
 
-class EstimateOut(BaseModel):
+class QuoteOut(BaseModel):
     total_pesewas: int
     total: str
     priced_files: int
     unpriced_files: int
-    complete: bool
-    final: bool = False  # always: staff check every request
+    complete: bool  # every file priced: the request can be sent
+    # Send back with the request: if the price list changed meanwhile, the
+    # customer sees the new price before anything is created.
     price_list_version: int | None
 
 
@@ -250,7 +240,7 @@ class DraftOut(BaseModel):
     status: str
     expires_at: datetime
     files: list[FileOut]
-    estimate: EstimateOut
+    quote: QuoteOut
 
 
 class StartOut(DraftOut):
@@ -259,31 +249,60 @@ class StartOut(DraftOut):
     token: str
 
 
+class PaymentChoiceRequest(_Body):
+    method: Literal["cash", "mobile_money"]
+
+
+class PaymentOut(BaseModel):
+    status: str  # "unpaid", "processing" or "paid"
+    choice: str | None  # "cash" or "mobile_money"
+    total_pesewas: int
+    total: str
+    paid_pesewas: int
+    paid: str
+    balance_pesewas: int
+    balance: str
+    momo_number: str | None  # the shop's MoMo number; None: MoMo not offered
+    momo_name: str | None
+
+
 class TrackOut(BaseModel):
     reference: str
     status: str
     status_label: str
     submitted_at: datetime | None
     files: int
-    estimate_pesewas: int | None
-    estimate: str | None
-    estimate_is_final: bool = False
-    unpriced_files: int | None
+    total_pesewas: int | None
+    total: str | None
     message: str | None
     order_number: str | None
     order_status: str | None
+    payment: PaymentOut | None  # portal orders (not cancelled) only
 
 
 def _ghs(pesewas: int | None) -> str | None:
     return None if pesewas is None else f"GHS {money.format_amount(pesewas)}"
 
 
-def _choices(text: str | None) -> dict[str, Any] | None:
-    if text is None:
-        return None
-    data = dict(json.loads(text))
-    data.pop("service_id", None)
-    return data
+def _file_out(item: Any) -> FileOut:
+    chosen = None
+    if item.pricing_inputs is not None:
+        chosen = print_options.choices_of(order_pricing.inputs_from_json(item.pricing_inputs))
+    return FileOut(
+        id=item.id,
+        name=item.original_name,
+        type_label=doc.TYPE_LABELS[item.detected_type],
+        size_bytes=item.size_bytes,
+        page_count=item.page_count,
+        colour=chosen.colour if chosen else None,
+        sides=chosen.sides if chosen else None,
+        laminate=chosen.laminate if chosen else False,
+        copies=item.copies,
+        note=item.note,
+        price_pesewas=item.estimate_pesewas,
+        price=_ghs(item.estimate_pesewas),
+        unpriced_reason=item.unpriced_reason,
+    )
 
 
 def _draft_out(view: portal_requests.DraftView) -> dict[str, Any]:
@@ -292,25 +311,8 @@ def _draft_out(view: portal_requests.DraftView) -> dict[str, Any]:
         "reference": s.reference,
         "status": s.status,
         "expires_at": s.expires_at,
-        "files": [
-            FileOut(
-                id=i.id,
-                name=i.original_name,
-                type_label=doc.TYPE_LABELS[i.detected_type],
-                size_bytes=i.size_bytes,
-                page_count=i.page_count,
-                service_id=i.service_id,
-                choices=_choices(i.pricing_inputs),
-                copies=i.copies,
-                pages=i.customer_pages,
-                note=i.note,
-                estimate_pesewas=i.estimate_pesewas,
-                estimate=_ghs(i.estimate_pesewas),
-                unpriced_reason=i.unpriced_reason,
-            )
-            for i in view.items
-        ],
-        "estimate": EstimateOut(
+        "files": [_file_out(i) for i in view.items],
+        "quote": QuoteOut(
             total_pesewas=view.estimate.total_pesewas,
             total=_ghs(view.estimate.total_pesewas) or "",
             priced_files=view.estimate.priced_items,
@@ -328,12 +330,29 @@ def _track_out(view: portal_requests.TrackView) -> TrackOut:
         status_label=view.status_label,
         submitted_at=view.submitted_at,
         files=view.files,
-        estimate_pesewas=view.estimate_pesewas,
-        estimate=_ghs(view.estimate_pesewas),
-        unpriced_files=view.unpriced_items,
+        total_pesewas=view.estimate_pesewas,
+        total=_ghs(view.estimate_pesewas),
         message=view.message,
         order_number=view.order_number,
         order_status=view.order_status_label,
+        payment=_payment_out(view.payment),
+    )
+
+
+def _payment_out(view: portal_requests.PaymentView | None) -> PaymentOut | None:
+    if view is None:
+        return None
+    return PaymentOut(
+        status=view.status,
+        choice=view.choice,
+        total_pesewas=view.total_pesewas,
+        total=_ghs(view.total_pesewas) or "",
+        paid_pesewas=view.paid_pesewas,
+        paid=_ghs(view.paid_pesewas) or "",
+        balance_pesewas=view.balance_pesewas,
+        balance=_ghs(view.balance_pesewas) or "",
+        momo_number=view.momo_number,
+        momo_name=view.momo_name,
     )
 
 
@@ -372,50 +391,29 @@ def create_portal_app(
 
     keyed = APIRouter(prefix="/p/{key}/api", dependencies=[Depends(access_key)])
 
-    @keyed.get("/catalogue", response_model=CatalogueOut)
-    def catalogue() -> CatalogueOut:
-        offered = portal_requests.catalogue(database)
-        return CatalogueOut(
-            services=[
-                ServiceOut(
-                    id=o.rows.service.id,
-                    name=o.rows.service.name,
-                    category=o.rows.service.category,
-                    pricing_method=o.rows.service.pricing_method,
-                    unit_label=o.rows.service.unit_label,
-                    description=o.rows.service.description,
-                    priced=o.priced,
-                    options=[
-                        OptionOut(
-                            key=entry.option.key,
-                            label=entry.option.label,
-                            choices=[
-                                ChoiceOut(
-                                    key=c.key,
-                                    label=c.label,
-                                    is_standard=c.is_standard,
-                                    width_mm=c.width_mm,
-                                    height_mm=c.height_mm,
-                                    is_custom_size=c.is_custom_size,
-                                    components=list(components_of(c)),
-                                )
-                                for c in entry.choices
-                                if not c.is_archived
-                            ],
-                        )
-                        for entry in o.rows.options
-                        if not entry.option.is_archived
-                    ],
-                    addons=[
-                        AddonOut(key=a.key, label=a.label, basis=a.basis) for a in o.rows.addons if not a.is_archived
-                    ],
-                )
-                for o in offered
-            ],
+    @keyed.get("/options", response_model=OptionsOut)
+    def options() -> OptionsOut:
+        offer = portal_requests.offer(database)
+        setup = offer.setup
+        lamination = None
+        if setup is not None and setup.lamination_label is not None and offer.lamination_pesewas is not None:
+            lamination = LaminationOut(
+                label=setup.lamination_label,
+                price_pesewas=offer.lamination_pesewas,
+                price=_ghs(offer.lamination_pesewas) or "",
+            )
+        return OptionsOut(
+            available=offer.available,
+            message=offer.message,
+            paper="A4" if setup is not None else None,
+            colours=[ColourOut(key=c.key, label=c.label) for c in setup.colours] if setup else [],
+            sides=[SidesOut(key=k, label=print_options.SIDE_LABELS[k]) for k in print_options.SIDES] if setup else [],
+            lamination=lamination,
             max_files=portal_requests.MAX_FILES,
             max_file_mb=doc.MAX_FILE_BYTES // (1024 * 1024),
             max_request_mb=portal_requests.MAX_REQUEST_BYTES // (1024 * 1024),
-            accepted_extensions=sorted(detect.EXTENSION_TYPES),
+            max_copies=portal_model.MAX_COPIES,
+            accepted_extensions=list(portal_requests.PORTAL_EXTENSIONS),
         )
 
     @keyed.post("/requests", response_model=StartOut, status_code=201)
@@ -438,7 +436,9 @@ def create_portal_app(
         name, expected_type = documents_api._upload_name(request)
         size = documents_api._upload_size(request)
         with translate_service_errors():
-            await anyio.to_thread.run_sync(portal_requests.check_file_allowed, database, documents_dir, token, size)
+            await anyio.to_thread.run_sync(
+                portal_requests.check_file_allowed, database, documents_dir, token, size, expected_type
+            )
         incoming = await anyio.to_thread.run_sync(storage.new_incoming_path, documents_dir)
         try:
             received = await documents_api._receive(request, incoming, size)
@@ -464,16 +464,7 @@ def create_portal_app(
     @keyed.put("/request/files/{item_id}", response_model=DraftOut)
     def set_choices(item_id: uuid.UUID, body: ChoicesIn, token: Token) -> DraftOut:
         choices = portal_requests.Choices(
-            service_id=body.service_id,
-            selections=dict(body.selections),
-            sides=body.sides,
-            copies=body.copies,
-            pages=body.pages,
-            width_mm=body.width_mm,
-            height_mm=body.height_mm,
-            quantity=body.quantity,
-            addons=tuple((a.key, a.quantity) for a in body.addons),
-            note=body.note,
+            colour=body.colour, sides=body.sides, copies=body.copies, laminate=body.laminate, note=body.note
         )
         with translate_service_errors():
             return DraftOut(**_draft_out(portal_requests.set_choices(database, token, item_id, choices)))
@@ -486,7 +477,21 @@ def create_portal_app(
     @keyed.post("/request/submit", response_model=TrackOut)
     def submit(body: SubmitRequest, token: Token) -> TrackOut:
         with translate_service_errors():
-            portal_requests.submit(database, documents_dir, token, body.message)
+            result = portal_requests.submit(
+                database,
+                documents_dir,
+                token,
+                body.message,
+                quoted_total_pesewas=body.quoted_total_pesewas,
+                quoted_version=body.price_list_version,
+            )
+            if result.price_changed:
+                raise ApiError(
+                    409,
+                    "The price has changed. Please check the new price and confirm.",
+                    code="price_changed",
+                    details={"request": DraftOut(**_draft_out(result.view)).model_dump(mode="json")},
+                )
             view = portal_requests.track(database, token)
         if wake_preparation is not None:
             wake_preparation()
@@ -496,6 +501,13 @@ def create_portal_app(
     def track(token: Token) -> TrackOut:
         with translate_service_errors():
             return _track_out(portal_requests.track(database, token))
+
+    @app.post("/api/track/payment", response_model=TrackOut)
+    def choose_payment(body: PaymentChoiceRequest, token: Token) -> TrackOut:
+        """The customer says how they will pay (cash or MoMo). Staff record
+        the payment itself when the money arrives."""
+        with translate_service_errors():
+            return _track_out(portal_requests.choose_payment(database, token, body.method))
 
     @app.get("/p/{key}/", include_in_schema=False, dependencies=[Depends(access_key)])
     def upload_page() -> FileResponse:

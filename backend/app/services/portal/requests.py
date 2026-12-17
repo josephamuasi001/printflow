@@ -1,21 +1,31 @@
-"""Customer side of the upload portal (Phase 7 M3).
+"""Customer side of the upload portal (Phase 7 M3; orders since Phase 12).
 
 A customer starts a request with a name and phone number and receives a
 private link token (shown once; only its SHA-256 fingerprint is stored).
-With it they upload files (checked exactly like staff uploads), choose a
-service for each, see an estimate, and submit. After submitting, the same
-token shows the request's status (tracking), nothing else.
+With it they upload files (checked exactly like staff uploads), choose how
+each is printed, see the price, and send it. Sending creates a real order
+straight away (Phase 12, owner's decision). After that the same token shows
+the order's status (tracking), nothing else.
+
+Phase 12 rules (owner's decisions):
+
+- Only PDF files and pictures (JPEG, PNG) are accepted here; Office files
+  are refused before any bytes are received.
+- Each file is printed on A4 standard paper with the customer's colour,
+  sides, copies and lamination (see print_options.py). The customer never
+  chooses a service or sends a price.
+- The price comes from the backend pricing engine and the current published
+  price list. When the customer sends the request it is priced again; if the
+  total or the price list differs from the one they were shown, nothing is
+  created and they see the new price to confirm (``price_changed``).
+- The order is a walk-in in the customer's name; their phone number stays
+  on this request (never a new customer record, never merged by phone).
+  Staff accept it, and may link it to an existing customer later.
 
 Owner's limits (changeable later): 20 files and 500 MB per request, 5 new
-requests per device (network address) per hour, at most 50 requests waiting
-for review, uploads refused when less than 5 GB of disk would stay free, and
-a request not submitted within 2 hours expires (its files are deleted).
-
-Estimates use the backend pricing engine and the current published price
-list. They are NOT final: staff check every request, and the order created
-on acceptance is priced again. A file whose price cannot be worked out
-(no service chosen, page count unknown, no price set...) is "unpriced" and
-the total says so.
+requests per device (network address) per hour, at most 50 orders waiting
+to be accepted, uploads refused when less than 5 GB of disk would stay free,
+and a request not sent within 2 hours expires (its files are deleted).
 
 Privacy: names, phone numbers and file names are never logged or audited.
 """
@@ -31,7 +41,6 @@ import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
@@ -42,21 +51,23 @@ from backend.app.db import clock
 from backend.app.db.session import Database
 from backend.app.db.types import new_id
 from backend.app.models import document as doc
+from backend.app.models import order as order_model
 from backend.app.models import portal as model
 from backend.app.models.document import Document
-from backend.app.models.order import STATUS_LABELS as ORDER_STATUS_LABELS
 from backend.app.models.order import Order
+from backend.app.models.order_line import DESCRIPTION_MAX_LENGTH
 from backend.app.models.portal import PortalSubmission, PortalSubmissionItem
-from backend.app.models.price_list import PriceListServiceTerms, PriceListVersion
-from backend.app.models.service import PRINTING, TIERED, Service
-from backend.app.services import audit, money, order_pricing
+from backend.app.models.price_list import PriceListVersion
+from backend.app.models.service import Service
+from backend.app.services import audit, order_pricing
+from backend.app.services import orders as order_service
 from backend.app.services.auth import validate_full_name
 from backend.app.services.customers import normalise_phone
 from backend.app.services.documents import records, storage
 from backend.app.services.documents.records import STATUS_FOR_TYPE, FileRefusedError, Received
-from backend.app.services.portal import PortalError
+from backend.app.services.portal import PortalError, print_options
 from backend.app.services.pricing import engine
-from backend.app.services.pricing.common import NotFoundError, PricingRuleError, ServiceRows, load_service
+from backend.app.services.pricing.common import NotFoundError, PricingRuleError
 
 logger = logging.getLogger("printflow.portal")
 
@@ -67,24 +78,35 @@ MAX_PENDING = 50
 DRAFT_LIFETIME = timedelta(hours=2)
 TOKEN_BYTES = 32
 
+# Owner's decision (Phase 12): PDF files and pictures only.
+PORTAL_TYPES = (doc.PDF, doc.JPEG, doc.PNG)
+PORTAL_EXTENSIONS = (".jpeg", ".jpg", ".pdf", ".png")
+TYPE_REFUSED = "Only PDF files and photos (JPEG or PNG) can be sent here. Ask at the counter for other files."
+
 # Reference codes: no 0/O, 1/I/L, 2/Z, 5/S, 6/G, 8/B (easy to read aloud).
 REFERENCE_ALPHABET = "ACDEFHJKMNPQRTUVWXY3479"
 _NOT_FOUND = "This request was not found. Start a new one, or ask at the counter."
 
+# What the customer sees on the tracking page for each stage of their order.
+_TRACK_LABELS = {
+    order_model.RECEIVED: "Received, waiting for the shop to accept it",
+    order_model.IN_PROGRESS: "Being printed",
+    order_model.READY_FOR_PICKUP: "Ready for pickup",
+    order_model.COLLECTED: "Collected",
+    order_model.CANCELLED: "Cancelled",
+}
+_ACCEPTED_LABEL = "Accepted by the shop"
+_CANCELLED_MESSAGE = "This order was cancelled. Please ask at the counter."
+
 
 @dataclass(frozen=True)
 class Choices:
-    """What the customer chose for one file (same meaning as an order line's)."""
+    """How the customer wants one file printed (A4, standard paper)."""
 
-    service_id: uuid.UUID | None
-    selections: dict[str, str]
-    sides: str | None = None
+    colour: str
+    sides: str
     copies: int = 1
-    pages: int | None = None  # only when the file's own page count is unknown
-    width_mm: int | None = None
-    height_mm: int | None = None
-    quantity: str | int | None = None
-    addons: tuple[tuple[str, str | int], ...] = ()
+    laminate: bool = False
     note: str | None = None
 
 
@@ -108,6 +130,19 @@ class DraftView:
 
 
 @dataclass(frozen=True)
+class SubmitResult:
+    """Either the order was created, or the price changed (nothing created;
+    ``view`` holds the new prices for the customer to confirm)."""
+
+    view: DraftView
+    order: Order | None
+
+    @property
+    def price_changed(self) -> bool:
+        return self.order is None
+
+
+@dataclass(frozen=True)
 class TrackView:
     reference: str
     status: str
@@ -119,6 +154,35 @@ class TrackView:
     message: str | None
     order_number: str | None
     order_status_label: str | None
+    payment: PaymentView | None = None  # orders sent from the portal, not cancelled
+
+
+# Payment as the customer sees it (Phase 12). Staff record every payment
+# (Phase 9 payments); the customer only says how they will pay.
+UNPAID = "unpaid"  # no payment method chosen yet
+PROCESSING = "processing"  # method chosen, the shop has not recorded the full amount yet
+PAID = "paid"  # the shop recorded payments covering the whole total
+
+
+@dataclass(frozen=True)
+class PaymentView:
+    status: str
+    choice: str | None  # "cash" or "mobile_money"
+    total_pesewas: int
+    paid_pesewas: int
+    balance_pesewas: int
+    momo_number: str | None  # the shop's MoMo details; None: MoMo not offered
+    momo_name: str | None
+
+
+@dataclass(frozen=True)
+class Offer:
+    """What the upload page may offer now (shown before any upload)."""
+
+    available: bool
+    message: str | None  # why not, for the customer
+    setup: print_options.PrintSetup | None
+    lamination_pesewas: int | None  # the extra's price, when offered and priced
 
 
 # --- helpers ---------------------------------------------------------------------------------------
@@ -169,19 +233,28 @@ def _items(session: Session, submission_id: uuid.UUID) -> list[PortalSubmissionI
 
 
 def _pending_count(session: Session) -> int:
-    return int(
-        session.scalar(
-            select(func.count()).select_from(PortalSubmission).where(PortalSubmission.status.in_(model.PENDING_STATUSES))
+    """Portal orders nobody has accepted yet, plus old-style requests still
+    waiting for review (sent before Phase 12)."""
+    waiting_orders = session.scalar(
+        select(func.count())
+        .select_from(Order)
+        .where(
+            Order.source == order_model.PORTAL,
+            Order.status == order_model.RECEIVED,
+            Order.accepted_at.is_(None),
         )
-        or 0
     )
+    waiting_requests = session.scalar(
+        select(func.count()).select_from(PortalSubmission).where(PortalSubmission.status.in_(model.PENDING_STATUSES))
+    )
+    return int(waiting_orders or 0) + int(waiting_requests or 0)
 
 
 def _check_pending(session: Session) -> None:
     if _pending_count(session) >= MAX_PENDING:
         raise PortalError(
             "too_many_pending",
-            "The shop has many requests waiting right now. Please try again later or ask at the counter.",
+            "The shop has many orders waiting right now. Please try again later or ask at the counter.",
             503,
         )
 
@@ -202,30 +275,26 @@ def _current_version(session: Session) -> PriceListVersion | None:
         return None
 
 
-def offered_service(session: Session, service_id: uuid.UUID) -> ServiceRows:
-    """A service customers may choose: ticked for the portal and not archived."""
-    try:
-        rows = load_service(session, service_id)
-    except NotFoundError:
-        raise PortalError("unknown_service", "That service is not offered here.") from None
-    if not rows.service.portal_visible or rows.service.is_archived:
-        raise PortalError("unknown_service", "That service is not offered here.")
-    return rows
+def check_upload_type(expected_type: str) -> None:
+    """Before receiving any bytes: the file name must be a PDF or picture.
+    The content is checked again after the upload (record_file)."""
+    if expected_type not in PORTAL_TYPES:
+        raise PortalError("file_type_not_accepted", TYPE_REFUSED, 415)
 
 
 def price_item(
     session: Session, item: PortalSubmissionItem, version: PriceListVersion | None
 ) -> tuple[int | None, str | None]:
-    """The item's estimate (pesewas) or why it is unpriced."""
+    """The item's price (pesewas) with its stored choices, or why it has none."""
     if item.service_id is None or item.pricing_inputs is None:
         return None, "no_service"
     service = session.get(Service, item.service_id)
-    if service is None or not service.portal_visible or service.is_archived:
+    if service is None or service.is_archived:
         return None, "service_unavailable"
     if version is None:
         return None, "no_price_list"
     inputs = order_pricing.inputs_from_json(item.pricing_inputs)
-    if service.pricing_method in (PRINTING, TIERED) and inputs.pages is None:
+    if inputs.pages is None:
         return None, "pages_unknown"
     try:
         priced = order_pricing.price_line(session, inputs, item.copies, version=version, correction=False)
@@ -255,28 +324,71 @@ def _view(session: Session, submission: PortalSubmission) -> DraftView:
     return DraftView(submission, items, _estimate(session, items, _current_version(session)))
 
 
-# --- catalogue ---------------------------------------------------------------------------------------
+def _apply_choices(
+    session: Session,
+    item: PortalSubmissionItem,
+    setup: print_options.PrintSetup,
+    version: PriceListVersion | None,
+    *,
+    colour: str,
+    sides: str,
+    copies: int,
+    laminate: bool,
+) -> None:
+    """Store the choices as the engine's input and price them now. A
+    combination the price list does not offer is refused (the customer picks
+    another); without a published price list the file stays unpriced."""
+    if item.page_count is None:
+        raise PortalError("pages_unknown", "The number of pages in this file could not be read.", 422)
+    inputs = setup.inputs(pages=item.page_count, colour=colour, sides=sides, laminate=laminate)
+    if version is not None:
+        try:
+            order_pricing.price_line(session, inputs, copies, version=version, correction=False)
+        except engine.PricingInputError as error:
+            raise PortalError(error.code, error.message) from None
+        except (engine.NotOfferedError, PricingRuleError):
+            raise PortalError(
+                "not_offered", "That choice is not available right now. Please choose another or ask at the counter."
+            ) from None
+    item.service_id = setup.service_id
+    item.pricing_inputs = order_pricing.inputs_to_json(inputs)
+    item.copies = copies
+    item.customer_pages = None
+    amount, reason = price_item(session, item, version)
+    item.estimate_pesewas = amount
+    item.unpriced_reason = reason
 
 
-@dataclass(frozen=True)
-class OfferedService:
-    rows: ServiceRows
-    priced: bool  # has prices in the current published list
+# --- what the page may offer ---------------------------------------------------------------------------
 
 
-def catalogue(database: Database) -> list[OfferedService]:
+def offer(database: Database) -> Offer:
     with database.read() as session:
+        try:
+            setup = print_options.current(session)
+        except PortalError as error:
+            return Offer(False, error.message, None, None)
         version = _current_version(session)
-        services = session.scalars(
-            select(Service)
-            .where(Service.portal_visible.is_(True), Service.archived_at.is_(None))
-            .order_by(Service.sort_order, Service.name)
-        ).all()
-        result = []
-        for service in services:
-            priced = version is not None and session.get(PriceListServiceTerms, (version.id, service.id)) is not None
-            result.append(OfferedService(load_service(session, service.id), priced))
-        return result
+        if version is None:
+            return Offer(False, print_options.NOT_AVAILABLE, None, None)
+        lamination = None
+        if setup.lamination_key is not None:
+            # The extra's own price: one page with and without it.
+            def one_page(laminate: bool) -> int | None:
+                inputs = setup.inputs(pages=1, colour=setup.colours[0].key, sides=engine.SINGLE, laminate=laminate)
+                try:
+                    return order_pricing.price_line(session, inputs, 1, version=version, correction=False).subtotal_pesewas
+                except (engine.PricingInputError, engine.NotOfferedError, PricingRuleError):
+                    return None
+
+            with_it, without = one_page(True), one_page(False)
+            if with_it is not None and without is not None:
+                lamination = with_it - without
+            else:
+                setup = print_options.PrintSetup(
+                    setup.service_id, setup.service_name, setup.size_key, setup.stock_key, setup.colours, None, None
+                )
+        return Offer(True, None, setup, lamination)
 
 
 # --- drafts ---------------------------------------------------------------------------------------
@@ -292,6 +404,7 @@ def start_request(
     token = secrets.token_urlsafe(TOKEN_BYTES)
     now = clock.utc_now()
     with database.transaction() as session:
+        print_options.current(session)  # not offered: say so before any upload
         _check_pending(session)
         recent = session.scalar(
             select(func.count())
@@ -322,8 +435,11 @@ def get_draft(database: Database, token: str | None) -> DraftView:
         return _view(session, _draft(session, token))
 
 
-def check_file_allowed(database: Database, documents_dir: Path, token: str | None, size: int) -> None:
+def check_file_allowed(
+    database: Database, documents_dir: Path, token: str | None, size: int, expected_type: str
+) -> None:
     """Before receiving any bytes. Checked again when the file is recorded."""
+    check_upload_type(expected_type)
     with database.read() as session:
         submission = _draft(session, token)
         _check_room(session, submission, size)
@@ -350,15 +466,21 @@ def record_file(
     received: Received,
     result: dict[str, Any],
 ) -> DraftView:
-    """Keep a checked file in the draft (``documents\\portal``)."""
+    """Keep a checked file in the draft (``documents\\portal``), priced with
+    the default choices: black and white, single-sided, 1 copy, no lamination."""
     if not result.get("ok"):
         raise FileRefusedError(str(result.get("code")), str(result.get("message")))
     detected = result["type"]
     page_count = result.get("page_count")
+    if detected not in PORTAL_TYPES:
+        raise PortalError("file_type_not_accepted", TYPE_REFUSED, 415)
+    if detected != doc.PDF and page_count is None:
+        page_count = 1  # a photo prints on one page (analysis counts pages only for PDFs)
     if (
         detected != expected_type
         or detected not in STATUS_FOR_TYPE
-        or (page_count is not None and not 1 <= page_count <= records.MAX_PAGE_COUNT)
+        or page_count is None
+        or not 1 <= page_count <= records.MAX_PAGE_COUNT
     ):
         raise FileRefusedError("analysis_failed", "The file could not be checked safely, so it was not accepted.")
     item_id = new_id()
@@ -368,6 +490,7 @@ def record_file(
         with database.transaction() as session:
             submission = _draft(session, token)
             _check_room(session, submission, received.size)
+            setup = print_options.current(session)
             item = PortalSubmissionItem(
                 id=item_id,
                 submission_id=submission.id,
@@ -380,6 +503,14 @@ def record_file(
                 copies=1,
             )
             session.add(item)
+            session.flush()
+            colour = next((c.key for c in setup.colours if c.key == "black_white"), setup.colours[0].key)
+            try:
+                _apply_choices(
+                    session, item, setup, _current_version(session), colour=colour, sides=engine.SINGLE, copies=1, laminate=False
+                )
+            except PortalError:
+                item.unpriced_reason = "not_offered"  # the customer picks another choice
             session.flush()
             return _view(session, submission)
     except BaseException:
@@ -405,87 +536,56 @@ def remove_file(database: Database, documents_dir: Path, token: str | None, item
     return view
 
 
-def _inputs(session: Session, item: PortalSubmissionItem, choices: Choices) -> order_pricing.LinePricingInput | None:
-    if choices.service_id is None:
-        return None
-    rows = offered_service(session, choices.service_id)
-    service = rows.service
-    pages = None
-    if service.pricing_method in (PRINTING, TIERED):
-        pages = item.page_count or choices.pages
-    quantity = None
-    if choices.quantity is not None:
-        quantity = money.parse_decimal(
-            choices.quantity, what="quantity", max_decimals=2, minimum=Decimal("0.01"), maximum=Decimal(engine.MAX_QUANTITY)
-        )
-    addons = tuple(
-        engine.AddonRequest(
-            key=key,
-            quantity=money.parse_decimal(
-                amount, what="quantity of the extra", max_decimals=3, minimum=Decimal("0.001"),
-                maximum=engine.MAX_ADDON_METRES * 10,
-            ),
-        )
-        for key, amount in choices.addons
-    )
-    return order_pricing.LinePricingInput(
-        service_id=service.id,
-        selections=dict(choices.selections),
-        pages=pages,
-        sides=choices.sides,
-        width_mm=choices.width_mm,
-        height_mm=choices.height_mm,
-        quantity=quantity,
-        addons=addons,
-    )
-
-
 def set_choices(database: Database, token: str | None, item_id: uuid.UUID, choices: Choices) -> DraftView:
-    """Record what the customer wants done with one file and price it.
-
-    Choices the catalogue does not allow are refused (the customer fixes
-    them); a missing price only makes the file "unpriced"."""
-    if isinstance(choices.copies, bool) or not 1 <= choices.copies <= model.MAX_COPIES:
+    """Record how the customer wants one file printed and price it."""
+    if isinstance(choices.copies, bool) or not isinstance(choices.copies, int) or not 1 <= choices.copies <= model.MAX_COPIES:
         raise PortalError("invalid_copies", f"Copies must be from 1 to {model.MAX_COPIES:,}.")
-    if choices.pages is not None and not 1 <= choices.pages <= model.MAX_CUSTOMER_PAGES:
-        raise PortalError("invalid_pages", f"Pages must be from 1 to {model.MAX_CUSTOMER_PAGES:,}.")
+    if not isinstance(choices.laminate, bool):
+        raise PortalError("invalid_laminate", "Lamination must be yes or no.")
     note = _clean_note(choices.note)
     with database.transaction() as session:
         submission = _draft(session, token)
         item = _draft_item(session, submission, item_id)
-        inputs = _inputs(session, item, choices)
-        item.service_id = inputs.service_id if inputs else None
-        item.pricing_inputs = order_pricing.inputs_to_json(inputs) if inputs else None
-        item.copies = choices.copies
-        item.customer_pages = choices.pages if item.page_count is None else None
+        setup = print_options.current(session)
+        _apply_choices(
+            session,
+            item,
+            setup,
+            _current_version(session),
+            colour=choices.colour,
+            sides=choices.sides,
+            copies=choices.copies,
+            laminate=choices.laminate,
+        )
         item.note = note
-        version = _current_version(session)
-        # Check the choices against the catalogue by pricing them now. When the
-        # pages are unknown (Office files) the price waits for staff.
-        pages_missing = inputs is not None and inputs.pages is None and _pages_for_method(session, inputs.service_id)
-        if inputs is not None and version is not None and not pages_missing:
-            try:
-                order_pricing.price_line(session, inputs, choices.copies, version=version, correction=False)
-            except engine.PricingInputError as error:
-                raise PortalError(error.code, error.message) from None
-            except (engine.NotOfferedError, PricingRuleError):
-                pass  # no price for this combination: unpriced, staff decide
-        amount, reason = price_item(session, item, version)
-        item.estimate_pesewas = amount
-        item.unpriced_reason = reason
         session.flush()
         return _view(session, submission)
 
 
-def _pages_for_method(session: Session, service_id: uuid.UUID) -> bool:
-    """Does this service's price depend on the page count?"""
-    service = session.get(Service, service_id)
-    return service is not None and service.pricing_method in (PRINTING, TIERED)
+# --- sending: the request becomes an order -----------------------------------------------------------
 
 
-def submit(database: Database, documents_dir: Path, token: str | None, note: str | None) -> DraftView:
-    """Send the request to the shop: each file becomes a portal document."""
+def _description(item: PortalSubmissionItem) -> str:
+    return " ".join(item.original_name.split())[:DESCRIPTION_MAX_LENGTH]
+
+
+def submit(
+    database: Database,
+    documents_dir: Path,
+    token: str | None,
+    note: str | None,
+    *,
+    quoted_total_pesewas: int,
+    quoted_version: int,
+) -> SubmitResult:
+    """Price the request again and, if the customer saw exactly this price,
+    create the order in ONE transaction: the order (walk-in, Received,
+    source portal), one priced line per file, the stored documents, the
+    order's history and the audit entry. Otherwise nothing is created and the
+    new prices are returned for the customer to confirm."""
     clean = _clean_note(note, "message")
+    if isinstance(quoted_total_pesewas, bool) or not isinstance(quoted_total_pesewas, int) or quoted_total_pesewas < 0:
+        raise PortalError("invalid_quote", "Refresh the page to see the current price.")
     moved: list[tuple[Path, Path]] = []
     try:
         with database.transaction() as session:
@@ -494,10 +594,56 @@ def submit(database: Database, documents_dir: Path, token: str | None, note: str
             items = _items(session, submission.id)
             if not items:
                 raise PortalError("no_files", "Add at least one file before sending.", 409)
+            setup = print_options.current(session)
             version = _current_version(session)
+            if version is None:
+                raise PortalError("not_available", print_options.NOT_AVAILABLE, 503)
+
+            # Price every file again with the current setup and price list.
+            lines: list[order_service.LineInput] = []
+            total = 0
             for item in items:
-                amount, reason = price_item(session, item, version)
-                item.estimate_pesewas, item.unpriced_reason = amount, reason
+                if item.pricing_inputs is None or item.page_count is None:
+                    raise PortalError("choices_missing", "Choose how each file is printed before sending.", 409)
+                chosen = print_options.choices_of(order_pricing.inputs_from_json(item.pricing_inputs))
+                try:
+                    _apply_choices(
+                        session,
+                        item,
+                        setup,
+                        version,
+                        colour=chosen.colour,
+                        sides=chosen.sides,
+                        copies=item.copies,
+                        laminate=chosen.laminate,
+                    )
+                except PortalError:
+                    item.estimate_pesewas, item.unpriced_reason = None, "not_offered"
+                if item.estimate_pesewas is None or item.pricing_inputs is None:
+                    session.flush()
+                    raise PortalError(
+                        "not_priced", "One of the files cannot be priced right now. Change its choices or ask at the counter.", 409
+                    )
+                total += item.estimate_pesewas
+                lines.append(
+                    order_service.LineInput(
+                        description=_description(item),
+                        copies=item.copies,
+                        notes=item.note,
+                        pricing=order_pricing.inputs_from_json(item.pricing_inputs),
+                    )
+                )
+            session.flush()
+            if total != quoted_total_pesewas or version.version_no != quoted_version:
+                # The new prices are kept on the draft (it is still a draft).
+                return SubmitResult(_view(session, submission), None)
+
+            new = order_service.prepare_order(lines=lines, walk_in_name=submission.customer_name, customer_notes=clean)
+            order = order_service.insert_order(session, None, (), new, source=order_model.PORTAL)
+            if order.total_pesewas != total:
+                raise RuntimeError("the order's total differs from the price the customer confirmed")
+
+            for item in items:
                 document_id = new_id()
                 source = storage.portal_draft_path(documents_dir, item.id)
                 size, sha256 = records.fingerprint(source)
@@ -510,7 +656,7 @@ def submit(database: Database, documents_dir: Path, token: str | None, note: str
                 session.add(
                     Document(
                         id=document_id,
-                        order_id=None,
+                        order_id=order.id,
                         submission_id=submission.id,
                         source=doc.SOURCE_PORTAL,
                         original_name=item.original_name,
@@ -519,34 +665,32 @@ def submit(database: Database, documents_dir: Path, token: str | None, note: str
                         sha256=item.sha256,
                         storage_key=key,
                         status=STATUS_FOR_TYPE[item.detected_type],
-                        page_count=item.page_count,
+                        # Pictures are counted when converted, as for staff uploads.
+                        page_count=item.page_count if item.detected_type == doc.PDF else None,
                         analysis=item.analysis,
                     )
                 )
                 session.flush()
                 item.document_id = document_id
             session.flush()  # items change while the request is still a draft (trigger)
-            estimate = _estimate(session, items, version)
-            submission.status = model.SUBMITTED
+
+            submission.status = model.ORDERED
+            submission.order_id = order.id
             submission.submitted_at = clock.utc_now()
             submission.customer_note = clean
-            submission.price_list_version_id = version.id if version else None
-            submission.estimate_pesewas = estimate.total_pesewas if estimate.priced_items else None
-            submission.unpriced_items = estimate.unpriced_items
+            submission.price_list_version_id = version.id
+            submission.estimate_pesewas = total
+            submission.unpriced_items = 0
             session.flush()
             audit.record(
                 session,
-                action="portal.submitted",
+                action="portal.order_submitted",
                 outcome="success",
-                target_type="portal_submission",
-                target_id=submission.id,
-                details={
-                    "files": len(items),
-                    "estimate_pesewas": submission.estimate_pesewas,
-                    "unpriced_items": estimate.unpriced_items,
-                },
+                target_type="order",
+                target_id=order.id,
+                details={"files": len(items), "total_pesewas": total, "price_list_version": version.version_no},
             )
-            return DraftView(submission, items, estimate)
+            return SubmitResult(DraftView(submission, items, _estimate(session, items, version)), order)
     except BaseException:
         # Not recorded: put the files back where the draft expects them.
         for original, draft in reversed(moved):
@@ -559,6 +703,68 @@ def submit(database: Database, documents_dir: Path, token: str | None, note: str
 
 
 # --- tracking ----------------------------------------------------------------------------------------
+
+
+def _payment_view(session: Session, order: Order) -> PaymentView | None:
+    if order.status == order_model.CANCELLED or not order.total_pesewas:
+        return None
+    from backend.app.services.payments import _paid_total
+    from backend.app.services.portal import settings as portal_settings
+
+    paid = _paid_total(session, order.id)
+    balance = max(order.total_pesewas - paid, 0)
+    if balance == 0:
+        status = PAID
+    elif order.payment_choice is not None:
+        status = PROCESSING
+    else:
+        status = UNPAID
+    shop = portal_settings.read(session)
+    return PaymentView(
+        status=status,
+        choice=order.payment_choice,
+        total_pesewas=order.total_pesewas,
+        paid_pesewas=paid,
+        balance_pesewas=balance,
+        momo_number=shop.momo_number,
+        momo_name=shop.momo_name,
+    )
+
+
+def choose_payment(database: Database, token: str | None, method: str) -> TrackView:
+    """The customer says how they will pay their portal order: cash at the
+    counter, or Mobile Money to the shop's number. Nothing is paid here: staff
+    record the payment when the money arrives. The choice can change until
+    the order is fully paid."""
+    if method not in order_model.PAYMENT_CHOICES:
+        raise PortalError("invalid_payment_choice", "Choose cash or Mobile Money.")
+    from backend.app.services.portal import settings as portal_settings
+
+    with database.transaction() as session:
+        submission = _by_token(session, token)
+        order = session.get(Order, submission.order_id) if submission.order_id else None
+        if submission.status != model.ORDERED or order is None:
+            raise PortalError("not_ordered", "This request has no order to pay.", 409)
+        payment = _payment_view(session, order)
+        if payment is None:
+            raise PortalError("not_payable", "This order cannot be paid here. Please ask at the counter.", 409)
+        if payment.status == PAID:
+            raise PortalError("already_paid", "This order has already been paid.", 409)
+        if method == "mobile_money" and portal_settings.read(session).momo_number is None:
+            raise PortalError("momo_not_offered", "Mobile Money is not available right now. Please pay at the counter.", 409)
+        if order.payment_choice != method:
+            order.payment_choice = method
+            order.payment_choice_at = clock.utc_now()
+            session.flush()
+            audit.record(
+                session,
+                action="portal.payment_choice_made",
+                outcome="success",
+                target_type="order",
+                target_id=order.id,
+                details={"method": method},
+            )
+    return track(database, token)
 
 
 def track(database: Database, token: str | None) -> TrackView:
@@ -576,17 +782,36 @@ def track(database: Database, token: str | None) -> TrackView:
         status = submission.status
         if status == model.DRAFT and submission.expires_at <= clock.utc_now():
             status = model.EXPIRED
+        label = model.STATUS_LABELS[status]
+        message = submission.rejection_message if status == model.REJECTED else None
+        order_status_label = order_model.STATUS_LABELS[order.status] if order else None
+        estimate = submission.estimate_pesewas
+        if status == model.ORDERED and order is not None:
+            # The order's own stage, in the customer's words. Internal
+            # reasons (e.g. why it was cancelled) are never shown.
+            label = _TRACK_LABELS[order.status]
+            if order.status == order_model.RECEIVED and order.accepted_at is not None:
+                label = _ACCEPTED_LABEL
+            order_status_label = label
+            if order.status == order_model.CANCELLED:
+                message = _CANCELLED_MESSAGE
+            if order.total_pesewas is not None:
+                estimate = order.total_pesewas
+        payment = None
+        if status == model.ORDERED and order is not None:
+            payment = _payment_view(session, order)
         return TrackView(
+            payment=payment,
             reference=submission.reference,
             status=status,
-            status_label=model.STATUS_LABELS[status],
+            status_label=label,
             submitted_at=submission.submitted_at,
             files=files,
-            estimate_pesewas=submission.estimate_pesewas,
+            estimate_pesewas=estimate,
             unpriced_items=submission.unpriced_items,
-            message=submission.rejection_message if status == model.REJECTED else None,
+            message=message,
             order_number=order.order_number if order else None,
-            order_status_label=ORDER_STATUS_LABELS[order.status] if order else None,
+            order_status_label=order_status_label,
         )
 
 
