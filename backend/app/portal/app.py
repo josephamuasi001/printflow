@@ -266,6 +266,13 @@ class PaymentOut(BaseModel):
     momo_name: str | None
 
 
+class StepOut(BaseModel):
+    key: Literal["received", "accepted", "printing", "paid", "ready"]
+    label: str
+    state: Literal["done", "current", "waiting"]
+    detail: str | None
+
+
 class TrackOut(BaseModel):
     reference: str
     status: str
@@ -278,6 +285,8 @@ class TrackOut(BaseModel):
     order_number: str | None
     order_status: str | None
     payment: PaymentOut | None  # portal orders (not cancelled) only
+    # The order's five steps (orders only; empty for requests and cancelled orders).
+    progress: list[StepOut]
 
 
 def _ghs(pesewas: int | None) -> str | None:
@@ -336,6 +345,10 @@ def _track_out(view: portal_requests.TrackView) -> TrackOut:
         order_number=view.order_number,
         order_status=view.order_status_label,
         payment=_payment_out(view.payment),
+        progress=[
+            StepOut(key=step.key, label=step.label, state=step.state, detail=step.detail)  # type: ignore[arg-type]
+            for step in view.progress
+        ],
     )
 
 

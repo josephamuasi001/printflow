@@ -58,8 +58,44 @@
     part.textContent = payment.paid_pesewas ? "Received so far: " + payment.paid + ". Still to pay: " + payment.balance + "." : "";
   }
 
+  var STEP_STATES = { done: "done", current: "now", waiting: "not yet" };
+
+  // The order's five steps, worked out by the shop's system from what has
+  // actually happened (built with text nodes only, never HTML).
+  function renderSteps(steps) {
+    var list = P.byId("steps");
+    list.hidden = !steps || steps.length === 0;
+    list.textContent = "";
+    (steps || []).forEach(function (step) {
+      var item = document.createElement("li");
+      item.className = "step step-" + step.state;
+      if (step.state === "current") item.setAttribute("aria-current", "step");
+      var mark = document.createElement("span");
+      mark.className = "step-mark";
+      mark.setAttribute("aria-hidden", "true");
+      mark.textContent = step.state === "done" ? "✓" : "";
+      var label = document.createElement("span");
+      label.className = "step-label";
+      label.textContent = step.label;
+      var state = document.createElement("span");
+      state.className = "visually-hidden";
+      state.textContent = " (" + STEP_STATES[step.state] + ")";
+      item.appendChild(mark);
+      item.appendChild(label);
+      item.appendChild(state);
+      if (step.detail) {
+        var detail = document.createElement("span");
+        detail.className = "step-detail";
+        detail.textContent = step.detail;
+        item.appendChild(detail);
+      }
+      list.appendChild(item);
+    });
+  }
+
   function render(track) {
     current = track;
+    renderSteps(track.progress);
     P.byId("request").hidden = false;
     var ordered = track.status === "ordered";
     set("reference", track.reference);

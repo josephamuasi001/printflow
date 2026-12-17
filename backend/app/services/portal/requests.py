@@ -59,7 +59,7 @@ from backend.app.models.order_line import DESCRIPTION_MAX_LENGTH, OrderLine
 from backend.app.models.portal import PortalSubmission, PortalSubmissionItem
 from backend.app.models.price_list import PriceListVersion
 from backend.app.models.service import Service
-from backend.app.services import audit, order_pricing
+from backend.app.services import audit, order_pricing, order_progress
 from backend.app.services import orders as order_service
 from backend.app.services.auth import validate_full_name
 from backend.app.services.customers import normalise_phone
@@ -157,6 +157,8 @@ class TrackView:
     order_number: str | None
     order_status_label: str | None
     payment: PaymentView | None = None  # orders sent from the portal, not cancelled
+    # Received → Accepted → Printing → Paid → Ready (orders only; empty if cancelled).
+    progress: tuple[order_progress.Step, ...] = ()
 
 
 # Payment as the customer sees it (Phase 12). Staff record every payment
@@ -827,10 +829,13 @@ def track(database: Database, token: str | None) -> TrackView:
             if order.total_pesewas is not None:
                 estimate = order.total_pesewas
         payment = None
+        progress: tuple[order_progress.Step, ...] = ()
         if status == model.ORDERED and order is not None:
             payment = _payment_view(session, order)
+            progress = tuple(order_progress.customer_steps(order_progress.progress_of(session, order), order.status))
         return TrackView(
             payment=payment,
+            progress=progress,
             reference=submission.reference,
             status=status,
             status_label=label,

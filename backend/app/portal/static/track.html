@@ -55,6 +55,8 @@
 
       <h2>Your order</h2>
       <p class="ref">Request <strong id="reference"></strong></p>
+      <!-- Received → Accepted → Printing → Paid → Ready for pickup (orders only). -->
+      <ol id="steps" class="steps" aria-label="Order progress" hidden></ol>
       <p class="status" id="status"></p>
       <dl class="facts">
         <dt class="order-row" hidden>Order number</dt><dd class="order-row" id="order-number" hidden></dd>
