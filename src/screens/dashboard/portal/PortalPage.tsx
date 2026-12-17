@@ -3,7 +3,8 @@ import { useCallback, useState } from "react";
 import type { Employee } from "../../../api/auth";
 import { ApiError } from "../../../api/client";
 import { describeError, type ErrorView } from "../../../components/Form";
-import { PortalServicesTab } from "./PortalServicesTab";
+import { PhoneOrdersTab } from "./PhoneOrdersTab";
+import { PortalOrderingTab } from "./PortalOrderingTab";
 import { PortalSetupTab } from "./PortalSetupTab";
 import { RequestsTab } from "./RequestsTab";
 
@@ -13,23 +14,27 @@ interface Props {
   onOpenOrder: (orderId: string) => void;
 }
 
-type Tab = "requests" | "setup" | "services";
+type Tab = "orders" | "requests" | "setup" | "ordering";
 
 /**
- * The customer upload portal (Phase 7). Reviewers (`portal.review`: cashiers
- * and the Owner/Admin) handle customers' requests and show the QR code;
- * the Owner/Admin (`portal.manage`) turns the portal on, chooses its address
- * and decides which services customers may choose.
+ * The customer upload portal (Phase 7; orders since Phase 12). Customers on
+ * the shop's Wi-Fi send files from their phones; since Phase 12 each one
+ * arrives as an order (Received, waiting for acceptance). Reviewers
+ * (`portal.review`: cashiers and the Owner/Admin) see those orders and show
+ * the QR code; the Owner/Admin (`portal.manage`) turns the portal on, chooses
+ * its address, the printing service customers order with and the shop's
+ * MoMo details. "Earlier requests" holds requests sent before Phase 12.
  */
 export function PortalPage({ currentEmployee, refreshMe, onOpenOrder }: Props) {
   const permissions = currentEmployee.permissions;
   const canManage = permissions.includes("portal.manage");
   const tabs: { id: Tab; label: string }[] = [
-    { id: "requests", label: "Requests" },
+    { id: "orders", label: "Phone orders" },
+    { id: "requests", label: "Earlier requests" },
     { id: "setup", label: canManage ? "Set up and QR code" : "QR code" },
-    ...(canManage && permissions.includes("pricing.view") ? [{ id: "services" as const, label: "Services offered" }] : []),
+    ...(canManage && permissions.includes("pricing.view") ? [{ id: "ordering" as const, label: "Ordering and payments" }] : []),
   ];
-  const [tab, setTab] = useState<Tab>("requests");
+  const [tab, setTab] = useState<Tab>("orders");
 
   const explain = useCallback(
     (error: unknown): ErrorView => {
@@ -58,6 +63,9 @@ export function PortalPage({ currentEmployee, refreshMe, onOpenOrder }: Props) {
         ))}
       </div>
       <div id="portal-tabpanel" role="tabpanel" aria-labelledby={`portal-tab-${tab}`}>
+        {tab === "orders" && (
+          <PhoneOrdersTab explain={explain} canSeePrices={permissions.includes("pricing.view")} onOpenOrder={onOpenOrder} />
+        )}
         {tab === "requests" && (
           <RequestsTab
             explain={explain}
@@ -68,7 +76,7 @@ export function PortalPage({ currentEmployee, refreshMe, onOpenOrder }: Props) {
           />
         )}
         {tab === "setup" && <PortalSetupTab canManage={canManage} explain={explain} />}
-        {tab === "services" && canManage && <PortalServicesTab explain={explain} />}
+        {tab === "ordering" && canManage && <PortalOrderingTab explain={explain} />}
       </div>
     </>
   );

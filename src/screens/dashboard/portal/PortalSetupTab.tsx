@@ -66,8 +66,8 @@ export function PortalSetupTab({ canManage, explain }: Props) {
     <>
       <section className="panel">
         <h2>Status</h2>
-        <p className="status-row">
-          <span className={status.running ? "status-dot status-dot--ok" : status.enabled ? "status-dot status-dot--error" : "status-dot"} />
+        <p className="status-row status-row--start">
+          <span className={status.running ? "status-dot status-dot--ok" : status.enabled ? "status-dot status-dot--error" : "status-dot"} aria-hidden="true" />
           {status.running
             ? `Running on ${status.host}:${status.port}. Customers on the shop's Wi-Fi can use it.`
             : status.enabled
@@ -76,6 +76,14 @@ export function PortalSetupTab({ canManage, explain }: Props) {
         </p>
         {status.enabled && !status.running && status.error && (
           <p className="warning">{LISTEN_ERRORS[status.error] ?? status.error}</p>
+        )}
+        {status.enabled && (
+          <p className="status-row status-row--start">
+            <span className={status.ordering_available ? "status-dot status-dot--ok" : "status-dot status-dot--error"} aria-hidden="true" />
+            {status.ordering_available
+              ? "Customers can order from their phones."
+              : `Ordering from phones is not set up: ${status.ordering_problem ?? "ask the Owner/Admin."}`}
+          </p>
         )}
         {message && <Notice>{message}</Notice>}
         <FormError error={error} />

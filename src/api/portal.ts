@@ -1,11 +1,17 @@
 /**
- * Calls to /api/v1/portal (backend/app/api/v1/portal.py), Phase 7.
+ * Calls to /api/v1/portal (backend/app/api/v1/portal.py), Phase 7 and 12.
  *
  * `portal.review` (Cashier, Owner/Admin): status, QR code, requests, start
  * review, accept, reject. `portal.manage` (Owner/Admin): turn the portal on
  * or off, its address and port, a new access key, which services it offers.
  * Accepting also needs `orders.manage` (and `customers.manage` to add a new
  * customer); the backend checks everything again.
+ *
+ * Phase 12: what customers send now becomes an order by itself (see
+ * api/orders.ts, `source: "portal"`). The Owner/Admin chooses the printing
+ * service and lamination extra customers order with, and the shop's MoMo
+ * number and name shown to customers who pay by Mobile Money. The request
+ * review below remains for requests sent before Phase 12.
  *
  * Requests contain customers' names, phone numbers and file names: never
  * logged or stored.
@@ -24,9 +30,20 @@ export interface PortalStatus {
   error: string | null;
   /** This PC's addresses on its networks. */
   addresses: string[];
+  /** Phase 12: the printing service customers order with (null: none). */
+  print_service_id: string | null;
+  /** That service's flat-fee extra used for lamination (null: not offered). */
+  lamination_addon: string | null;
+  /** Customers can order from their phones now. */
+  ordering_available: boolean;
+  /** Why they cannot, in staff words (null when they can). */
+  ordering_problem: string | null;
+  /** The shop's MoMo number and account name (both null: MoMo not offered). */
+  momo_number: string | null;
+  momo_name: string | null;
 }
 
-export type RequestStatus = "submitted" | "under_review" | "accepted" | "rejected";
+export type RequestStatus = "submitted" | "under_review" | "accepted" | "rejected" | "ordered";
 
 export interface RequestItem {
   id: string;
@@ -139,8 +156,14 @@ export function newAccessKey(): Promise<PortalStatus> {
   return apiRequest(`${BASE}/settings/new-key`, { method: "POST" });
 }
 
-export function setServiceOnPortal(serviceId: string, visible: boolean): Promise<{ id: string; name: string; portal_visible: boolean }> {
-  return apiRequest(`${BASE}/services/${id(serviceId)}`, { method: "PUT", body: { visible } });
+/** The printing service and lamination extra customers order with (service null: ordering off). */
+export function savePrintOptions(body: { service_id: string | null; lamination_addon: string | null }): Promise<PortalStatus> {
+  return apiRequest(`${BASE}/print-options`, { method: "PUT", body });
+}
+
+/** The shop's MoMo number and account name; both empty: MoMo is not offered. */
+export function savePaymentDetails(body: { momo_number: string | null; momo_name: string | null }): Promise<PortalStatus> {
+  return apiRequest(`${BASE}/payment-details`, { method: "PUT", body });
 }
 
 export async function listRequests(status?: RequestStatus): Promise<PortalRequest[]> {

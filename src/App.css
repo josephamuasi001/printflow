@@ -698,6 +698,12 @@ body {
   margin-bottom: 12px;
 }
 
+/* A status dot followed by its sentence, kept together on the left. */
+.status-row--start {
+  align-items: flex-start;
+  justify-content: flex-start;
+}
+
 .status-row p {
   flex: 1 1 280px;
   margin: 0;
@@ -873,6 +879,11 @@ body {
   grid-template-columns: minmax(180px, 240px) auto;
   gap: 0 24px;
   align-items: center;
+}
+
+/* Phase 12: cells line up at the top when one field has a hint under it. */
+.form-grid--top {
+  align-items: start;
 }
 
 .form-grid__checkbox {
