@@ -1,6 +1,9 @@
 mod backend;
 mod desktop_log;
 mod print_monitor;
+// G1 spike: not used by the app yet (driven by examples/print_spike.rs).
+#[cfg(windows)]
+pub mod native_print;
 
 use std::sync::Arc;
 
