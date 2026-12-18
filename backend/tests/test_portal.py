@@ -104,19 +104,23 @@ def test_portal_off_or_printing_not_set_up(
 # --- files ------------------------------------------------------------------------------------------
 
 
-def test_only_pdf_and_images_and_dangerous_files_never_join(
+def test_office_files_join_and_dangerous_files_never_join(
     portal: TestClient, key: str, printing: dict[str, Any]  # noqa: F811
 ) -> None:
+    """P2: Word, Excel, PowerPoint, RTF and text files are accepted like PDFs
+    and photos (with the same safety checks); other kinds never are."""
     token = start(portal, key)["token"]
     for name, data in (("Letter.docx", h.ooxml_bytes()), ("notes.txt", b"hello"), ("photo.png", h.png_bytes())):
-        response = upload(portal, key, token, name, data)
-        if name.endswith(".png"):
-            assert response.status_code == 201
-        else:
-            assert error_code(response) == (415, "file_type_not_accepted"), name
-    # A refused (dangerous) file never joins the request.
+        assert upload(portal, key, token, name, data).status_code == 201, name
+    # Refused before any checks: a kind of file PrintFlow never takes.
+    assert error_code(upload(portal, key, token, "setup.exe", b"MZ" + b"\x00" * 100))[1] == "unsupported_type"
+    # Refused by the checks: dangerous content, and Office files with macros.
     assert upload(portal, key, token, "run.pdf", b"MZ\x90\x00" + b"\x00" * 100).status_code == 422
-    assert [f["name"] for f in draft(portal, key, token)["files"]] == ["photo.png"]
+    assert error_code(upload(portal, key, token, "Macro.docx", h.ooxml_bytes(main_type=h.DOCM_MAIN))) == (
+        422,
+        "macros_not_allowed",
+    )
+    assert [f["name"] for f in draft(portal, key, token)["files"]] == ["Letter.docx", "notes.txt", "photo.png"]
 
 
 # --- Phase 7 requests sent before the upgrade -----------------------------------------------------

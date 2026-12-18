@@ -98,7 +98,9 @@ def test_options_show_what_customers_can_choose(portal: TestClient, key: str, pr
     assert [c["key"] for c in options["colours"]] == ["black_white", "colour"]
     assert [s["key"] for s in options["sides"]] == ["single", "double"]
     assert options["lamination"] == {"label": "Lamination", "price_pesewas": 500, "price": "GHS 5.00"}
-    assert options["accepted_extensions"] == [".jpeg", ".jpg", ".pdf", ".png"]
+    assert options["accepted_extensions"] == [
+        ".doc", ".docx", ".jpeg", ".jpg", ".pdf", ".png", ".ppt", ".pptx", ".rtf", ".txt", ".xls", ".xlsx",
+    ]
 
 
 def test_new_files_get_default_choices_and_bad_choices_are_refused(
@@ -409,7 +411,7 @@ def test_downgrade_refuses_while_portal_orders_exist(
 
 def test_upload_type_is_checked_before_the_file_is_received(portal: TestClient, key: str, printing: dict[str, Any]) -> None:  # noqa: F811
     token = start(portal, key)["token"]
-    assert error_code(upload(portal, key, token, "Budget.xlsx", b"PK\x03\x04")) == (415, "file_type_not_accepted")
+    assert error_code(upload(portal, key, token, "Budget.xlsm", b"PK\x03\x04"))[1] == "unsupported_type"
 
 
 # --- paying a portal order (cash or MoMo; staff record the payment) -----------------------------
