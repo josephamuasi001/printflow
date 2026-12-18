@@ -11,6 +11,9 @@
  * Phase 12 M5: every new staff upload names the order line it is printed
  * for, and a print attempt needs staff's confirmation of that line's
  * printer settings. No prices are ever part of these settings.
+ *
+ * Portal P3: an Office file is opened as a working copy (the original
+ * never changes), saved as PDF by staff and attached as its print-ready PDF.
  */
 
 import { apiFile, apiRequest, apiUpload } from "./client";
@@ -173,6 +176,61 @@ export function removeDocument(documentId: string, reason: string): Promise<Docu
 
 export function retryPreparation(documentId: string): Promise<DocumentRecord> {
   return apiRequest(`${BASE}/${id(documentId)}/prepare`, { method: "POST" });
+}
+
+// --- Portal P3: Office files prepared by staff ---------------------------------------------------
+
+/** Word, Excel, PowerPoint and RTF: no converter, staff prepare them. */
+const OFFICE_PROGRAMS: Record<string, string> = {
+  doc: "Word",
+  docx: "Word",
+  rtf: "Word",
+  xls: "Excel",
+  xlsx: "Excel",
+  ppt: "PowerPoint",
+  pptx: "PowerPoint",
+};
+
+/** "Word", "Excel" or "PowerPoint" for a file staff prepare by hand; null otherwise. */
+export function officeProgram(document: DocumentRecord): string | null {
+  return OFFICE_PROGRAMS[document.type] ?? null;
+}
+
+/** Still waiting for staff to attach its print-ready PDF. */
+export function needsOfficePreparation(document: DocumentRecord): boolean {
+  return (
+    officeProgram(document) !== null &&
+    !document.removed &&
+    document.prepared_at === null &&
+    (document.status === "needs_preparation" || document.status === "conversion_failed")
+  );
+}
+
+export interface WorkingCopy {
+  document_id: string;
+  /** e.g. PF-2026-FAYA-000123-line2.docx (never the customer's file name). */
+  file_name: string;
+  /** false: the copy made earlier, with any edits, is kept. */
+  new_copy: boolean;
+}
+
+export type AttachPricing = "priced" | "already_priced" | "no_choices" | "not_permitted" | "not_priced";
+
+export interface PreparedPdfResult {
+  document: DocumentRecord;
+  pricing: AttachPricing;
+  line_no: number | null;
+  message: string;
+}
+
+/** Make (once) the editable copy; the desktop app then opens it (open_working_copy). */
+export function makeWorkingCopy(documentId: string): Promise<WorkingCopy> {
+  return apiRequest(`${BASE}/${id(documentId)}/working-copy`, { method: "POST" });
+}
+
+/** Attach the PDF staff saved from the working copy as the file's print-ready PDF. */
+export function attachPreparedPdf(documentId: string, file: File): Promise<PreparedPdfResult> {
+  return apiUpload(`${BASE}/${id(documentId)}/prepared-pdf`, file, { "X-File-Name": encodeURIComponent(file.name) });
 }
 
 const PRINT_JOBS = "/api/v1/print-jobs";

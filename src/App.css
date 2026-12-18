@@ -3571,3 +3571,18 @@ button.topbar__user:hover {
   border-color: var(--color-primary);
   box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.18);
 }
+
+/* Portal P3: preparing an Office file (open a working copy, attach the PDF). */
+.office-prep {
+  display: grid;
+  gap: 6px;
+  margin-top: 8px;
+  padding: 10px 12px;
+  border: 1px dashed var(--color-border);
+  border-radius: var(--radius);
+}
+
+.office-prep__steps {
+  margin: 0;
+  font-size: 0.9em;
+}

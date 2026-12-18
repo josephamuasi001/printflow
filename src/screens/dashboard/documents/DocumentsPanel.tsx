@@ -1,15 +1,20 @@
-import { AlertTriangle, Download, Eye, Link2, Printer, RefreshCw, ShieldCheck, Trash2, Upload } from "lucide-react";
+import { invoke } from "@tauri-apps/api/core";
+import { AlertTriangle, Download, Eye, FilePen, FileUp, Link2, Printer, RefreshCw, ShieldCheck, Trash2, Upload } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 
 import {
   ACCEPTED_EXTENSIONS,
+  attachPreparedPdf,
   describeSettings,
   downloadOriginal,
   hasPrintFile,
   isPreparing,
   linkDocumentLine,
   listDocuments,
+  makeWorkingCopy,
   MAX_FILE_BYTES,
+  needsOfficePreparation,
+  officeProgram,
   REASON_MAX_LENGTH,
   removeDocument,
   retryPreparation,
@@ -59,6 +64,10 @@ const STATUS_BADGES: Record<string, string> = {
  * Phase 12 M5: staff choose the order line before adding files, and each
  * row shows its line and printer settings. Older files without a line say
  * so, and staff choose one; nothing is guessed.
+ *
+ * Portal P3: an Office file is opened as a working copy in Word, Excel or
+ * PowerPoint (the original never changes); staff save it as PDF and attach
+ * that PDF, which becomes its print file. Printing still happens here.
  */
 export function DocumentsPanel({ orderId, orderNumber, orderIsOpen, canManage, canPrint, lines, explain, onChanged, refreshKey = 0 }: Props) {
   const [documents, setDocuments] = useState<DocumentRecord[] | null>(null);
@@ -144,6 +153,38 @@ export function DocumentsPanel({ orderId, orderNumber, orderIsOpen, canManage, c
     } finally {
       setBusyId(null);
     }
+  }
+
+  async function openInOffice(document: DocumentRecord) {
+    const program = officeProgram(document) ?? "its program";
+    let opening: string | null = null;
+    await run(document, async () => {
+      const copy = await makeWorkingCopy(document.id);
+      try {
+        await invoke("open_working_copy", { documentId: copy.document_id, fileName: copy.file_name });
+      } catch (caught) {
+        // The desktop app's own short message (never a file name or path).
+        opening = typeof caught === "string" ? caught : "The file could not be opened.";
+        return;
+      }
+      setMessage(
+        copy.new_copy
+          ? `Opened a copy of ${document.name} in ${program}. Edit it, then choose File, Save As, PDF, and attach that PDF here.`
+          : `Opened your working copy of ${document.name} again; your earlier edits are kept.`,
+      );
+    });
+    if (opening) setError({ message: opening, items: [] });
+  }
+
+  async function attachPdf(document: DocumentRecord, file: File) {
+    if (file.size > MAX_FILE_BYTES) {
+      setError({ message: `${file.name}: larger than ${MAX_FILE_BYTES / (1024 * 1024)} MB.`, items: [] });
+      return;
+    }
+    await run(document, async () => {
+      const result = await attachPreparedPdf(document.id, file);
+      setMessage(`${document.name}: ${result.message}`);
+    });
   }
 
   async function check(document: DocumentRecord) {
@@ -260,6 +301,14 @@ export function DocumentsPanel({ orderId, orderNumber, orderIsOpen, canManage, c
                         void run(document, () => linkDocumentLine(document.id, lineId), `${document.name} is linked to its line.`)
                       }
                     />
+                    {canManage && orderIsOpen && needsOfficePreparation(document) && (
+                      <OfficePreparation
+                        document={document}
+                        busy={busyId === document.id}
+                        onOpen={() => void openInOffice(document)}
+                        onAttach={(file) => void attachPdf(document, file)}
+                      />
+                    )}
                     {document.removed && (
                       <p className="muted">
                         Removed by {document.removed_by?.full_name ?? "—"} ({formatDateTime(document.removed_at)}):{" "}
@@ -424,6 +473,54 @@ function DocumentLine({ document, lines, canLink, busy, onLink }: DocumentLinePr
           </button>
         </span>
       )}
+    </div>
+  );
+}
+
+interface OfficePreparationProps {
+  document: DocumentRecord;
+  busy: boolean;
+  onOpen: () => void;
+  onAttach: (file: File) => void;
+}
+
+/** Portal P3: open a working copy in Word/Excel/PowerPoint, then attach the PDF saved from it. */
+function OfficePreparation({ document, busy, onOpen, onAttach }: OfficePreparationProps) {
+  const program = officeProgram(document) ?? "Office";
+  const inputId = `prepared-pdf-${document.id}`;
+  return (
+    <div className="office-prep">
+      <p className="office-prep__steps">
+        <strong>Prepare this file:</strong> open it in {program} (a copy; the customer's file never changes), check or
+        edit it, choose File, Save As, PDF, then attach that PDF. Its pages are counted and, for a portal file, its line is
+        priced from the customer's choices.
+      </p>
+      <div className="button-row button-row--tight">
+        <button type="button" className="button button--secondary button--small button--icon" disabled={busy} onClick={onOpen}>
+          <FilePen aria-hidden="true" size={14} />
+          Open in {program}
+        </button>
+        <input
+          id={inputId}
+          className="visually-hidden"
+          type="file"
+          accept=".pdf,application/pdf"
+          disabled={busy}
+          onChange={(event) => {
+            const file = event.target.files?.[0];
+            event.target.value = "";
+            if (file) onAttach(file);
+          }}
+        />
+        <label
+          htmlFor={inputId}
+          className={busy ? "button button--small button--icon button--disabled" : "button button--small button--icon"}
+          aria-disabled={busy}
+        >
+          <FileUp aria-hidden="true" size={14} />
+          Attach edited PDF
+        </label>
+      </div>
     </div>
   );
 }
