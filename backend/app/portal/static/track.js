@@ -19,6 +19,7 @@
   var current = null;
   var changing = false; // the customer pressed "Change how I pay"
   var timer = null;
+  var noteShown = false; // the "sent" pop-up opens once and stays closed after
 
   function set(id, text) {
     P.byId(id).textContent = text;
@@ -106,6 +107,11 @@
     set("total-label", ordered ? "Total" : "Estimate");
     var total = track.total || "Not priced yet";
     if (!ordered && track.total) total += " (not final)";
+    // Office and text files: the shop prices them after checking the file.
+    if (ordered && track.counter_files) {
+      var files = track.counter_files === 1 ? "1 file" : track.counter_files + " files";
+      total = track.total_pesewas ? track.total + " so far, " + files + " priced by the shop" : "Priced by the shop after checking your files";
+    }
     set("total", total);
     var hasOrder = Boolean(track.order_number);
     document.querySelectorAll(".order-row").forEach(function (node) {
@@ -115,7 +121,9 @@
     var shop = P.byId("shop-message");
     shop.hidden = !track.message;
     shop.textContent = track.message ? "Message from the shop: " + track.message : "";
-    P.byId("sent-note").hidden = !(justSent && ordered);
+    var note = P.byId("sent-note");
+    note.hidden = !(justSent && ordered) || noteShown;
+    if (!note.hidden) P.byId("sent-close").focus();
     renderPayment(track);
     schedule();
   }
@@ -161,6 +169,14 @@
     return;
   }
   P.byId("refresh").addEventListener("click", load);
+  function closeNote() {
+    noteShown = true;
+    P.byId("sent-note").hidden = true;
+  }
+  P.byId("sent-close").addEventListener("click", closeNote);
+  document.addEventListener("keydown", function (event) {
+    if (event.key === "Escape" && !P.byId("sent-note").hidden) closeNote();
+  });
   P.byId("pay-momo").addEventListener("click", function (event) {
     choose("mobile_money", event.target);
   });
