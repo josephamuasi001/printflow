@@ -61,17 +61,20 @@ export interface Section {
   ready: boolean;
 }
 
+// Order and wording follow the Figma design (U1): the Workspace group first,
+// then Business, then the employee's own account. The summary is the page
+// subtitle under the title.
 export const SECTIONS: readonly Section[] = [
-  { id: "overview", label: "Dashboard", icon: LayoutDashboard, permission: null, group: "work", summary: "Start page.", ready: true },
-  { id: "customers", label: "Customers", icon: Users, permission: "customers.view", group: "work", summary: "Customer records.", ready: true },
-  { id: "orders", label: "Orders", icon: ClipboardList, permission: "orders.view", group: "work", summary: "Customer orders and their progress.", ready: true },
-  { id: "portal", label: "Customer portal", icon: QrCode, permission: "portal.review", group: "work", summary: "Files customers send from their phones on the shop's Wi-Fi.", ready: true },
+  { id: "overview", label: "Dashboard", icon: LayoutDashboard, permission: null, group: "work", summary: "Here’s what’s happening at your print shop today.", ready: true },
+  { id: "orders", label: "Orders", icon: ClipboardList, permission: "orders.view", group: "work", summary: "Review and manage print orders from the counter and from phones, from acceptance to collection.", ready: true },
+  { id: "print-queue", label: "Printing", icon: Printer, permission: "printing.run", group: "work", summary: "Prepared documents and their Windows print attempts.", ready: true },
+  { id: "documents", label: "Documents", icon: FileText, permission: "printing.run", group: "work", summary: "Order documents, their preparation and print history.", ready: true },
+  { id: "payments", label: "Payments", icon: ReceiptText, permission: "payments.record", group: "work", summary: "Record payments received in the shop and issue receipts.", ready: true },
+  { id: "customers", label: "Customers", icon: Users, permission: "customers.view", group: "work", summary: "Customer contacts and their order history.", ready: true },
+  { id: "portal", label: "Customer portal", icon: QrCode, permission: "portal.review", group: "work", summary: "Orders customers send from their phones on the shop’s Wi-Fi.", ready: true },
   { id: "pricing", label: "Pricing", icon: Tags, permission: "pricing.view", group: "work", summary: "Services, price lists and a price calculator.", ready: true },
-  { id: "payments", label: "Payments & receipts", icon: ReceiptText, permission: "payments.record", group: "work", summary: "Record payments and issue receipts.", ready: true },
-  { id: "documents", label: "Documents", icon: FileText, permission: "printing.run", group: "work", summary: "Order-linked documents, preparation status and print history.", ready: true },
-  { id: "print-queue", label: "Print queue", icon: Printer, permission: "printing.run", group: "work", summary: "Prepared documents and their Windows print attempts.", ready: true },
-  { id: "reports", label: "Reports", icon: ChartColumn, permission: "reports.view", group: "admin", summary: "Order profit and payment activity.", ready: true },
-  { id: "employees", label: "Employees", icon: UserCog, permission: "employees.manage", group: "admin", summary: "Accounts, roles and passwords for staff.", ready: true },
+  { id: "reports", label: "Reports & Analytics", icon: ChartColumn, permission: "reports.view", group: "admin", summary: "Monitor shop performance, profit and payment activity.", ready: true },
+  { id: "employees", label: "Employees", icon: UserCog, permission: "employees.manage", group: "admin", summary: "Staff accounts, roles and passwords.", ready: true },
   { id: "audit", label: "Audit log", icon: ScrollText, permission: "audit.view", group: "admin", summary: "A permanent record of important actions.", ready: true },
   { id: "backups", label: "Backups", icon: DatabaseBackup, permission: "backups.manage", group: "admin", summary: "Create and restore verified local database copies.", ready: true },
   { id: "settings", label: "Settings", icon: Settings, permission: "settings.manage", group: "admin", summary: "Shop details and preferences.", ready: false },
@@ -79,8 +82,8 @@ export const SECTIONS: readonly Section[] = [
 ];
 
 export const GROUP_LABELS: Record<SectionGroup, string> = {
-  work: "Work",
-  admin: "Administration",
+  work: "Workspace",
+  admin: "Business",
   personal: "Account",
 };
 
