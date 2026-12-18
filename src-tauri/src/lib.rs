@@ -1,5 +1,6 @@
 mod backend;
 mod desktop_log;
+mod office_files;
 mod print_monitor;
 // G1 spike: not used by the app yet (driven by examples/print_spike.rs).
 #[cfg(windows)]
@@ -44,7 +45,8 @@ pub fn run() {
             backend::list_recovery_backups,
             backend::recover_from_backup,
             print_monitor::start_print_monitor,
-            print_monitor::finish_print_monitor
+            print_monitor::finish_print_monitor,
+            office_files::open_working_copy
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application");
