@@ -1,9 +1,12 @@
 import { useCallback, useEffect, useState } from "react";
+import { DatabaseBackup, RefreshCw } from "lucide-react";
 
 import { createManualBackup, listBackups, stageBackupRestore, type BackupRecord } from "../../api/backups";
 import { restoreFromBackup } from "../../api/backend";
 import { ApiError } from "../../api/client";
+import { Empty } from "../../components/Charts";
 import { describeError, FormError, type ErrorView } from "../../components/Form";
+import { PageActions } from "../../dashboard/PageActions";
 import { formatDateTime } from "../../utils/format";
 
 interface Props {
@@ -85,6 +88,16 @@ export function BackupsPage({ refreshMe }: Props) {
 
   return (
     <>
+      <PageActions>
+        <button type="button" className="button button--secondary" disabled={busy || loading} onClick={() => refresh()}>
+          <RefreshCw aria-hidden="true" size={16} />
+          Refresh list
+        </button>
+        <button type="button" className="button button--primary" disabled={busy} onClick={() => void createBackup()}>
+          <DatabaseBackup aria-hidden="true" size={16} />
+          {busy ? "Working…" : "Create backup now"}
+        </button>
+      </PageActions>
       <section className="panel">
         <h2>Backups and restore</h2>
         <p className="muted">
@@ -93,14 +106,6 @@ export function BackupsPage({ refreshMe }: Props) {
         <p className="muted">
           Each backup is checked when created and checked again before restore. Restoring first creates a safety backup and preserves the previous database in quarantine. You may need to sign in again after restore.
         </p>
-        <div className="toolbar">
-          <button type="button" className="button button--primary" disabled={busy} onClick={() => void createBackup()}>
-            {busy ? "Working…" : "Create backup now"}
-          </button>
-          <button type="button" className="button button--secondary" disabled={busy || loading} onClick={() => refresh()}>
-            Refresh list
-          </button>
-        </div>
         {restoreStarted && <p className="notice" role="status">Restore started. PrintFlow is reconnecting to the restored database.</p>}
         <FormError error={error} />
         {loading && <p className="muted" role="status">Loading backups…</p>}
@@ -153,7 +158,9 @@ export function BackupsPage({ refreshMe }: Props) {
         </section>
       )}
       {!loading && backups.length === 0 && !error && (
-        <section className="panel"><p className="muted">No backups have been created yet.</p></section>
+        <section className="panel">
+          <Empty title="No backups yet" text="PrintFlow makes one the first time it starts each day, or choose Create backup now." />
+        </section>
       )}
     </>
   );

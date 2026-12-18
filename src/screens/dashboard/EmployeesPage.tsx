@@ -1,4 +1,7 @@
 import { RefreshCw, UserPlus } from "lucide-react";
+
+import { PageActions } from "../../dashboard/PageActions";
+import { initials } from "../../dashboard/TopBar";
 import { useCallback, useEffect, useState } from "react";
 
 import type { Employee } from "../../api/auth";
@@ -109,10 +112,14 @@ export function EmployeesPage({ currentEmployee, refreshMe }: Props) {
 
   return (
     <>
-      <div className="toolbar">
+      <PageActions>
+        <button type="button" className="button button--secondary" onClick={() => void load()}>
+          <RefreshCw aria-hidden="true" size={16} />
+          Refresh
+        </button>
         <button
           type="button"
-          className="button button--icon"
+          className="button"
           onClick={() => {
             setMessage(null);
             setView({ kind: "create" });
@@ -121,73 +128,78 @@ export function EmployeesPage({ currentEmployee, refreshMe }: Props) {
           <UserPlus aria-hidden="true" size={16} />
           Add employee
         </button>
-        <button type="button" className="button button--secondary button--icon" onClick={() => void load()}>
-          <RefreshCw aria-hidden="true" size={16} />
-          Refresh
-        </button>
-        {inactiveCount > 0 && (
-          <label className="checkbox toolbar__end">
-            <input type="checkbox" checked={showInactive} onChange={(event) => setShowInactive(event.target.checked)} />
-            Show deactivated ({inactiveCount})
-          </label>
-        )}
-      </div>
+      </PageActions>
 
       {message && <Notice>{message}</Notice>}
       <FormError error={loadError} />
 
-      {employees === null && !loadError && (
-        <p className="muted" role="status">
-          Loading employees…
-        </p>
-      )}
-
-      {employees !== null && (
-        <div className="table-wrap">
-          <table className="table">
-            <thead>
-              <tr>
-                <th scope="col">Name</th>
-                <th scope="col">Username</th>
-                <th scope="col">Role</th>
-                <th scope="col">Status</th>
-                <th scope="col">Last sign-in</th>
-                <th scope="col">
-                  <span className="visually-hidden">Actions</span>
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {shown.map((record) => (
-                <tr key={record.id} className={record.is_active ? undefined : "table__row--inactive"}>
-                  <td>
-                    {record.full_name}
-                    {record.id === currentEmployee.id && <span className="muted"> (you)</span>}
-                  </td>
-                  <td>{record.username}</td>
-                  <td>{record.role_label}</td>
-                  <td>
-                    <StatusBadges record={record} />
-                  </td>
-                  <td>{formatDateTime(record.last_login_at)}</td>
-                  <td className="table__actions">
-                    <button
-                      type="button"
-                      className="button button--secondary button--small"
-                      onClick={() => {
-                        setMessage(null);
-                        setView({ kind: "detail", id: record.id });
-                      }}
-                    >
-                      Manage
-                    </button>
-                  </td>
+      <section className="panel panel--flush">
+        <header className="panel__header">
+          <div>
+            <h2>Team members</h2>
+            <p className="muted">{employees ? `${shown.length} shown` : "Loading…"}</p>
+          </div>
+          {inactiveCount > 0 && (
+            <label className="checkbox">
+              <input type="checkbox" checked={showInactive} onChange={(event) => setShowInactive(event.target.checked)} />
+              Show deactivated ({inactiveCount})
+            </label>
+          )}
+        </header>
+        {employees !== null && (
+          <div className="table-wrap">
+            <table className="table">
+              <thead>
+                <tr>
+                  <th scope="col">Name</th>
+                  <th scope="col">Username</th>
+                  <th scope="col">Role</th>
+                  <th scope="col">Status</th>
+                  <th scope="col">Last sign-in</th>
+                  <th scope="col" className="table__actions">
+                    Actions
+                  </th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
+              </thead>
+              <tbody>
+                {shown.map((record) => (
+                  <tr key={record.id} className={record.is_active ? undefined : "table__row--inactive"}>
+                    <td>
+                      <span className="avatar-cell">
+                        <span className="avatar avatar--blue" aria-hidden="true">
+                          {initials(record.full_name)}
+                        </span>
+                        <span>
+                          {record.full_name}
+                          {record.id === currentEmployee.id && <span className="muted"> (you)</span>}
+                        </span>
+                      </span>
+                    </td>
+                    <td className="muted">{record.username}</td>
+                    <td>{record.role_label}</td>
+                    <td>
+                      <StatusBadges record={record} />
+                    </td>
+                    <td className="muted">{formatDateTime(record.last_login_at)}</td>
+                    <td className="table__actions">
+                      <button
+                        type="button"
+                        className="button button--ghost button--small"
+                        onClick={() => {
+                          setMessage(null);
+                          setView({ kind: "detail", id: record.id });
+                        }}
+                      >
+                        Manage
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
     </>
   );
 }

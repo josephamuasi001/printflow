@@ -11,6 +11,9 @@ import {
   type CustomerRecord,
   type SamePhoneCustomer,
 } from "../../../api/customers";
+import { Empty } from "../../../components/Charts";
+import { PageActions } from "../../../dashboard/PageActions";
+import { initials } from "../../../dashboard/TopBar";
 import { describeError, FormError, type ErrorView } from "../../../components/Form";
 import { formatDateTime } from "../../../utils/format";
 import { CustomerDetail } from "./CustomerDetail";
@@ -146,130 +149,148 @@ export function CustomersPage({ currentEmployee, refreshMe, initialCustomerId = 
 
   return (
     <>
-      <div className="toolbar">
-        <div className="search-box">
-          <Search aria-hidden="true" size={16} className="search-box__icon" />
-          <label htmlFor="customer_search" className="visually-hidden">
-            Search customers
-          </label>
-          <input
-            id="customer_search"
-            type="search"
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            placeholder="Search by name or phone number"
-            maxLength={SEARCH_MAX_LENGTH}
-            autoComplete="off"
-            spellCheck={false}
-            autoFocus
-          />
-        </div>
+      <PageActions>
+        <button type="button" className="button button--secondary" onClick={reload}>
+          <RefreshCw aria-hidden="true" size={16} />
+          Refresh
+        </button>
         {canManage && (
-          <button type="button" className="button button--icon" onClick={() => setView({ kind: "create" })}>
+          <button type="button" className="button" onClick={() => setView({ kind: "create" })}>
             <UserPlus aria-hidden="true" size={16} />
             Add customer
           </button>
         )}
-        <button type="button" className="button button--secondary button--icon" onClick={reload}>
-          <RefreshCw aria-hidden="true" size={16} />
-          Refresh
-        </button>
-        <label className="checkbox toolbar__end">
-          <input
-            type="checkbox"
-            checked={includeArchived}
-            onChange={(event) => {
-              setIncludeArchived(event.target.checked);
-              setOffset(0);
-            }}
-          />
-          Show archived
-        </label>
-      </div>
+      </PageActions>
 
-      <FormError error={loadError} />
-
-      {page === null && !loadError && (
-        <p className="muted" role="status">
-          Loading customers…
-        </p>
-      )}
-
-      {page !== null && page.total === 0 && (
-        <p className="muted" role="status">
-          {searched
-            ? `No customers match "${searched}".`
-            : includeArchived
-              ? "No customers yet."
-              : "No active customers yet."}
-          {canManage && " Use Add customer to create one."}
-        </p>
-      )}
-
-      {page !== null && page.total > 0 && (
-        <>
-          <div className="table-wrap">
-            <table className="table">
-              <thead>
-                <tr>
-                  <th scope="col">Name</th>
-                  <th scope="col">Phone number</th>
-                  <th scope="col">Status</th>
-                  <th scope="col">Added</th>
-                  <th scope="col">
-                    <span className="visually-hidden">Actions</span>
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {page.customers.map((record) => (
-                  <tr key={record.id} className={record.is_active ? undefined : "table__row--inactive"}>
-                    <td>{record.full_name}</td>
-                    <td>{record.phone}</td>
-                    <td>{record.is_active ? <span className="badge badge--ok">Active</span> : <span className="badge">Archived</span>}</td>
-                    <td>{formatDateTime(record.created_at)}</td>
-                    <td className="table__actions">
-                      <button
-                        type="button"
-                        className="button button--secondary button--small"
-                        onClick={() => openCustomer(record.id, record)}
-                      >
-                        Open
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+      <section className="panel panel--flush">
+        <header className="panel__header">
+          <div>
+            <h2>Customer directory</h2>
+            <p className="muted">{page ? (page.total === 1 ? "1 customer" : `${page.total} customers`) : "Loading…"}</p>
           </div>
-
-          <div className="pager">
-            <p className="muted" role="status">
-              {pending ? "Searching…" : `Showing ${first}-${last} of ${page.total}`}
-            </p>
-            <div className="button-row">
-              <button
-                type="button"
-                className="button button--secondary button--small button--icon"
-                disabled={page.offset === 0}
-                onClick={() => setOffset(Math.max(0, page.offset - PAGE_SIZE))}
-              >
-                <ChevronLeft aria-hidden="true" size={16} />
-                Previous
-              </button>
-              <button
-                type="button"
-                className="button button--secondary button--small button--icon"
-                disabled={last >= page.total}
-                onClick={() => setOffset(page.offset + PAGE_SIZE)}
-              >
-                Next
-                <ChevronRight aria-hidden="true" size={16} />
-              </button>
+          <div className="panel__header-tools">
+            <label className="checkbox">
+              <input
+                type="checkbox"
+                checked={includeArchived}
+                onChange={(event) => {
+                  setIncludeArchived(event.target.checked);
+                  setOffset(0);
+                }}
+              />
+              Show archived
+            </label>
+            <div className="search-box">
+              <Search aria-hidden="true" size={16} className="search-box__icon" />
+              <label htmlFor="customer_search" className="visually-hidden">
+                Search customers
+              </label>
+              <input
+                id="customer_search"
+                type="search"
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+                placeholder="Search customers…"
+                maxLength={SEARCH_MAX_LENGTH}
+                autoComplete="off"
+                spellCheck={false}
+                autoFocus
+              />
             </div>
           </div>
-        </>
-      )}
+        </header>
+
+        {loadError && (
+          <div className="panel__body">
+            <FormError error={loadError} />
+          </div>
+        )}
+
+        {page === null && !loadError && (
+          <p className="muted panel__body" role="status">
+            Loading customers…
+          </p>
+        )}
+
+        {page !== null && page.total === 0 && (
+          <Empty
+            title="No customers found"
+            text={
+              searched
+                ? "Try searching by another name or phone number."
+                : canManage
+                  ? "Use Add customer to create one."
+                  : "Customers will appear here."
+            }
+          />
+        )}
+
+        {page !== null && page.total > 0 && (
+          <>
+            <div className="table-wrap">
+              <table className="table">
+                <thead>
+                  <tr>
+                    <th scope="col">Customer</th>
+                    <th scope="col">Phone number</th>
+                    <th scope="col">Status</th>
+                    <th scope="col">Added</th>
+                    <th scope="col" className="table__actions">
+                      Actions
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {page.customers.map((record) => (
+                    <tr key={record.id} className={record.is_active ? undefined : "table__row--inactive"}>
+                      <td>
+                        <span className="avatar-cell">
+                          <span className="avatar avatar--blue" aria-hidden="true">
+                            {initials(record.full_name)}
+                          </span>
+                          {record.full_name}
+                        </span>
+                      </td>
+                      <td>{record.phone}</td>
+                      <td>{record.is_active ? <span className="badge badge--ok">Active</span> : <span className="badge">Archived</span>}</td>
+                      <td className="muted">{formatDateTime(record.created_at)}</td>
+                      <td className="table__actions">
+                        <button type="button" className="button button--ghost button--small" onClick={() => openCustomer(record.id, record)}>
+                          View history
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+
+            <div className="panel-pagination">
+              <span role="status">{pending ? "Searching…" : `Showing ${first}–${last} of ${page.total}`}</span>
+              <div className="button-row">
+                <button
+                  type="button"
+                  className="button button--secondary button--small button--icon"
+                  disabled={page.offset === 0}
+                  onClick={() => setOffset(Math.max(0, page.offset - PAGE_SIZE))}
+                >
+                  <ChevronLeft aria-hidden="true" size={16} />
+                  Previous
+                </button>
+                <button
+                  type="button"
+                  className="button button--secondary button--small button--icon"
+                  disabled={last >= page.total}
+                  onClick={() => setOffset(page.offset + PAGE_SIZE)}
+                >
+                  Next
+                  <ChevronRight aria-hidden="true" size={16} />
+                </button>
+              </div>
+            </div>
+          </>
+        )}
+      </section>
     </>
   );
 }
