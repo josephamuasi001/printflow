@@ -14,11 +14,13 @@ import {
   XCircle,
   type LucideIcon,
 } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 
 import type { Employee } from "../../api/auth";
 import { getToday, type TodayActivity, type TodayOverview, type TodayPayment } from "../../api/dashboard";
-import { STATUS_LABELS, type OrderStatus } from "../../api/orders";
+import { STATUS_LABELS } from "../../api/orders";
+import { ChartPanel, Donut, Empty, MoneyBars, StatCard, statusSlices, type Tone } from "../../components/Charts";
+import { PageActions } from "../../dashboard/PageActions";
 import { describeError, FormError, type ErrorView } from "../../components/Form";
 import type { SectionId } from "../../dashboard/sections";
 import { formatDate } from "../../utils/format";
@@ -33,7 +35,6 @@ interface Props {
 
 /** The figures refresh on their own while the start page is open. */
 const REFRESH_MS = 60_000;
-const COUNT_UP_MS = 700;
 
 /**
  * The daily overview (UI revamp U2, from the Figma "Daily overview").
@@ -67,7 +68,7 @@ export function OverviewPage({ employee, onOpen, onOpenOrder }: Props) {
 
   return (
     <>
-      <div className="overview-bar">
+      <PageActions>
         <span className="date-chip">
           <CalendarDays size={17} aria-hidden="true" />
           {today ? <time dateTime={today.day}>{formatDate(today.day)}</time> : "Today"}
@@ -82,7 +83,7 @@ export function OverviewPage({ employee, onOpen, onOpenOrder }: Props) {
             View reports
           </button>
         )}
-      </div>
+      </PageActions>
       <FormError error={error} />
       {today && <Overview today={today} onOpen={onOpen} onOpenOrder={onOpenOrder} />}
       {!today && !error && <p className="muted">Loading today's figures…</p>}
@@ -125,8 +126,22 @@ function Overview({
       </ul>
 
       <div className={money ? "overview-grid overview-grid--charts" : "overview-grid"}>
-        {money && <RevenueChart blocks={today.revenue_blocks ?? []} hours={today.block_hours} />}
-        <Distribution counts={counts} total={today.orders_today} />
+        {money && (
+          <MoneyBars
+            title="Today's revenue"
+            subtitle={`Money received, in ${today.block_hours}-hour blocks.`}
+            bars={(today.revenue_blocks ?? []).map((pesewas, i) => ({
+              label: `${String(i * today.block_hours).padStart(2, "0")}:00`,
+              pesewas,
+            }))}
+          />
+        )}
+        <Donut
+          title="Today's orders by status"
+          subtitle="Where today's orders are now."
+          caption="orders today"
+          slices={statusSlices(counts)}
+        />
       </div>
 
       <div className="overview-grid overview-grid--lists">
@@ -190,243 +205,11 @@ function Overview({
           )}
         </section>
 
-        <section className="panel">
-          <header className="panel__header panel__header--plain">
-            <div>
-              <h2>Today's activity</h2>
-              <p className="muted">The latest updates in the shop.</p>
-            </div>
-          </header>
+        <ChartPanel title="Today's activity" subtitle="The latest updates in the shop.">
           <ActivityList activity={today.activity} payments={today.payments} onOpenOrder={onOpenOrder} />
-        </section>
+        </ChartPanel>
       </div>
     </>
-  );
-}
-
-// --- stat cards ---------------------------------------------------------------------------------
-
-type Tone = "blue" | "violet" | "amber" | "green" | "red" | "neutral";
-
-function StatCard({
-  icon: Icon,
-  tone,
-  label,
-  value,
-  caption,
-  format = (n: number) => n.toLocaleString(),
-}: {
-  icon: LucideIcon;
-  tone: Tone;
-  label: string;
-  value: number;
-  caption: string;
-  format?: (n: number) => string;
-}) {
-  const shown = useCountUp(value);
-  return (
-    <li className="stat-card">
-      <span className={`stat-card__icon tone--${tone}`} aria-hidden="true">
-        <Icon size={20} />
-      </span>
-      <span className="stat-card__label">{label}</span>
-      <span className="stat-card__value" aria-label={format(value)}>
-        {format(shown)}
-      </span>
-      <span className="stat-card__caption">{caption}</span>
-    </li>
-  );
-}
-
-/** Counts up to `target` in whole steps (display only; money stays in whole pesewas). */
-function useCountUp(target: number): number {
-  const [shown, setShown] = useState(target);
-  const from = useRef(0);
-  useEffect(() => {
-    const start = from.current;
-    from.current = target;
-    if (start === target || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
-      setShown(target);
-      return;
-    }
-    const began = performance.now();
-    let frame = 0;
-    const step = (now: number) => {
-      const progress = Math.min(1, (now - began) / COUNT_UP_MS);
-      const eased = 1 - (1 - progress) ** 3;
-      setShown(Math.round(start + (target - start) * eased));
-      if (progress < 1) frame = requestAnimationFrame(step);
-    };
-    frame = requestAnimationFrame(step);
-    return () => cancelAnimationFrame(frame);
-  }, [target]);
-  return shown;
-}
-
-// --- revenue in four-hour blocks -----------------------------------------------------------------
-
-const CHART_W = 560;
-const CHART_H = 180;
-const AXIS_W = 56;
-const GRID_LINES = 4;
-
-function RevenueChart({ blocks, hours }: { blocks: number[]; hours: number }) {
-  const [active, setActive] = useState<number | null>(null);
-  const peak = Math.max(...blocks, 0);
-  const top = niceTop(peak);
-  const plotW = CHART_W - AXIS_W;
-  const slot = plotW / blocks.length;
-  const barW = Math.min(44, slot * 0.56);
-  const highlight = active ?? (peak > 0 ? blocks.indexOf(peak) : -1);
-  const labels = blocks.map((_, i) => `${String(i * hours).padStart(2, "0")}:00`);
-  return (
-    <section className="panel">
-      <header className="panel__header panel__header--plain">
-        <div>
-          <h2>Today's revenue</h2>
-          <p className="muted">Money received, in {hours}-hour blocks.</p>
-        </div>
-        <span className="legend-chip">
-          <span className="legend-chip__swatch" aria-hidden="true" /> Revenue
-        </span>
-      </header>
-      <svg
-        className="revenue-chart"
-        viewBox={`0 0 ${CHART_W} ${CHART_H + 28}`}
-        role="img"
-        aria-label={`Today's revenue by ${hours}-hour block`}
-        onMouseLeave={() => setActive(null)}
-      >
-        {Array.from({ length: GRID_LINES + 1 }, (_, n) => {
-          const y = CHART_H - (n / GRID_LINES) * (CHART_H - 16);
-          return (
-            <g key={n} className="revenue-chart__grid">
-              <line x1={AXIS_W} x2={CHART_W} y1={y} y2={y} />
-              <text x={AXIS_W - 8} y={y + 4} textAnchor="end">
-                {axisLabel((top / GRID_LINES) * n)}
-              </text>
-            </g>
-          );
-        })}
-        {blocks.map((value, i) => {
-          const height = top === 0 ? 0 : (value / top) * (CHART_H - 16);
-          const x = AXIS_W + slot * i + (slot - barW) / 2;
-          const y = CHART_H - Math.max(height, value > 0 ? 2 : 0);
-          return (
-            <g
-              key={labels[i]}
-              className={i === highlight ? "revenue-chart__bar revenue-chart__bar--active" : "revenue-chart__bar"}
-              onMouseEnter={() => setActive(i)}
-              onFocus={() => setActive(i)}
-              onBlur={() => setActive(null)}
-              tabIndex={0}
-              aria-label={`${labels[i]}: ${formatPesewas(value)}`}
-            >
-              <rect className="revenue-chart__hit" x={AXIS_W + slot * i} y={0} width={slot} height={CHART_H} />
-              <rect className="revenue-chart__fill" x={x} y={y} width={barW} height={CHART_H - y} rx={4} />
-              {active === i && (
-                <text className="revenue-chart__tip" x={x + barW / 2} y={Math.max(12, y - 8)} textAnchor="middle">
-                  {formatPesewas(value)}
-                </text>
-              )}
-              <text className="revenue-chart__label" x={AXIS_W + slot * i + slot / 2} y={CHART_H + 20} textAnchor="middle">
-                {labels[i]}
-              </text>
-            </g>
-          );
-        })}
-      </svg>
-      <table className="visually-hidden">
-        <caption>Today's revenue by block</caption>
-        <tbody>
-          {blocks.map((value, i) => (
-            <tr key={labels[i]}>
-              <th scope="row">{labels[i]}</th>
-              <td>{formatPesewas(value)}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </section>
-  );
-}
-
-/** The smallest of 1, 2, 5 × 10^n whole cedis (in pesewas) at or above `peak`. */
-function niceTop(peak: number): number {
-  if (peak <= 0) return 0;
-  let unit = 100;
-  for (;;) {
-    for (const factor of [1, 2, 5]) if (unit * factor >= peak) return unit * factor;
-    unit *= 10;
-  }
-}
-
-/**
- * Axis ticks in cedis: "0", "0.50", "1.50", "50", "1.5k". Ticks are a quarter
- * of a 1/2/5 × 100^n top, so they are whole pesewas; integer arithmetic only.
- */
-function axisLabel(pesewas: number): string {
-  const whole = Math.floor(pesewas / 100);
-  const rest = pesewas % 100;
-  if (whole >= 1000) return `${Math.floor(whole / 1000)}${whole % 1000 ? `.${Math.floor((whole % 1000) / 100)}` : ""}k`;
-  return rest === 0 ? String(whole) : `${whole}.${String(rest).padStart(2, "0")}`;
-}
-
-// --- today's orders by status -----------------------------------------------------------------------
-
-const DONUT_ORDER: OrderStatus[] = ["received", "in_progress", "ready_for_pickup", "collected", "cancelled"];
-const RADIUS = 52;
-const CIRCUMFERENCE = 2 * Math.PI * RADIUS;
-/** A small surface gap between segments (in circumference units). */
-const GAP = 2;
-
-function Distribution({ counts, total }: { counts: Partial<Record<OrderStatus, number>>; total: number }) {
-  const entries = DONUT_ORDER.filter((status) => counts[status] !== undefined).map((status) => [status, counts[status] ?? 0] as const);
-  const shown = entries.filter(([, count]) => count > 0);
-  const gap = shown.length > 1 ? GAP : 0;
-  const starts = shown.map((_, i) => shown.slice(0, i).reduce((sum, [, count]) => sum + (count / total) * CIRCUMFERENCE, 0));
-  return (
-    <section className="panel">
-      <header className="panel__header panel__header--plain">
-        <div>
-          <h2>Today's orders by status</h2>
-          <p className="muted">Where today's orders are now.</p>
-        </div>
-      </header>
-      <div className="donut">
-        <svg viewBox="0 0 140 140" className="donut__chart" role="img" aria-label={`${total} orders today`}>
-          <circle className="donut__track" cx={70} cy={70} r={RADIUS} />
-          {shown.map(([status, count], i) => (
-            <circle
-              key={status}
-              className={`donut__segment status-stroke--${status}`}
-              cx={70}
-              cy={70}
-              r={RADIUS}
-              strokeDasharray={`${Math.max(0, (count / total) * CIRCUMFERENCE - gap)} ${CIRCUMFERENCE}`}
-              strokeDashoffset={-starts[i]}
-              transform="rotate(-90 70 70)"
-            />
-          ))}
-          <text x={70} y={70} textAnchor="middle" className="donut__total">
-            {total}
-          </text>
-          <text x={70} y={88} textAnchor="middle" className="donut__caption">
-            orders today
-          </text>
-        </svg>
-        <ul className="donut__legend">
-          {entries.map(([status, count]) => (
-            <li key={status}>
-              <span className={`donut__swatch status-bg--${status}`} aria-hidden="true" />
-              <span className="donut__name">{STATUS_LABELS[status]}</span>
-              <span className="donut__count">{count}</span>
-              <span className="donut__share">{total ? `${Math.round((count / total) * 100)}%` : "0%"}</span>
-            </li>
-          ))}
-        </ul>
-      </div>
-    </section>
   );
 }
 
@@ -501,15 +284,5 @@ function ActivityList({
         </li>
       ))}
     </ol>
-  );
-}
-
-function Empty({ title, text }: { title: string; text: string }) {
-  return (
-    <div className="empty">
-      <Inbox size={22} aria-hidden="true" />
-      <strong>{title}</strong>
-      <span className="muted">{text}</span>
-    </div>
   );
 }

@@ -137,3 +137,29 @@ export function getCashReport(dateFrom: string, dateTo: string): Promise<CashRep
   return apiRequest(`/api/v1/reports/cash?${reportQuery(dateFrom, dateTo)}`);
 }
 
+
+/** UI revamp U3: the Reports & Analytics figures for one period (Owner/Admin). */
+export type SummaryGranularity = "hour_block" | "day" | "week" | "month" | "year";
+
+export interface SummaryReport {
+  date_from: string;
+  date_to: string;
+  /** How the money is split: 4-hour blocks for one day, then days, weeks, months or years. */
+  granularity: SummaryGranularity;
+  revenue_pesewas: number;
+  payments: number;
+  /** `key`: "00", "04" … for hour blocks; otherwise the bucket's first day ("YYYY-MM-DD"). */
+  buckets: { key: string; applied_pesewas: number }[];
+  orders: number;
+  status_counts: Record<string, number>;
+  collected: number;
+  methods: { method: string; method_label: string; payments: number; applied_pesewas: number }[];
+  services: { service_id: string | null; name: string | null; kind: "service" | "unpriced" | "other"; lines: number; copies: number }[];
+}
+
+/** Without `dateFrom`: all time, from the first recorded order or payment. */
+export function getSummaryReport(dateFrom: string | null, dateTo: string): Promise<SummaryReport> {
+  const query = new URLSearchParams({ date_to: dateTo });
+  if (dateFrom) query.set("date_from", dateFrom);
+  return apiRequest(`/api/v1/reports/summary?${query.toString()}`);
+}
