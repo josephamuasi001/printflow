@@ -96,7 +96,7 @@ export function AuditPage({ refreshMe }: Props) {
             </div>
           </div>
           <div className="table-wrap">
-            <table className="table table--compact">
+            <table className="table table--compact audit-table">
               <thead>
                 <tr>
                   <th scope="col">When</th><th scope="col">Staff</th><th scope="col">Action</th>

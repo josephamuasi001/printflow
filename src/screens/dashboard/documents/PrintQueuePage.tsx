@@ -116,7 +116,7 @@ export function PrintQueuePage({ currentEmployee, refreshMe, mode }: Props) {
                 return (
                   <tr key={document.id}>
                     <td>
-                      <strong>{item.order_number}</strong>
+                      <strong className="nowrap">{item.order_number}</strong>
                       <span className="muted"> {item.order_status_label}</span>
                     </td>
                     <td>
@@ -125,7 +125,7 @@ export function PrintQueuePage({ currentEmployee, refreshMe, mode }: Props) {
                         {" "}{document.type_label}, {formatBytes(document.size_bytes)}
                         {document.page_count ? `, ${plural(document.page_count, "page")}` : ""}
                       </span>
-                      <span className="muted">Added {formatDateTime(document.uploaded_at)} by {document.uploaded_by?.full_name ?? "Customer (portal)"}</span>
+                      <span className="muted queue-meta">Added {formatDateTime(document.uploaded_at)} by {document.uploaded_by?.full_name ?? "Customer (portal)"}</span>
                       <QueueLine document={document} />
                       {document.preparation_error && (
                         <span className="queue-error"><AlertTriangle aria-hidden="true" size={14} /> {document.preparation_error}</span>

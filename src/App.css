@@ -2583,16 +2583,16 @@ button.stage-bar__button {
 }
 
 /* Order status colours (validated as a set; the legend always names them). */
-.status-stroke--received { stroke: #2563eb; }
-.status-stroke--in_progress { stroke: #f59e0b; }
-.status-stroke--ready_for_pickup { stroke: #16a34a; }
-.status-stroke--collected { stroke: #7c3aed; }
-.status-stroke--cancelled { stroke: #dc2626; }
-.status-bg--received { background: #2563eb; }
-.status-bg--in_progress { background: #f59e0b; }
-.status-bg--ready_for_pickup { background: #16a34a; }
-.status-bg--collected { background: #7c3aed; }
-.status-bg--cancelled { background: #dc2626; }
+.status-received-stroke { stroke: #2563eb; }
+.status-in_progress-stroke { stroke: #f59e0b; }
+.status-ready_for_pickup-stroke { stroke: #16a34a; }
+.status-collected-stroke { stroke: #7c3aed; }
+.status-cancelled-stroke { stroke: #dc2626; }
+.status-received-bg { background: #2563eb; }
+.status-in_progress-bg { background: #f59e0b; }
+.status-ready_for_pickup-bg { background: #16a34a; }
+.status-collected-bg { background: #7c3aed; }
+.status-cancelled-bg { background: #dc2626; }
 
 .donut {
   display: flex;
@@ -2649,6 +2649,15 @@ button.stage-bar__button {
   gap: 10px;
   align-items: center;
 }
+
+.series-1-stroke { stroke: #2563eb; }
+.series-2-stroke { stroke: #16a34a; }
+.series-3-stroke { stroke: #7c3aed; }
+.series-4-stroke { stroke: #64748b; }
+.series-1-bg { background: #2563eb; }
+.series-2-bg { background: #16a34a; }
+.series-3-bg { background: #7c3aed; }
+.series-4-bg { background: #64748b; }
 
 .donut__swatch {
   width: 10px;
@@ -2771,4 +2780,188 @@ button.stage-bar__button {
   to {
     transform: rotate(360deg);
   }
+}
+
+/* --- Reports & Analytics (U3) ---------------------------------------------------- */
+
+.date-chip--select {
+  padding-right: 6px;
+  color: var(--color-text);
+}
+
+.date-chip--select select,
+.date-chip--select input {
+  min-height: 36px;
+  padding: 0 4px;
+  font: inherit;
+  font-weight: 600;
+  color: inherit;
+  background: transparent;
+  border: none;
+  box-shadow: none;
+}
+
+.date-chip--select:focus-within {
+  border-color: var(--color-primary);
+  box-shadow: 0 0 0 3px var(--color-primary-soft);
+}
+
+.date-chip--select select:focus,
+.date-chip--select input:focus {
+  outline: none;
+  box-shadow: none;
+}
+
+.range-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 20px;
+  padding: 12px 16px;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-card);
+}
+
+.range-bar__dates {
+  display: inline-flex;
+  gap: 8px;
+  align-items: center;
+  font-weight: 600;
+}
+
+@media (min-width: 1000px) {
+  .overview-grid--halves {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+}
+
+.tabs--inset {
+  margin: 0;
+  padding: 0 20px;
+}
+
+.panel__body {
+  padding: 20px;
+}
+
+.donut__note {
+  display: block;
+  font-size: 12px;
+  color: var(--color-muted);
+}
+
+.meters {
+  display: grid;
+  gap: 18px;
+  margin: 0;
+  padding: 4px 0 8px;
+  list-style: none;
+}
+
+.meters__head {
+  display: flex;
+  gap: 12px;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+
+.meters__label {
+  font-weight: 600;
+}
+
+.meters__detail {
+  font-size: 13px;
+  color: var(--color-muted);
+  white-space: nowrap;
+}
+
+.meters__bar {
+  display: block;
+  width: 100%;
+  height: 10px;
+}
+
+.meters__track {
+  fill: var(--color-primary-soft);
+}
+
+.meters__fill {
+  fill: #a9c6fb;
+  animation: pf-grow-x 0.7s var(--ease-out) both;
+}
+
+.meters__fill--top {
+  fill: var(--color-primary);
+}
+
+@keyframes pf-grow-x {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+
+/* --- U3 polish for the remaining pages --------------------------------------------- */
+
+/* Row headers (order numbers, dates) read as body text, not as the table head. */
+.table tbody th {
+  font-weight: 600;
+  color: var(--color-text);
+  background: transparent;
+}
+
+/* Panels side by side are the same height. */
+.overview-grid--charts,
+.overview-grid--halves {
+  align-items: stretch;
+}
+
+/* A heading block at the top of a panel needs no extra space above it. */
+.panel > .section-heading:first-child {
+  margin-top: 0;
+}
+
+/* Date filters show the whole date. */
+.field--short input[type="date"] {
+  min-width: 10.5rem;
+  max-width: none;
+}
+
+/* Audit log: one-line dates and names; long ids and details wrap inside their cell. */
+.audit-table td:nth-child(1),
+.audit-table td:nth-child(2),
+.audit-table td:nth-child(4) {
+  white-space: nowrap;
+}
+
+.audit-table td:nth-child(5) {
+  min-width: 14rem;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+  color: var(--color-muted);
+}
+
+.audit-table td:nth-child(6) {
+  min-width: 18rem;
+}
+
+.audit-table code {
+  font-size: 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.nowrap {
+  white-space: nowrap;
+}
+
+/* Print queue: "Added … by …" on its own line under the file details. */
+.queue-meta {
+  display: block;
 }
