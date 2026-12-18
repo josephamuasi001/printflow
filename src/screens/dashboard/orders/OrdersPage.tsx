@@ -14,7 +14,9 @@ import {
   type OrderSummary,
 } from "../../../api/orders";
 import { listServices, type ServiceRecord } from "../../../api/pricing";
+import { Empty } from "../../../components/Charts";
 import { describeError, FormError, type ErrorView } from "../../../components/Form";
+import { PageActions } from "../../../dashboard/PageActions";
 import { copiesLabel, formatDate, formatDateTime, plural } from "../../../utils/format";
 import { formatPesewas } from "../../../utils/money";
 import type { CustomerChoice } from "./CustomerPicker";
@@ -133,6 +135,36 @@ export function OrdersPage({ currentEmployee, refreshMe, request, onOpenCustomer
 
   const reload = useCallback(() => setReloadCount((count) => count + 1), []);
 
+  // The count on each status tab (Figma): the same search and filters, one
+  // small request per tab; only `total` is used.
+  const [counts, setCounts] = useState<Partial<Record<StatusFilter, number>>>({});
+  useEffect(() => {
+    if (!onList) return;
+    const controller = new AbortController();
+    const source = sourceFilter === "any" ? undefined : sourceFilter === "desk" ? "desk" : "portal";
+    const awaitingAcceptance = sourceFilter === "awaiting";
+    const values: StatusFilter[] = ["open", ...(canSeeClosed ? (Object.keys(STATUS_LABELS) as OrderStatus[]) : OPEN_STATUSES), ...(canSeeClosed ? ["all" as const] : [])];
+    Promise.all(
+      values.map((value) =>
+        listOrders(
+          {
+            query: searched,
+            statuses: value === "open" ? OPEN_STATUSES : value === "all" ? [] : [value],
+            urgentOnly,
+            source,
+            awaitingAcceptance,
+            limit: 1,
+          },
+          controller.signal,
+        ).then((result) => [value, result.total] as const),
+      ),
+    ).then(
+      (pairs) => setCounts(Object.fromEntries(pairs)),
+      () => setCounts({}),
+    );
+    return () => controller.abort();
+  }, [onList, searched, urgentOnly, sourceFilter, canSeeClosed, reloadCount]);
+
   // The service catalogue, to price lines (reloaded when a new order or an order page opens).
   const [services, setServices] = useState<ServiceRecord[] | null>(null);
   const [servicesError, setServicesError] = useState<ErrorView | null>(null);
@@ -199,13 +231,13 @@ export function OrdersPage({ currentEmployee, refreshMe, request, onOpenCustomer
     );
   }
 
-  const statusOptions: { value: StatusFilter; label: string }[] = [
-    { value: "open", label: "Open orders" },
-    ...(canSeeClosed ? [{ value: "all" as const, label: "All orders" }] : []),
+  const tabs: { value: StatusFilter; label: string }[] = [
+    { value: "open", label: "Open" },
     ...(canSeeClosed ? (Object.keys(STATUS_LABELS) as OrderStatus[]) : OPEN_STATUSES).map((status) => ({
-      value: status,
+      value: status as StatusFilter,
       label: STATUS_LABELS[status],
     })),
+    ...(canSeeClosed ? [{ value: "all" as const, label: "All" }] : []),
   ];
   const first = page && page.total > 0 ? page.offset + 1 : 0;
   const last = page ? page.offset + page.orders.length : 0;
@@ -214,199 +246,208 @@ export function OrdersPage({ currentEmployee, refreshMe, request, onOpenCustomer
 
   return (
     <>
-      {canSetCode && <OrderNumberCodeSetup explain={explain} />}
-
-      <div className="toolbar">
-        <div className="search-box">
-          <Search aria-hidden="true" size={16} className="search-box__icon" />
-          <label htmlFor="order_search" className="visually-hidden">
-            Search orders
-          </label>
-          <input
-            id="order_search"
-            type="search"
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            placeholder={canViewCustomers ? "Order number, customer name or phone" : "Order number or customer name"}
-            maxLength={LIMITS.searchMax}
-            autoComplete="off"
-            spellCheck={false}
-            autoFocus
-          />
-        </div>
+      <PageActions>
+        <button type="button" className="button button--secondary" onClick={reload}>
+          <RefreshCw aria-hidden="true" size={16} />
+          Refresh
+        </button>
         {canCreate && (
-          <button type="button" className="button button--icon" onClick={() => setView({ kind: "create", customer: null })}>
+          <button type="button" className="button" onClick={() => setView({ kind: "create", customer: null })}>
             <ClipboardPlus aria-hidden="true" size={16} />
             New order
           </button>
         )}
-        <button type="button" className="button button--secondary button--icon" onClick={reload}>
-          <RefreshCw aria-hidden="true" size={16} />
-          Refresh
-        </button>
-      </div>
+      </PageActions>
 
-      <div className="toolbar filters">
-        <label className="filters__item" htmlFor="order_status_filter">
-          Show
-          <select
-            id="order_status_filter"
-            value={statusFilter}
-            onChange={(event) => {
-              setStatusFilter(event.target.value as StatusFilter);
-              setOffset(0);
-            }}
-          >
-            {statusOptions.map((option) => (
-              <option key={option.value} value={option.value}>
-                {option.label}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="filters__item" htmlFor="order_source_filter">
-          From
-          <select
-            id="order_source_filter"
-            value={sourceFilter}
-            onChange={(event) => {
-              setSourceFilter(event.target.value as SourceFilter);
-              setOffset(0);
-            }}
-          >
-            {SOURCE_OPTIONS.map((option) => (
-              <option key={option.value} value={option.value}>
-                {option.label}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="filters__item" htmlFor="order_sort">
-          Sort
-          <select
-            id="order_sort"
-            value={sort}
-            onChange={(event) => {
-              setSort(event.target.value as "newest" | "due");
-              setOffset(0);
-            }}
-          >
-            <option value="newest">Newest first</option>
-            <option value="due">Urgent, then collection date</option>
-          </select>
-        </label>
-        <label className="checkbox">
-          <input
-            id="order_urgent_only"
-            type="checkbox"
-            checked={urgentOnly}
-            onChange={(event) => {
-              setUrgentOnly(event.target.checked);
-              setOffset(0);
-            }}
+      {canSetCode && <OrderNumberCodeSetup explain={explain} />}
+
+      <section className="panel panel--flush">
+        <div className="panel-search">
+          <div className="search-box">
+            <Search aria-hidden="true" size={16} className="search-box__icon" />
+            <label htmlFor="order_search" className="visually-hidden">
+              Search orders
+            </label>
+            <input
+              id="order_search"
+              type="search"
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              placeholder={canViewCustomers ? "Search by order number, customer or phone…" : "Search by order number or customer…"}
+              maxLength={LIMITS.searchMax}
+              autoComplete="off"
+              spellCheck={false}
+              autoFocus
+            />
+          </div>
+        </div>
+
+        <div className="tabs" role="tablist" aria-label="Order status">
+          {tabs.map((tab) => (
+            <button
+              key={tab.value}
+              type="button"
+              role="tab"
+              aria-selected={statusFilter === tab.value}
+              className={statusFilter === tab.value ? "tabs__tab tabs__tab--active" : "tabs__tab"}
+              onClick={() => {
+                setStatusFilter(tab.value);
+                setOffset(0);
+              }}
+            >
+              {tab.label}
+              {counts[tab.value] !== undefined && <span className="tab-count">{counts[tab.value]}</span>}
+            </button>
+          ))}
+        </div>
+
+        <div className="panel-filters filters">
+          <label className="filters__item" htmlFor="order_source_filter">
+            From
+            <select
+              id="order_source_filter"
+              value={sourceFilter}
+              onChange={(event) => {
+                setSourceFilter(event.target.value as SourceFilter);
+                setOffset(0);
+              }}
+            >
+              {SOURCE_OPTIONS.map((option) => (
+                <option key={option.value} value={option.value}>
+                  {option.label}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="filters__item" htmlFor="order_sort">
+            Sort
+            <select
+              id="order_sort"
+              value={sort}
+              onChange={(event) => {
+                setSort(event.target.value as "newest" | "due");
+                setOffset(0);
+              }}
+            >
+              <option value="newest">Newest first</option>
+              <option value="due">Urgent, then collection date</option>
+            </select>
+          </label>
+          <label className="checkbox">
+            <input
+              id="order_urgent_only"
+              type="checkbox"
+              checked={urgentOnly}
+              onChange={(event) => {
+                setUrgentOnly(event.target.checked);
+                setOffset(0);
+              }}
+            />
+            Urgent only
+          </label>
+        </div>
+
+        {loadError && (
+          <div className="panel__body">
+            <FormError error={loadError} />
+          </div>
+        )}
+        {page === null && !loadError && (
+          <p className="muted panel__body" role="status">
+            Loading orders…
+          </p>
+        )}
+        {page !== null && page.total === 0 && (
+          <Empty
+            title={filtered ? "No orders found" : "No open orders"}
+            text={filtered ? "Try a different search or change the selected filter." : canCreate ? "Use New order to register one." : "New orders will appear here."}
           />
-          Urgent only
-        </label>
-      </div>
+        )}
 
-      <FormError error={loadError} />
-      {page === null && !loadError && (
-        <p className="muted" role="status">
-          Loading orders…
-        </p>
-      )}
-      {page !== null && page.total === 0 && (
-        <p className="muted" role="status">
-          {filtered ? "No orders match these filters." : "No open orders."}
-          {canCreate && !filtered && " Use New order to register one."}
-        </p>
-      )}
-
-      {page !== null && page.total > 0 && (
-        <>
-          <div className="table-wrap">
-            <table className="table">
-              <thead>
-                <tr>
-                  <th scope="col">Order number</th>
-                  <th scope="col">Customer</th>
-                  <th scope="col">Status</th>
-                  <th scope="col">Collection</th>
-                  <th scope="col">Work</th>
-                  {canSeePrices && (
-                    <th scope="col" className="table__amount">
-                      Total
-                    </th>
-                  )}
-                  <th scope="col">Received</th>
-                  <th scope="col">
-                    <span className="visually-hidden">Actions</span>
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {page.orders.map((order) => (
-                  <tr key={order.id}>
-                    <td className="order-number">{order.order_number}</td>
-                    <td>{customerLabel(order)}</td>
-                    <td>
-                      <OrderBadges
-                        status={order.status}
-                        label={order.status_label}
-                        isUrgent={order.is_urgent}
-                        dueDate={order.due_date}
-                        source={order.source}
-                        awaitingAcceptance={order.awaiting_acceptance}
-                      />
-                    </td>
-                    <td>{formatDate(order.due_date)}</td>
-                    <td>
-                      {plural(order.line_count, "line")}, {copiesLabel(order.total_copies)}
-                    </td>
+        {page !== null && page.total > 0 && (
+          <>
+            <div className="table-wrap">
+              <table className="table">
+                <thead>
+                  <tr>
+                    <th scope="col">Order ID</th>
+                    <th scope="col">Customer</th>
+                    <th scope="col">Work</th>
+                    <th scope="col">Submitted</th>
+                    <th scope="col">Collection</th>
                     {canSeePrices && (
-                      <td className="table__amount">
-                        {order.total_pesewas != null ? formatPesewas(order.total_pesewas) : <span className="muted">Not priced</span>}
-                      </td>
+                      <th scope="col" className="table__amount">
+                        Amount
+                      </th>
                     )}
-                    <td>{formatDateTime(order.created_at)}</td>
-                    <td className="table__actions">
-                      <button type="button" className="button button--secondary button--small" onClick={() => setView({ kind: "detail", id: order.id })}>
-                        Open
-                      </button>
-                    </td>
+                    <th scope="col">Status</th>
+                    <th scope="col" className="table__actions">
+                      Actions
+                    </th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-
-          <div className="pager">
-            <p className="muted" role="status">
-              {pending ? "Searching…" : `Showing ${first}-${last} of ${page.total}`}
-            </p>
-            <div className="button-row">
-              <button
-                type="button"
-                className="button button--secondary button--small button--icon"
-                disabled={page.offset === 0}
-                onClick={() => setOffset(Math.max(0, page.offset - PAGE_SIZE))}
-              >
-                <ChevronLeft aria-hidden="true" size={16} />
-                Previous
-              </button>
-              <button
-                type="button"
-                className="button button--secondary button--small button--icon"
-                disabled={last >= page.total}
-                onClick={() => setOffset(page.offset + PAGE_SIZE)}
-              >
-                Next
-                <ChevronRight aria-hidden="true" size={16} />
-              </button>
+                </thead>
+                <tbody>
+                  {page.orders.map((order) => (
+                    <tr key={order.id}>
+                      <td className="order-number">{order.order_number}</td>
+                      <td className="table__strong">{customerLabel(order)}</td>
+                      <td className="muted">
+                        {plural(order.line_count, "line")}, {copiesLabel(order.total_copies)}
+                      </td>
+                      <td className="muted">{formatDateTime(order.created_at)}</td>
+                      <td className="muted">{formatDate(order.due_date)}</td>
+                      {canSeePrices && (
+                        <td className="table__amount table__strong">
+                          {order.total_pesewas != null ? formatPesewas(order.total_pesewas) : <span className="muted">Not priced</span>}
+                        </td>
+                      )}
+                      <td>
+                        <OrderBadges
+                          status={order.status}
+                          label={order.status_label}
+                          isUrgent={order.is_urgent}
+                          dueDate={order.due_date}
+                          source={order.source}
+                          awaitingAcceptance={order.awaiting_acceptance}
+                        />
+                      </td>
+                      <td className="table__actions">
+                        <button type="button" className="button button--ghost button--small" onClick={() => setView({ kind: "detail", id: order.id })}>
+                          View
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             </div>
-          </div>
-        </>
-      )}
+
+            <div className="panel-pagination">
+              <span role="status">{pending ? "Searching…" : `Showing ${first}–${last} of ${page.total}`}</span>
+              <div className="button-row">
+                <button
+                  type="button"
+                  className="button button--secondary button--small button--icon"
+                  disabled={page.offset === 0}
+                  onClick={() => setOffset(Math.max(0, page.offset - PAGE_SIZE))}
+                >
+                  <ChevronLeft aria-hidden="true" size={16} />
+                  Previous
+                </button>
+                <button
+                  type="button"
+                  className="button button--secondary button--small button--icon"
+                  disabled={last >= page.total}
+                  onClick={() => setOffset(page.offset + PAGE_SIZE)}
+                >
+                  Next
+                  <ChevronRight aria-hidden="true" size={16} />
+                </button>
+              </div>
+            </div>
+          </>
+        )}
+      </section>
     </>
   );
 }

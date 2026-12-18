@@ -147,7 +147,7 @@ export function OrderDetail({ orderId, message: initialMessage = null, canAddCus
   const back = (
     <button type="button" className="button button--secondary button--icon back-button" onClick={onBack}>
       <ArrowLeft aria-hidden="true" size={16} />
-      All orders
+      Back to orders
     </button>
   );
 
@@ -223,63 +223,84 @@ export function OrderDetail({ orderId, message: initialMessage = null, canAddCus
       )}
 
       <section className="panel">
-        <h2 className="order-number">{order.order_number}</h2>
-        <OrderBadges
-          status={order.status}
-          label={order.status_label}
-          isUrgent={order.is_urgent}
-          dueDate={order.due_date}
-          source={order.source}
-          awaitingAcceptance={awaitingAcceptance(order)}
-        />
+        <header className="panel__header panel__header--plain">
+          <div>
+            <h2>Order summary</h2>
+            <p className="muted">
+              <span className="order-number">{order.order_number}</span> · submitted {formatDateTime(order.created_at)}
+            </p>
+          </div>
+          <OrderBadges
+            status={order.status}
+            label={order.status_label}
+            isUrgent={order.is_urgent}
+            dueDate={order.due_date}
+            source={order.source}
+            awaitingAcceptance={awaitingAcceptance(order)}
+          />
+        </header>
         {message && <Notice>{message}</Notice>}
         <FormError error={conflict} />
-        <dl className="details">
-          <dt>Customer</dt>
-          <dd>
-            <CustomerSummary order={order} onOpenCustomer={onOpenCustomer} />
-          </dd>
-          <dt>Collection date</dt>
-          <dd>{order.due_date ? formatDate(order.due_date) : "Not set"}</dd>
-          <dt>Work</dt>
-          <dd>
-            {plural(activeLines.length, "line")},{" "}
-            {copiesLabel(activeLines.reduce((sum, line) => sum + line.copies, 0))}
-          </dd>
+        <dl className="facts">
+          <div>
+            <dt>Customer</dt>
+            <dd>
+              <CustomerSummary order={order} onOpenCustomer={onOpenCustomer} />
+            </dd>
+          </div>
+          <div>
+            <dt>Collection date</dt>
+            <dd>{order.due_date ? formatDate(order.due_date) : "Not set"}</dd>
+          </div>
+          <div>
+            <dt>Work</dt>
+            <dd>
+              {plural(activeLines.length, "line")},{" "}
+              {copiesLabel(activeLines.reduce((sum, line) => sum + line.copies, 0))}
+            </dd>
+          </div>
           {order.pricing && (
-            <>
+            <div>
               <dt>Total</dt>
               <dd>
-                {order.pricing.total_pesewas !== null ? <strong>{formatPesewas(order.pricing.total_pesewas)}</strong> : <span className="muted">Not priced yet</span>}
+                {order.pricing.total_pesewas !== null ? (
+                  <span className="facts__strong">{formatPesewas(order.pricing.total_pesewas)}</span>
+                ) : (
+                  <span className="muted">Not priced yet</span>
+                )}
               </dd>
-            </>
+            </div>
           )}
-          {order.customer_notes && (
-            <>
-              <dt>Customer notes</dt>
-              <dd className="preserve-lines">{order.customer_notes}</dd>
-            </>
-          )}
-          <dt>Received</dt>
-          <dd>
-            {formatDateTime(order.created_at)}
-            {order.created_by ? ` by ${order.created_by.full_name}` : " from the customer's phone"}
-          </dd>
-          <dt>Status since</dt>
-          <dd>{formatDateTime(order.status_changed_at)}</dd>
+          <div>
+            <dt>Received</dt>
+            <dd>
+              {formatDateTime(order.created_at)}
+              {order.created_by ? ` by ${order.created_by.full_name}` : " from the customer's phone"}
+            </dd>
+          </div>
+          <div>
+            <dt>Status since</dt>
+            <dd>{formatDateTime(order.status_changed_at)}</dd>
+          </div>
           {order.collected_at && (
-            <>
+            <div>
               <dt>Collected</dt>
               <dd>{formatDateTime(order.collected_at)}</dd>
-            </>
+            </div>
           )}
           {order.cancelled_at && (
-            <>
+            <div className="facts__wide">
               <dt>Cancelled</dt>
               <dd>
                 {formatDateTime(order.cancelled_at)}. Reason: {order.cancel_reason}
               </dd>
-            </>
+            </div>
+          )}
+          {order.customer_notes && (
+            <div className="facts__wide">
+              <dt>Customer notes</dt>
+              <dd className="preserve-lines facts__note">{order.customer_notes}</dd>
+            </div>
           )}
         </dl>
         {!order.allowed.edit && order.status !== "collected" && order.status !== "cancelled" && (
