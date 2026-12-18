@@ -2965,3 +2965,609 @@ button.stage-bar__button {
 .queue-meta {
   display: block;
 }
+
+/* === U4: the Figma pass ==========================================================
+   Overrides earlier rules so every page follows the Figma Make design: 44 px
+   controls, headings with their actions on the right, the top bar's search,
+   bell and user menu, label-over-value facts, list + detail work areas. */
+
+.button,
+.search-box input,
+.field input,
+.field select,
+.field textarea,
+.toolbar select,
+.toolbar input:not([type="checkbox"]):not([type="radio"]) {
+  min-height: 44px;
+}
+
+.button--small {
+  min-height: 36px;
+}
+
+/* Page heading: title block left, the page's actions right (Figma Heading). */
+.page-heading {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  align-items: flex-end;
+  justify-content: space-between;
+  margin-bottom: 22px;
+}
+
+.page-heading__text {
+  min-width: 0;
+}
+
+.page-heading__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+}
+
+.page-heading__actions:empty {
+  display: none;
+}
+
+.page-heading__actions .button {
+  margin-top: 0;
+}
+
+.page-heading__title {
+  font-size: 34px;
+  letter-spacing: -0.045em;
+}
+
+.date-chip {
+  min-height: 44px;
+}
+
+/* --- top bar: search, bell, user menu ------------------------------------------------- */
+
+.topbar__tools {
+  display: flex;
+  flex: 1;
+  gap: 12px;
+  align-items: center;
+  justify-content: flex-end;
+  min-width: 0;
+}
+
+.topbar-search {
+  position: relative;
+  flex: 0 1 270px;
+  min-width: 120px;
+}
+
+.topbar-search__box {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 12px;
+  color: var(--color-muted);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.topbar-search__box:focus-within {
+  border-color: var(--color-primary);
+  box-shadow: 0 0 0 3px var(--color-primary-soft);
+}
+
+.topbar-search__box input {
+  flex: 1;
+  min-width: 0;
+  min-height: 40px;
+  padding: 0;
+  font: inherit;
+  color: var(--color-text);
+  background: transparent;
+  border: none;
+  outline: none;
+  box-shadow: none;
+}
+
+.topbar-menu {
+  position: relative;
+}
+
+.topbar-menu--user {
+  padding-left: 12px;
+  border-left: 1px solid var(--color-border);
+}
+
+.icon-button {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  color: var(--color-muted);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  cursor: pointer;
+  transition: background-color 0.15s ease;
+}
+
+.icon-button:hover {
+  background: var(--color-row-hover);
+}
+
+.icon-button:focus-visible,
+.topbar__user:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}
+
+.icon-button__dot {
+  position: absolute;
+  top: 9px;
+  right: 9px;
+  width: 8px;
+  height: 8px;
+  background: var(--color-primary);
+  border-radius: 50%;
+  box-shadow: 0 0 0 2px var(--color-surface);
+  animation: pf-pop 0.3s var(--ease-out) both;
+}
+
+button.topbar__user {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 6px;
+  font: inherit;
+  text-align: left;
+  color: inherit;
+  background: none;
+  border: none;
+  border-radius: var(--radius);
+  cursor: pointer;
+}
+
+button.topbar__user:hover {
+  background: var(--color-row-hover);
+}
+
+.topbar__chevron {
+  color: var(--color-muted);
+}
+
+.popover {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: 30;
+  width: min(320px, 85vw);
+  padding: 8px;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-pop);
+  animation: pf-pop 0.18s var(--ease-out) both;
+}
+
+.popover--user {
+  width: 200px;
+}
+
+.popover__title {
+  margin: 6px 8px 8px;
+  font-weight: 700;
+}
+
+.popover__empty {
+  margin: 0;
+  padding: 12px;
+  color: var(--color-muted);
+}
+
+.popover__item {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  width: 100%;
+  min-height: 44px;
+  padding: 10px 8px;
+  font: inherit;
+  text-align: left;
+  color: inherit;
+  background: none;
+  border: none;
+  border-radius: var(--radius);
+  cursor: pointer;
+}
+
+.popover__item svg {
+  flex: none;
+  margin-top: 2px;
+  color: var(--color-primary-ink);
+}
+
+.popover__item:hover,
+.popover__item:focus-visible {
+  background: var(--color-primary-soft);
+  outline: none;
+}
+
+.popover__text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.popover__detail {
+  font-size: 13px;
+  color: var(--color-muted);
+}
+
+/* --- sidebar footer status (Figma "Shop workspace") ---------------------------------------- */
+
+.sidebar__status {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin: 0 8px 14px;
+  font-size: 13px;
+  color: var(--color-sidebar-text);
+}
+
+.sidebar__status-dot {
+  width: 8px;
+  height: 8px;
+  background: #4ade80;
+  border-radius: 50%;
+}
+
+/* --- facts: muted label, bold value (Figma Facts) --------------------------------------------- */
+
+.details {
+  gap: 10px 28px;
+}
+
+.details dt {
+  font-weight: 500;
+}
+
+.details dd {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+/* --- order numbers: bold royal blue, as Figma's order IDs ------------------------------------ */
+
+.order-number,
+.table .order-number {
+  font-family: inherit;
+  font-weight: 700;
+  letter-spacing: 0;
+  color: var(--color-primary-ink);
+}
+
+/* --- empty states: blue icon square, centred (Figma Empty) ------------------------------------ */
+
+.empty {
+  gap: 8px;
+  padding: 44px 20px;
+}
+
+.empty > svg {
+  box-sizing: content-box;
+  padding: 11px;
+  color: var(--color-primary-ink);
+  background: var(--color-primary-soft);
+  border-radius: var(--radius-lg);
+}
+
+/* --- panel sections: search row, tabs with counts, table, pagination ------------------------- */
+
+.panel-search {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+  padding: 20px;
+}
+
+.panel-search .search-box {
+  max-width: 512px;
+}
+
+.panel-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+  align-items: center;
+  padding: 0 20px 16px;
+}
+
+.panel-filters label {
+  display: inline-flex;
+  gap: 8px;
+  align-items: center;
+  color: var(--color-muted);
+}
+
+.tab-count {
+  margin-left: 8px;
+  padding: 2px 8px;
+  font-size: 12px;
+  color: var(--color-neutral-ink);
+  background: var(--color-neutral-bg);
+  border-radius: 999px;
+}
+
+.tabs__tab--active .tab-count {
+  color: var(--color-primary-ink);
+  background: #dbeafe;
+}
+
+.panel--flush > .tabs {
+  margin: 0;
+  padding: 0 20px;
+}
+
+.panel--flush > .table-wrap,
+.panel--flush > .panel-body > .table-wrap {
+  border: none;
+  border-top: 1px solid var(--color-border);
+  border-radius: 0;
+  box-shadow: none;
+}
+
+.panel--flush > .tabs + .table-wrap {
+  border-top: none;
+}
+
+.panel-pagination {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 20px;
+  color: var(--color-muted);
+  border-top: 1px solid var(--color-border);
+}
+
+.panel-pagination .button {
+  margin-top: 0;
+}
+
+/* --- list + detail work areas (Figma Printing and Payments) ---------------------------------- */
+
+.workspace {
+  display: grid;
+  gap: 16px;
+  align-items: start;
+}
+
+@media (min-width: 1100px) {
+  .workspace {
+    grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.75fr);
+  }
+}
+
+.queue {
+  display: grid;
+  gap: 4px;
+  max-height: 620px;
+  margin: 0;
+  padding: 0 12px 12px;
+  overflow: auto;
+  list-style: none;
+}
+
+.queue__item {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  width: 100%;
+  min-height: 56px;
+  padding: 10px 12px;
+  font: inherit;
+  text-align: left;
+  color: inherit;
+  background: none;
+  border: 1px solid transparent;
+  border-radius: var(--radius);
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.queue__item:hover {
+  background: var(--color-row-hover);
+}
+
+.queue__item[aria-pressed="true"] {
+  background: var(--color-primary-soft);
+  border-color: #bfdbfe;
+}
+
+.queue__item:focus-visible {
+  outline: 2px solid var(--color-primary);
+}
+
+.queue__icon {
+  flex: none;
+  color: var(--color-muted);
+}
+
+.queue__text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.queue__title {
+  overflow: hidden;
+  font-weight: 700;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.queue__detail {
+  overflow: hidden;
+  font-size: 13px;
+  color: var(--color-muted);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.queue__amount {
+  flex: none;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.avatar-cell {
+  display: inline-flex;
+  gap: 10px;
+  align-items: center;
+  font-weight: 600;
+}
+
+.avatar--grey {
+  color: var(--color-neutral-ink);
+  background: var(--color-neutral-bg);
+}
+
+.panel-search--tight {
+  padding: 0 12px 12px;
+}
+
+.panel-search--tight .search-box {
+  max-width: none;
+}
+
+.workspace__detail {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+}
+
+.workspace__detail > .panel,
+.workspace__detail > div > .panel {
+  margin-bottom: 0;
+}
+
+/* Figma Facts: label above a bold value, two columns. */
+.facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 16px 24px;
+  margin: 0;
+}
+
+.facts > div {
+  min-width: 0;
+}
+
+.facts dt {
+  margin-bottom: 4px;
+  color: var(--color-muted);
+}
+
+.facts dd {
+  margin: 0;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.facts__strong {
+  font-size: 18px;
+  color: var(--color-primary-ink);
+}
+
+.table__strong {
+  font-weight: 600;
+}
+
+.facts__wide {
+  grid-column: 1 / -1;
+}
+
+.panel__footer {
+  display: grid;
+  gap: 10px;
+  margin: 18px -20px -20px;
+  padding: 16px 20px;
+  border-top: 1px solid var(--color-border);
+}
+
+.panel__footer .button {
+  margin-top: 0;
+}
+
+.panel__footer p {
+  margin: 0;
+}
+
+.print-history--open {
+  display: grid;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.print-history--open > li {
+  padding: 12px;
+  background: var(--color-row-hover);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+}
+
+.panel__header-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: center;
+}
+
+.panel__header-tools .search-box {
+  flex: 0 1 300px;
+}
+
+/* Free text (customer notes) inside facts reads as text, not as a value. */
+.facts__note {
+  font-weight: 400;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--color-neutral-bg);
+}
+
+/* Customers directory: "Show archived" and the search share one row. */
+@media (min-width: 900px) {
+  .panel__header-tools {
+    flex-wrap: nowrap;
+  }
+
+  .panel__header-tools .search-box {
+    flex: 0 0 300px;
+  }
+}
+
+/* Text and date filters match the filter selects (Audit log). */
+.filters input:not([type="checkbox"]):not([type="radio"]) {
+  min-height: 36px;
+  padding: 6px 10px;
+  font: inherit;
+  color: var(--color-text);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+}
+
+.filters input:not([type="checkbox"]):not([type="radio"]):focus {
+  outline: none;
+  border-color: var(--color-primary);
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.18);
+}
