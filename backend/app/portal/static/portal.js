@@ -29,6 +29,19 @@
     ["start", "draft", "closed"].forEach(function (id) {
       P.byId(id).hidden = id !== section;
     });
+    journey(section === "start" ? 0 : section === "draft" ? 1 : -1);
+  }
+
+  /* The three steps at the top: details, files, price and send. Only marks
+     where the customer is; it never decides anything. */
+  function journey(current) {
+    var list = P.byId("journey");
+    list.hidden = current < 0;
+    Array.prototype.forEach.call(list.children, function (step, index) {
+      step.className = "journey-step" + (index < current ? " journey-done" : index === current ? " journey-current" : "");
+      if (index === current) step.setAttribute("aria-current", "step");
+      else step.removeAttribute("aria-current");
+    });
   }
 
   function closed(text) {
@@ -284,6 +297,7 @@
     else if (!quote.complete) hint = "Remove the files that cannot be priced, or ask at the counter.";
     P.byId("send-hint").textContent = hint;
     P.byId("send").disabled = sending || Boolean(hint);
+    journey(hint ? 1 : 2);
   }
 
   function hidePriceChanged() {

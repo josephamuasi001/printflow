@@ -2,7 +2,8 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#142d4e">
   <meta name="referrer" content="no-referrer">
   <title>Faya Consult – Your order</title>
   <link rel="stylesheet" href="/static/portal.css">
@@ -10,14 +11,24 @@
   <script src="/static/track.js" defer></script>
 </head>
 <body>
-  <header class="top"><h1>Faya Consult</h1><p>Your print order</p></header>
+  <div class="backdrop" aria-hidden="true"><span class="orb orb-1"></span><span class="orb orb-2"></span><span class="orb orb-3"></span></div>
+
+  <header class="top glass">
+    <span class="brand-mark" aria-hidden="true">
+      <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9V3h12v6"/><rect x="3" y="9" width="18" height="8" rx="2"/><path d="M7 14h10v7H7z"/></svg>
+    </span>
+    <div>
+      <h1>Faya Consult</h1>
+      <p>Your print order</p>
+    </div>
+  </header>
   <main>
     <p id="message" class="message" role="alert" hidden></p>
     <section id="request" hidden>
       <p id="sent-note" class="message ok" hidden>Thank you, your order was sent to the shop.</p>
 
       <!-- Portal orders: the price, how to pay, and payment confirmation. -->
-      <div id="pay" class="pay-card" hidden>
+      <div id="pay" class="pay-card card glass" hidden>
         <div id="pay-due" hidden>
           <p class="amount-label">Your printing costs</p>
           <p id="amount" class="amount"></p>
@@ -53,8 +64,9 @@
         </div>
       </div>
 
+      <div class="card glass">
       <h2>Your order</h2>
-      <p class="ref">Request <strong id="reference"></strong></p>
+      <p class="ref"><span class="chip">Request <strong id="reference"></strong></span></p>
       <!-- Received → Accepted → Printing → Paid → Ready for pickup (orders only). -->
       <ol id="steps" class="steps" aria-label="Order progress" hidden></ol>
       <p class="status" id="status"></p>
@@ -67,7 +79,10 @@
       <p id="shop-message" class="shop-message" hidden></p>
       <p class="hint">Keep this page's address (bookmark it) to check again. It updates by itself.</p>
       <button id="refresh" type="button" class="secondary">Check now</button>
+      </div>
     </section>
   </main>
+
+  <footer class="foot">Faya Consult · works on the shop's Wi-Fi only</footer>
 </body>
 </html>
