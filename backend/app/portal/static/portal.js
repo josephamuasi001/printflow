@@ -23,7 +23,12 @@
     pages_unknown: "The pages of this file could not be counted. Remove it and ask at the counter.",
   };
   var DEFAULT_UNPRICED = "Prices are not available right now. Please ask at the counter.";
-  var TYPE_REFUSED = "Only PDF files and photos (JPEG or PNG) can be sent here. Ask at the counter for other files.";
+  var TYPE_REFUSED =
+    "This kind of file cannot be sent here. Send PDF, photos (JPG, PNG), Word, Excel, PowerPoint, RTF or text files, or ask at the counter.";
+  // Word, Excel, PowerPoint, RTF and text files: the shop counts the pages
+  // after checking the file, then prices it (the order waits until then).
+  var COUNTER = "priced_by_shop";
+  var COUNTER_TEXT = "Price confirmed by the shop after checking your file.";
 
   function show(section) {
     ["start", "draft", "closed"].forEach(function (id) {
@@ -87,8 +92,9 @@
     item.querySelector(".copies").value = String(file.copies);
     item.querySelector(".laminate").checked = Boolean(file.laminate);
     item.querySelector(".note").value = file.note || "";
-    // One page prints on one side whichever is chosen.
-    item.querySelector(".sides-field").hidden = !(file.page_count > 1);
+    // One page prints on one side whichever is chosen. Pages of Office
+    // files are not known yet, so both choices stay open.
+    item.querySelector(".sides-field").hidden = !(file.page_count > 1 || file.unpriced_reason === COUNTER);
   }
 
   function showPrice(item, file) {
@@ -100,6 +106,9 @@
     } else if (file.price) {
       line.textContent = "Price: " + file.price;
       line.className = "file-price";
+    } else if (file.unpriced_reason === COUNTER) {
+      line.textContent = COUNTER_TEXT;
+      line.className = "file-price counter";
     } else {
       line.textContent = UNPRICED[file.unpriced_reason] || DEFAULT_UNPRICED;
       line.className = "file-price unpriced";
@@ -236,6 +245,18 @@
         schedule(file.id, TYPING_DELAY_MS);
       });
     });
+    // "−" and "+" change the copies box and save it like typing would.
+    [[".step-down", -1], [".step-up", 1]].forEach(function (pair) {
+      item.querySelector(pair[0]).addEventListener("click", function () {
+        var box = item.querySelector(".copies");
+        var now = parseInt(box.value, 10);
+        if (!(now >= 1)) now = 1;
+        var next = Math.min(options.max_copies, Math.max(1, now + pair[1]));
+        if (next === now && String(now) === box.value) return;
+        box.value = String(next);
+        box.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+    });
     item.querySelector(".remove").addEventListener("click", function (event) {
       removeFile(file.id, event.target);
     });
@@ -286,9 +307,15 @@
     var total;
     if (!draft.files.length) total = "Add a file to see the price.";
     else if (busy) total = "Updating the price…";
-    else if (quote.complete) total = "Total: " + quote.total;
-    else total = quote.total + " so far. " + quote.unpriced_files + " file(s) cannot be ordered here.";
+    else if (!quote.complete) total = quote.total + " so far. " + quote.unpriced_files + " file(s) cannot be ordered here.";
+    else if (!quote.counter_files) total = "Total: " + quote.total;
+    else if (!quote.priced_files) total = "The shop confirms your price after checking your files.";
+    else total = "Total so far: " + quote.total + ", plus " + quote.counter_files +
+      (quote.counter_files === 1 ? " file" : " files") + " priced by the shop.";
     P.byId("total").textContent = total;
+    var bar = quote.total;
+    if (quote.counter_files) bar = quote.priced_files ? quote.total + " +" : "By the shop";
+    P.byId("bar-total").textContent = !draft.files.length ? "—" : busy ? "…" : bar;
 
     var hint = "";
     if (!draft.files.length) hint = "Add at least one file.";
@@ -390,7 +417,8 @@
 
   function setUp() {
     P.byId("limits").textContent =
-      "PDF files and photos (JPG, PNG), printed on " + (options.paper || "A4") + " paper. Up to " +
+      "PDF, photos (JPG, PNG), Word, Excel, PowerPoint, RTF or text files, printed on " + (options.paper || "A4") +
+      " paper. Word, Excel, PowerPoint, RTF and text files are priced by the shop after checking them. Up to " +
       options.max_files + " files, " + options.max_file_mb + " MB each, " + options.max_request_mb + " MB in total.";
     P.byId("file-input").accept = options.accepted_extensions.join(",");
   }
