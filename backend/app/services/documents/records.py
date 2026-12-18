@@ -17,13 +17,20 @@ Rules (Phase 7 M1):
 - Everything that changes something is audited in the same transaction.
   The audit log records ids, the detected type, size and fingerprint,
   never the file's name (it may contain a customer's name).
+- Office and RTF files (Portal P3): staff open a working copy in Word,
+  Excel or PowerPoint (the original is never changed), save it as PDF and
+  attach that PDF. It becomes the file's print-ready PDF, once; its pages
+  are counted and a portal file's line is priced from the customer's
+  saved choices. Printing still goes through PrintFlow.
 """
 
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import json
 import logging
+import os
 import uuid
 from collections.abc import Collection
 from dataclasses import dataclass
@@ -43,7 +50,8 @@ from backend.app.models.document import Document
 from backend.app.models.employee import Employee
 from backend.app.models.order import Order
 from backend.app.models.order_line import OrderLine
-from backend.app.services import audit
+from backend.app.models.portal import PortalSubmissionItem
+from backend.app.services import audit, order_pricing
 from backend.app.services import orders as order_service
 from backend.app.services import print_settings
 from backend.app.services.documents import storage
@@ -569,3 +577,228 @@ def retry_preparation(database: Database, actor: AuthContext, document_id: uuid.
         )
         session.flush()
         return _views(session, [document])[0]
+
+
+# --- Portal P3: Office files prepared by staff --------------------------------------------------
+
+# Files staff prepare by hand (no converter): Word, Excel, PowerPoint, RTF.
+EDITABLE_TYPES = frozenset(t for t, status in STATUS_FOR_TYPE.items() if status == doc.NEEDS_PREPARATION)
+WORKING_EXTENSIONS = {
+    doc.DOC: "doc",
+    doc.DOCX: "docx",
+    doc.XLS: "xls",
+    doc.XLSX: "xlsx",
+    doc.PPT: "ppt",
+    doc.PPTX: "pptx",
+    doc.RTF: "rtf",
+}
+AUTO_PRICE_REASON = "Priced from the customer's choices after the file was prepared."
+
+# What happened to the line when a prepared PDF was attached.
+PRICED = "priced"
+ALREADY_PRICED = "already_priced"
+NO_CHOICES = "no_choices"
+NOT_PERMITTED = "not_permitted"
+NOT_PRICED = "not_priced"
+
+
+@dataclass(frozen=True)
+class WorkingCopy:
+    document_id: uuid.UUID
+    file_name: str
+    made: bool  # False: the copy made earlier (with any edits) is kept
+
+
+def _editable(session: Session, document: Document, permissions: Collection[Permission]) -> Order:
+    """A document staff may prepare by hand now; returns its (open) order."""
+    if document.is_removed:
+        raise DocumentRemovedError()
+    if document.order_id is None:
+        raise DocumentInputError(
+            "portal_request_document", "Accept the portal request first, then prepare its files.", 409
+        )
+    if document.detected_type not in EDITABLE_TYPES:
+        raise DocumentInputError(
+            "not_editable", "Only Word, Excel, PowerPoint and RTF files are prepared this way.", 409
+        )
+    if document.prepared_key is not None:
+        raise DocumentInputError("already_prepared", "This file already has its print-ready PDF.", 409)
+    return _open_order(session, document.order_id, permissions)
+
+
+def working_copy_name(order: Order, line: OrderLine | None, detected_type: str) -> str:
+    """``PF-2026-FAYA-000123-line2.docx``: never the customer's file name."""
+    line_part = f"-line{line.line_no}" if line is not None else ""
+    return f"{order.order_number}{line_part}.{WORKING_EXTENSIONS[detected_type]}"
+
+
+def open_working_copy(
+    database: Database, actor: AuthContext, documents_dir: Path, document_id: uuid.UUID
+) -> WorkingCopy:
+    """The editable copy staff open in Word, Excel or PowerPoint. Made from
+    the verified original the first time; afterwards the same file (with
+    staff's edits) is returned, never replaced."""
+    with database.read() as session:
+        _acting, permissions = order_service._fresh_actor(session, actor, Permission.DOCUMENTS_MANAGE)
+        document = _visible_document(session, document_id, permissions)
+        order = _editable(session, document, permissions)
+        line = session.get(OrderLine, document.order_line_id) if document.order_line_id else None
+        name = working_copy_name(order, line, document.detected_type)
+
+    existing = storage.existing_working_copy(documents_dir, document.id)
+    made = existing is None
+    if existing is None:
+        result = _check_file(documents_dir, document)
+        if not result.ok:
+            _audit_integrity(database, actor, result)
+            raise FileIntegrityError(result.state)
+        existing = storage.make_working_copy(
+            storage.path_of(documents_dir, document.storage_key), documents_dir, document.id, name
+        )
+    with database.transaction() as session:
+        audit.record(
+            session,
+            action="document.working_copy_opened",
+            outcome="success",
+            actor_employee_id=actor.employee_id,
+            target_type="document",
+            target_id=document.id,
+            details={"order_id": str(order.id), "new_copy": made},
+        )
+    return WorkingCopy(document.id, existing.name, made)
+
+
+def check_attach_allowed(database: Database, actor: AuthContext, document_id: uuid.UUID) -> None:
+    """Before receiving any bytes: may this employee attach a prepared PDF
+    to this document now? Checked again when it is recorded."""
+    with database.read() as session:
+        _acting, permissions = order_service._fresh_actor(session, actor, Permission.DOCUMENTS_MANAGE)
+        _editable(session, _visible_document(session, document_id, permissions), permissions)
+
+
+def record_prepared_refusal(
+    database: Database, actor: AuthContext, document_id: uuid.UUID, *, received: Received, reason: str
+) -> None:
+    """Audit a refused prepared PDF. The refused bytes are never kept."""
+    with database.transaction() as session:
+        audit.record(
+            session,
+            action="document.prepared_pdf_refused",
+            outcome="failure",
+            actor_employee_id=actor.employee_id,
+            target_type="document",
+            target_id=document_id,
+            details={"reason": reason, "size_bytes": received.size, "sha256": received.sha256},
+        )
+
+
+def attach_prepared_pdf(
+    database: Database,
+    actor: AuthContext,
+    documents_dir: Path,
+    document_id: uuid.UUID,
+    *,
+    received: Received,
+    result: dict[str, Any],
+    work: Path,
+) -> DocumentView:
+    """Record a checked PDF that staff made from an Office file as its
+    print-ready PDF (once; it is stored read-only, like every prepared PDF).
+
+    ``result`` is the preparation process's verdict for that PDF (pages and
+    previews made in ``work``); ``received`` the checked upload, still in
+    the incoming folder. The original is not touched."""
+    if not result.get("ok"):
+        raise FileRefusedError(str(result.get("code")), "The PDF's pages could not be read, so it was not attached.")
+    page_count = result.get("page_count")
+    if not isinstance(page_count, int) or not 1 <= page_count <= MAX_PAGE_COUNT:
+        raise FileRefusedError("analysis_failed", "The PDF's pages could not be read, so it was not attached.")
+
+    made = work / "prepared.pdf"
+    storage.discard(made)
+    os.replace(received.path, made)
+    size, digest = fingerprint(made)
+    if size != received.size or digest != received.sha256:
+        raise FileRefusedError("analysis_failed", "The PDF changed while it was being checked, so it was not attached.")
+
+    # A file left by an attempt interrupted before it was recorded (the row
+    # has no prepared_key, so nothing refers to it).
+    with database.read() as session:
+        _acting, permissions = order_service._fresh_actor(session, actor, Permission.DOCUMENTS_MANAGE)
+        _editable(session, _visible_document(session, document_id, permissions), permissions)
+    storage.discard(storage.path_of(documents_dir, storage.prepared_key_for(document_id)))
+    key = storage.store_prepared(documents_dir, made, document_id)
+    stored = storage.path_of(documents_dir, key)
+    try:
+        with database.transaction() as session:
+            acting, permissions = order_service._fresh_actor(session, actor, Permission.DOCUMENTS_MANAGE)
+            document = _visible_document(session, document_id, permissions)
+            order = _editable(session, document, permissions)
+            document.prepared_key, document.prepared_sha256, document.prepared_size_bytes = key, digest, size
+            document.prepared_at = clock.utc_now()
+            document.page_count = page_count
+            document.status = doc.READY
+            document.preparation_error = None
+            # 0, not NULL: the background queue never takes this file (it
+            # would try to convert the Office original). Set below.
+            document.preview_pages = 0
+            audit.record(
+                session,
+                action="document.prepared_by_staff",
+                outcome="success",
+                actor_employee_id=acting.id,
+                target_type="document",
+                target_id=document.id,
+                details={"order_id": str(order.id), "page_count": page_count, "size_bytes": size, "sha256": digest},
+            )
+            session.flush()
+    except BaseException:
+        # Not recorded, so not kept.
+        storage.discard(stored)
+        raise
+
+    # Previews are a convenience: the PDF is recorded either way.
+    preview_pages = result.get("preview_pages")
+    if isinstance(preview_pages, int) and preview_pages >= 1 and (work / "previews").is_dir():
+        try:
+            storage.replace_previews(documents_dir, work / "previews", document_id)
+            with database.transaction() as session:
+                row = session.get(Document, document_id, populate_existing=True)
+                if row is not None:
+                    row.preview_pages = preview_pages
+        except Exception:
+            logger.exception("Previews for document %s could not be stored", document_id)
+    return get_document(database, actor.permissions, document_id)
+
+
+def price_from_portal_choices(database: Database, actor: AuthContext, document_id: uuid.UUID) -> tuple[str, int | None]:
+    """After a portal Office file is prepared: price its unpriced line with
+    the customer's saved choices and the pages just counted (the latest
+    published price list, like any line priced later). Returns what happened
+    and the line number; a failure leaves the line for staff to price."""
+    with database.read() as session:
+        document = _visible_document(session, document_id, actor.permissions)
+        line = session.get(OrderLine, document.order_line_id) if document.order_line_id else None
+        item = session.scalars(
+            select(PortalSubmissionItem).where(PortalSubmissionItem.document_id == document.id)
+        ).first()
+        order = session.get(Order, document.order_id) if document.order_id else None
+        if line is None or order is None or line.is_removed:
+            return NOT_PRICED, None
+        line_no = line.line_no
+        if line.is_priced:
+            return ALREADY_PRICED, line_no
+        if item is None or item.pricing_inputs is None or document.page_count is None:
+            return NO_CHOICES, line_no
+        inputs = dataclasses.replace(order_pricing.inputs_from_json(item.pricing_inputs), pages=document.page_count)
+        line_id, order_id, version = line.id, order.id, order.version
+    if not {Permission.ORDERS_MANAGE, Permission.PRICING_VIEW} <= set(actor.permissions):
+        return NOT_PERMITTED, line_no
+    try:
+        order_service.update_line(
+            database, actor, order_id, line_id, version=version, reason=AUTO_PRICE_REASON, pricing=inputs
+        )
+    except Exception as error:  # the line stays unpriced; staff price it on the order
+        logger.warning("Document %s: its line was not priced automatically (%s)", document_id, type(error).__name__)
+        return NOT_PRICED, line_no
+    return PRICED, line_no

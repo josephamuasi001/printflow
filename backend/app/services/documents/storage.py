@@ -18,9 +18,17 @@ Layout under ``<data dir>\\documents\\``::
                                        that is not submitted yet (M3). Moved
                                        into ``originals`` at submission;
                                        deleted when the draft expires.
+    working\\<id hex>\\<order>-line<n>.docx
+                                       staff's editable copy of an Office or
+                                       RTF original (Portal P3), opened in
+                                       Word/Excel/PowerPoint by the desktop
+                                       app. Made once and never overwritten
+                                       (it holds staff's edits); the original
+                                       is only ever read.
 
-File names on disk contain only random ids: the name a file had when it was
-uploaded (which may contain a customer's name) is kept in the database only.
+File names on disk contain only random ids (working copies: the order number
+and line): the name a file had when it was uploaded (which may contain a
+customer's name) is kept in the database only.
 The folder ``ab`` is the last two hex digits of the id (the random part of a
 UUIDv7), which spreads files over 256 folders.
 """
@@ -44,6 +52,11 @@ PREPARED = "prepared"
 PREVIEWS = "previews"
 WORK = "work"
 PORTAL = "portal"
+WORKING = "working"
+
+# A working copy's name: the order number, the line and the type's extension
+# (the desktop app checks the same form before opening it).
+_WORKING_NAME = re.compile(r"PF-[0-9]{4}-[A-Z]{4}-[0-9]{6}(-line[0-9]{1,4})?\.(doc|docx|xls|xlsx|ppt|pptx|rtf)")
 
 _STORAGE_KEY = re.compile(r"originals/[0-9a-f]{2}/[0-9a-f]{32}|prepared/[0-9a-f]{2}/[0-9a-f]{32}\.pdf")
 
@@ -218,6 +231,46 @@ def replace_previews(documents_dir: Path, made: Path, document_id: uuid.UUID) ->
 def clean_work(documents_dir: Path) -> None:
     """Startup: delete preparation work left by a crash."""
     remove_tree(documents_dir / WORK)
+
+
+# --- Portal P3: staff's working copies of Office files -----------------------------------------
+
+
+def working_dir(documents_dir: Path, document_id: uuid.UUID) -> Path:
+    return documents_dir / WORKING / document_id.hex
+
+
+def existing_working_copy(documents_dir: Path, document_id: uuid.UUID) -> Path | None:
+    """The working copy made earlier for this document, if any (whatever
+    line it was named after then: staff's edits are in that file)."""
+    folder = working_dir(documents_dir, document_id)
+    if not folder.is_dir():
+        return None
+    for entry in sorted(folder.iterdir()):
+        if entry.is_file() and not entry.is_symlink() and _WORKING_NAME.fullmatch(entry.name):
+            return entry
+    return None
+
+
+def make_working_copy(source: Path, documents_dir: Path, document_id: uuid.UUID, name: str) -> Path:
+    """Copy an original into its working folder as an ordinary, writable
+    file. Never overwrites: an existing file with this name is an error."""
+    if not _WORKING_NAME.fullmatch(name):
+        raise StorageError("invalid working copy name")
+    folder = working_dir(documents_dir, document_id)
+    folder.mkdir(parents=True, exist_ok=True)
+    target = folder / name
+    try:
+        with source.open("rb") as reader, target.open("xb") as writer:
+            shutil.copyfileobj(reader, writer)
+            writer.flush()
+            os.fsync(writer.fileno())
+    except FileExistsError:
+        raise StorageError("a working copy already uses this name") from None
+    except BaseException:
+        discard(target)
+        raise
+    return target
 
 
 # --- Phase 7 M3: customer portal drafts -------------------------------------------------------

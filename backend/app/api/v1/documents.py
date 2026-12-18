@@ -12,6 +12,8 @@
 | GET    /documents/{id}/previews/{page} | documents.view    |
 | POST   /documents/{id}/prepare         | documents.manage  |
 | POST   /documents/{id}/line            | documents.manage  |
+| POST   /documents/{id}/working-copy    | documents.manage  |
+| POST   /documents/{id}/prepared-pdf    | documents.manage  |
 
 Every new staff upload names the line of its order that the file is printed
 for (Phase 12 M5); ``/line`` moves a file to another active line of the same
@@ -35,8 +37,16 @@ file in ``documents\\incoming`` while computing its SHA-256 fingerprint and
 stopping as soon as more bytes arrive than announced. The file is then
 checked in a separate process (services/documents/isolation.py). Accepted
 files are moved, unchanged, into ``documents\\originals`` and recorded;
-refused files are deleted and the refusal is audited. Nothing is ever
-printed or opened by another program.
+refused files are deleted and the refusal is audited. The backend never
+prints a file or opens it in another program.
+
+Office and RTF files (Portal P3): ``/working-copy`` makes (once) an
+editable copy in ``documents\\working`` and returns its file name; the
+desktop app opens it in Word, Excel or PowerPoint when staff ask. Staff
+save it as PDF and send that PDF to ``/prepared-pdf`` (uploaded like any
+file, checked the same way): it becomes the file's print-ready PDF, its
+pages are counted and, for a portal file, its line is priced from the
+customer's saved choices. The original never changes.
 
 Documents follow their order's visibility (operators: open orders only).
 The file name is returned to staff but never logged or audited. Responses
@@ -191,6 +201,33 @@ class VerifyResponse(BaseModel):
     document_id: uuid.UUID
     ok: bool
     result: str
+
+
+class WorkingCopyOut(BaseModel):
+    document_id: uuid.UUID
+    file_name: str  # e.g. PF-2026-FAYA-000123-line2.docx (never the customer's name)
+    new_copy: bool  # false: the copy made earlier, with any edits, is kept
+
+
+class PreparedPdfOut(BaseModel):
+    document: DocumentOut
+    pricing: str  # "priced", "already_priced", "no_choices", "not_permitted" or "not_priced"
+    line_no: int | None
+    message: str
+
+
+PRICING_MESSAGES = {
+    records.PRICED: "Ready to print. Line {line} is priced from the customer's choices ({pages}).",
+    records.ALREADY_PRICED: "Ready to print. Line {line} already had a price, so it was not changed.",
+    records.NO_CHOICES: "Ready to print. Price its line on the order (there are no saved customer choices).",
+    records.NOT_PERMITTED: "Ready to print. Ask someone who can set prices to price its line.",
+    records.NOT_PRICED: "Ready to print, but its line could not be priced automatically. Price it on the order.",
+}
+
+
+def _pricing_message(pricing: str, line_no: int | None, pages: int | None) -> str:
+    counted = f"{pages} page" + ("" if pages == 1 else "s")
+    return PRICING_MESSAGES[pricing].format(line=line_no if line_no is not None else "", pages=counted)
 
 
 def _out(view: records.DocumentView) -> DocumentOut:
@@ -471,3 +508,67 @@ def retry_preparation(
         view = records.retry_preparation(_database(request), auth, document_id)
     _wake_preparation(request)
     return _out(view)
+
+
+@router.post("/{document_id}/working-copy", response_model=WorkingCopyOut)
+def open_working_copy(
+    document_id: uuid.UUID, request: Request, response: Response, auth: AuthContext = require(Permission.DOCUMENTS_MANAGE)
+) -> WorkingCopyOut:
+    """Make (once) the editable copy of an Office or RTF file; the desktop app opens it."""
+    _no_store(response)
+    with translate_service_errors():
+        copy = records.open_working_copy(_database(request), auth, _documents_dir(request), document_id)
+    return WorkingCopyOut(document_id=copy.document_id, file_name=copy.file_name, new_copy=copy.made)
+
+
+@router.post("/{document_id}/prepared-pdf", response_model=PreparedPdfOut)
+async def attach_prepared_pdf(
+    document_id: uuid.UUID, request: Request, response: Response, auth: AuthContext = require(Permission.DOCUMENTS_MANAGE)
+) -> PreparedPdfOut:
+    """Attach the PDF staff saved from an Office file as its print-ready PDF."""
+    _no_store(response)
+    database = _database(request)
+    documents_dir = _documents_dir(request)
+    _name, expected_type = _upload_name(request)
+    if expected_type != doc.PDF:
+        raise ApiError(422, "Attach the PDF you saved (File, Save As, PDF).", code="pdf_required")
+    size = _upload_size(request)
+    with translate_service_errors():
+        await anyio.to_thread.run_sync(records.check_attach_allowed, database, auth, document_id)
+        await anyio.to_thread.run_sync(storage.check_free_space, documents_dir, size)
+
+    incoming = await anyio.to_thread.run_sync(storage.new_incoming_path, documents_dir)
+    work: Path | None = None
+    try:
+        received = await _receive(request, incoming, size)
+        checked = await anyio.to_thread.run_sync(isolation.run_checks, incoming, doc.PDF)
+        if not checked["ok"] or checked.get("type") != doc.PDF:
+            code = str(checked.get("code") or "analysis_failed")
+            await anyio.to_thread.run_sync(
+                lambda: records.record_prepared_refusal(database, auth, document_id, received=received, reason=code)
+            )
+            raise ApiError(422, str(checked.get("message") or "The PDF could not be checked safely."), code=code)
+        work = await anyio.to_thread.run_sync(storage.new_work_dir, documents_dir)
+        result = await anyio.to_thread.run_sync(isolation.run_preparation, incoming, doc.PDF, "", work)
+        with translate_service_errors():
+            view = await anyio.to_thread.run_sync(
+                lambda: records.attach_prepared_pdf(
+                    database, auth, documents_dir, document_id, received=received, result=result, work=work
+                )
+            )
+    finally:
+        await anyio.to_thread.run_sync(storage.discard, incoming)
+        if work is not None:
+            await anyio.to_thread.run_sync(storage.remove_tree, work)
+    with translate_service_errors():
+        pricing, line_no = await anyio.to_thread.run_sync(
+            records.price_from_portal_choices, database, auth, document_id
+        )
+        if pricing == records.PRICED:
+            view = await anyio.to_thread.run_sync(records.get_document, database, auth.permissions, document_id)
+    return PreparedPdfOut(
+        document=_out(view),
+        pricing=pricing,
+        line_no=line_no,
+        message=_pricing_message(pricing, line_no, view.document.page_count),
+    )
