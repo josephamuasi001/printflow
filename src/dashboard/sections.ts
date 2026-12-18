@@ -55,6 +55,8 @@ export interface Section {
   /** null = every signed-in employee. */
   permission: string | null;
   group: SectionGroup;
+  /** The page heading when it differs from the sidebar label (Figma: "Order Management"). */
+  title?: string;
   /** One line describing what the section is for. */
   summary: string;
   /** false = placeholder until the phase that builds it. */
@@ -66,10 +68,10 @@ export interface Section {
 // subtitle under the title.
 export const SECTIONS: readonly Section[] = [
   { id: "overview", label: "Dashboard", icon: LayoutDashboard, permission: null, group: "work", summary: "Here’s what’s happening at your print shop today.", ready: true },
-  { id: "orders", label: "Orders", icon: ClipboardList, permission: "orders.view", group: "work", summary: "Review and manage print orders from the counter and from phones, from acceptance to collection.", ready: true },
-  { id: "print-queue", label: "Printing", icon: Printer, permission: "printing.run", group: "work", summary: "Prepared documents and their Windows print attempts.", ready: true },
+  { id: "orders", label: "Orders", title: "Order Management", icon: ClipboardList, permission: "orders.view", group: "work", summary: "Review and manage incoming print requests from submission to collection.", ready: true },
+  { id: "print-queue", label: "Printing", title: "Printing Workspace", icon: Printer, permission: "printing.run", group: "work", summary: "Review documents, print them through Windows and complete production.", ready: true },
   { id: "documents", label: "Documents", icon: FileText, permission: "printing.run", group: "work", summary: "Order documents, their preparation and print history.", ready: true },
-  { id: "payments", label: "Payments", icon: ReceiptText, permission: "payments.record", group: "work", summary: "Record payments received in the shop and issue receipts.", ready: true },
+  { id: "payments", label: "Payments", title: "Payment Management", icon: ReceiptText, permission: "payments.record", group: "work", summary: "Record payments received in the shop and issue receipts.", ready: true },
   { id: "customers", label: "Customers", icon: Users, permission: "customers.view", group: "work", summary: "Customer contacts and their order history.", ready: true },
   { id: "portal", label: "Customer portal", icon: QrCode, permission: "portal.review", group: "work", summary: "Orders customers send from their phones on the shop’s Wi-Fi.", ready: true },
   { id: "pricing", label: "Pricing", icon: Tags, permission: "pricing.view", group: "work", summary: "Services, price lists and a price calculator.", ready: true },

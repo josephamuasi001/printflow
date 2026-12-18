@@ -1,4 +1,4 @@
-import { ChevronRight, LogOut, Printer } from "lucide-react";
+import { ChevronRight, Printer } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import type { Employee, SessionInfo } from "../api/auth";
@@ -16,6 +16,8 @@ import { PricingPage } from "../screens/dashboard/pricing/PricingPage";
 import { PrintQueuePage } from "../screens/dashboard/documents/PrintQueuePage";
 import { AuditPage } from "../screens/dashboard/AuditPage";
 import { BackupsPage } from "../screens/dashboard/BackupsPage";
+import { PageActionsTarget } from "./PageActions";
+import { initials, TopBarTools } from "./TopBar";
 import { canSee, GROUP_LABELS, sectionById, visibleSections, type SectionGroup, type SectionId } from "./sections";
 
 interface Props {
@@ -65,6 +67,8 @@ export function DashboardLayout({ employee, session, versionLabel, refreshMe, on
   // The page's blocks rise in only when a section opens, not on every save
   // (panels that reload would otherwise fade out and in again).
   const [entering, setEntering] = useState(true);
+  // Where pages put their heading actions (see PageActions.tsx).
+  const [actionsTarget, setActionsTarget] = useState<HTMLDivElement | null>(null);
   useEffect(() => {
     setEntering(true);
     const timer = window.setTimeout(() => setEntering(false), ENTRANCE_MS);
@@ -79,7 +83,7 @@ export function DashboardLayout({ employee, session, versionLabel, refreshMe, on
           <OverviewPage
             employee={employee}
             onOpen={(id) => open(id)}
-            onOpenOrder={(orderId) => open("orders", { orders: { kind: "open", orderId } })}
+            onOpenOrder={openOrder}
           />
         );
       case "customers":
@@ -122,6 +126,7 @@ export function DashboardLayout({ employee, session, versionLabel, refreshMe, on
             key={visit}
             refreshMe={refreshMe}
             onOpenOrder={(orderId) => open("orders", { orders: { kind: "open", orderId } })}
+            canIssueReceipt={employee.permissions.includes("receipts.issue")}
           />
         );
       case "documents":
@@ -153,7 +158,8 @@ export function DashboardLayout({ employee, session, versionLabel, refreshMe, on
   const heading =
     current === "overview"
       ? { kicker: "Daily overview", title: `Welcome back, ${firstName}`, subtitle: currentSection.summary }
-      : { kicker: GROUP_LABELS[currentSection.group], title: currentSection.label, subtitle: currentSection.summary };
+      : { kicker: null, title: currentSection.title ?? currentSection.label, subtitle: currentSection.summary };
+  const openOrder = (orderId: string) => open("orders", { orders: { kind: "open", orderId } });
 
   return (
     <div className="dashboard">
@@ -199,6 +205,9 @@ export function DashboardLayout({ employee, session, versionLabel, refreshMe, on
           })}
         </nav>
         <div className="sidebar__footer">
+          <p className="sidebar__status">
+            <span className="sidebar__status-dot" aria-hidden="true" /> Shop workspace
+          </p>
           <button type="button" className="sidebar__user" onClick={() => open("account")}>
             <span className="avatar avatar--blue" aria-hidden="true">
               {initials(employee.full_name)}
@@ -219,39 +228,20 @@ export function DashboardLayout({ employee, session, versionLabel, refreshMe, on
             <ChevronRight aria-hidden="true" size={14} className="topbar__crumb-sep" />
             <span className="topbar__crumb topbar__crumb--current">{currentSection.label}</span>
           </p>
-          <div className="topbar__user">
-            <span className="avatar avatar--blue" aria-hidden="true">
-              {initials(employee.full_name)}
-            </span>
-            <span className="topbar__who">
-              <strong>{employee.full_name}</strong>
-              <span className="topbar__role">{employee.role_label}</span>
-            </span>
-            <button type="button" className="button button--secondary button--icon" onClick={onSignOut}>
-              <LogOut aria-hidden="true" size={16} />
-              Sign out
-            </button>
-          </div>
+          <TopBarTools employee={employee} onOpenOrder={openOrder} onOpenAccount={() => open("account")} onSignOut={onSignOut} />
         </header>
         <main className={entering ? "dashboard__content dashboard__content--entering" : "dashboard__content"} key={current}>
           <div className="page-heading">
-            <p className="page-heading__kicker">{heading.kicker}</p>
-            <h1 className="page-heading__title">{heading.title}</h1>
-            <p className="page-heading__subtitle">{heading.subtitle}</p>
+            <div className="page-heading__text">
+              {heading.kicker && <p className="page-heading__kicker">{heading.kicker}</p>}
+              <h1 className="page-heading__title">{heading.title}</h1>
+              <p className="page-heading__subtitle">{heading.subtitle}</p>
+            </div>
+            <div className="page-heading__actions" ref={setActionsTarget} />
           </div>
-          {renderPage()}
+          <PageActionsTarget value={actionsTarget}>{renderPage()}</PageActionsTarget>
         </main>
       </div>
     </div>
   );
-}
-
-/** "Kofi Mensah" -> "KM" (shown in the round avatar). */
-function initials(name: string): string {
-  return name
-    .trim()
-    .split(/\s+/)
-    .slice(0, 2)
-    .map((part) => part[0]?.toUpperCase() ?? "")
-    .join("");
 }
