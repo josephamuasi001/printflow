@@ -58,7 +58,7 @@ class PrintSetup:
     lamination_key: str | None
     lamination_label: str | None
 
-    def inputs(self, *, pages: int, colour: str, sides: str, laminate: bool) -> order_pricing.LinePricingInput:
+    def inputs(self, *, pages: int | None, colour: str, sides: str, laminate: bool) -> order_pricing.LinePricingInput:
         """The engine's input for one file (the line's copies are separate)."""
         if colour not in {c.key for c in self.colours}:
             raise PortalError("invalid_colour", "Choose black and white or colour.")

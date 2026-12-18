@@ -228,8 +228,9 @@ class QuoteOut(BaseModel):
     total_pesewas: int
     total: str
     priced_files: int
-    unpriced_files: int
-    complete: bool  # every file priced: the request can be sent
+    unpriced_files: int  # cannot be ordered as chosen
+    counter_files: int  # Office and text files: priced by the shop after checking them
+    complete: bool  # every file priced or priced by the shop: the request can be sent
     # Send back with the request: if the price list changed meanwhile, the
     # customer sees the new price before anything is created.
     price_list_version: int | None
@@ -284,6 +285,8 @@ class TrackOut(BaseModel):
     message: str | None
     order_number: str | None
     order_status: str | None
+    # Files the shop still has to price; the total so far covers the others.
+    counter_files: int
     payment: PaymentOut | None  # portal orders (not cancelled) only
     # The order's five steps (orders only; empty for requests and cancelled orders).
     progress: list[StepOut]
@@ -326,6 +329,7 @@ def _draft_out(view: portal_requests.DraftView) -> dict[str, Any]:
             total=_ghs(view.estimate.total_pesewas) or "",
             priced_files=view.estimate.priced_items,
             unpriced_files=view.estimate.unpriced_items,
+            counter_files=view.estimate.counter_items,
             complete=view.estimate.complete,
             price_list_version=view.estimate.version_no,
         ),
@@ -344,6 +348,7 @@ def _track_out(view: portal_requests.TrackView) -> TrackOut:
         message=view.message,
         order_number=view.order_number,
         order_status=view.order_status_label,
+        counter_files=view.counter_files,
         payment=_payment_out(view.payment),
         progress=[
             StepOut(key=step.key, label=step.label, state=step.state, detail=step.detail)  # type: ignore[arg-type]

@@ -9,8 +9,13 @@ the order's status (tracking), nothing else.
 
 Phase 12 rules (owner's decisions):
 
-- Only PDF files and pictures (JPEG, PNG) are accepted here; Office files
-  are refused before any bytes are received.
+- PDF files and pictures (JPEG, PNG) are priced here. Word, Excel,
+  PowerPoint, RTF and text files are accepted too (P2, owner's decision
+  2026-12-18) with the same safety checks as staff uploads, but their pages
+  cannot be counted before staff prepare them, so they are "priced by the
+  shop": the customer's choices are kept, the order line stays unpriced and
+  the order waits at checkout until staff price it. Other types are refused
+  before any bytes are received.
 - Each file is printed on A4 standard paper with the customer's colour,
   sides, copies and lamination (see print_options.py). The customer never
   chooses a service or sends a price.
@@ -52,6 +57,7 @@ from backend.app.db.session import Database
 from backend.app.db.types import new_id
 from backend.app.models import document as doc
 from backend.app.models import order as order_model
+from backend.app.models import order_line as order_line_model
 from backend.app.models import portal as model
 from backend.app.models.document import Document
 from backend.app.models.order import Order
@@ -80,10 +86,20 @@ MAX_PENDING = 50
 DRAFT_LIFETIME = timedelta(hours=2)
 TOKEN_BYTES = 32
 
-# Owner's decision (Phase 12): PDF files and pictures only.
-PORTAL_TYPES = (doc.PDF, doc.JPEG, doc.PNG)
-PORTAL_EXTENSIONS = (".jpeg", ".jpg", ".pdf", ".png")
-TYPE_REFUSED = "Only PDF files and photos (JPEG or PNG) can be sent here. Ask at the counter for other files."
+# Owner's decisions: PDF files and pictures, priced here (Phase 12); Office
+# and text files, priced by the shop after staff prepare them (P2).
+PRICED_TYPES = (doc.PDF, doc.JPEG, doc.PNG)
+COUNTER_TYPES = (doc.DOC, doc.DOCX, doc.XLS, doc.XLSX, doc.PPT, doc.PPTX, doc.RTF, doc.TXT)
+PORTAL_TYPES = PRICED_TYPES + COUNTER_TYPES
+PORTAL_EXTENSIONS = (
+    ".doc", ".docx", ".jpeg", ".jpg", ".pdf", ".png", ".ppt", ".pptx", ".rtf", ".txt", ".xls", ".xlsx",
+)
+TYPE_REFUSED = (
+    "This kind of file cannot be sent here. Send PDF, photos (JPG, PNG), Word, Excel, PowerPoint, RTF or text "
+    "files, or ask at the counter."
+)
+# Why an Office or text file has no price yet (shown to the customer).
+COUNTER_PRICED = "priced_by_shop"
 
 # Reference codes: no 0/O, 1/I/L, 2/Z, 5/S, 6/G, 8/B (easy to read aloud).
 REFERENCE_ALPHABET = "ACDEFHJKMNPQRTUVWXY3479"
@@ -116,12 +132,14 @@ class Choices:
 class Estimate:
     total_pesewas: int  # sum of the priced files
     priced_items: int
-    unpriced_items: int
+    unpriced_items: int  # files that cannot be ordered as chosen
     version_no: int | None
+    counter_items: int = 0  # Office and text files: priced by the shop later
 
     @property
     def complete(self) -> bool:
-        return self.unpriced_items == 0 and self.priced_items > 0
+        """Every file is either priced or priced by the shop: it can be sent."""
+        return self.unpriced_items == 0 and self.priced_items + self.counter_items > 0
 
 
 @dataclass(frozen=True)
@@ -156,6 +174,9 @@ class TrackView:
     message: str | None
     order_number: str | None
     order_status_label: str | None
+    # Files the shop still has to price (Office and text files) while the
+    # order has no total yet; 0 once staff priced it.
+    counter_files: int = 0
     payment: PaymentView | None = None  # orders sent from the portal, not cancelled
     # Received → Accepted → Printing → Paid → Ready (orders only; empty if cancelled).
     progress: tuple[order_progress.Step, ...] = ()
@@ -298,6 +319,8 @@ def price_item(
     session: Session, item: PortalSubmissionItem, version: PriceListVersion | None
 ) -> tuple[int | None, str | None]:
     """The item's price (pesewas) with its stored choices, or why it has none."""
+    if item.detected_type in COUNTER_TYPES:
+        return None, COUNTER_PRICED
     if item.service_id is None or item.pricing_inputs is None:
         return None, "no_service"
     service = session.get(Service, item.service_id)
@@ -320,15 +343,17 @@ def price_item(
 
 
 def _estimate(session: Session, items: Sequence[PortalSubmissionItem], version: PriceListVersion | None) -> Estimate:
-    total = priced = unpriced = 0
+    total = priced = unpriced = counter = 0
     for item in items:
-        amount, _reason = price_item(session, item, version)
-        if amount is None:
+        amount, reason = price_item(session, item, version)
+        if reason == COUNTER_PRICED:
+            counter += 1
+        elif amount is None:
             unpriced += 1
         else:
             priced += 1
             total += amount
-    return Estimate(total, priced, unpriced, version.version_no if version else None)
+    return Estimate(total, priced, unpriced, version.version_no if version else None, counter)
 
 
 def _view(session: Session, submission: PortalSubmission) -> DraftView:
@@ -349,7 +374,18 @@ def _apply_choices(
 ) -> None:
     """Store the choices as the engine's input and price them now. A
     combination the price list does not offer is refused (the customer picks
-    another); without a published price list the file stays unpriced."""
+    another); without a published price list the file stays unpriced.
+    Office and text files keep the choices (pages unknown) for staff, and
+    are priced by the shop."""
+    if item.detected_type in COUNTER_TYPES:
+        item.service_id = setup.service_id
+        item.pricing_inputs = order_pricing.inputs_to_json(
+            setup.inputs(pages=None, colour=colour, sides=sides, laminate=laminate)
+        )
+        item.copies = copies
+        item.customer_pages = None
+        item.estimate_pesewas, item.unpriced_reason = None, COUNTER_PRICED
+        return
     if item.page_count is None:
         raise PortalError("pages_unknown", "The number of pages in this file could not be read.", 422)
     inputs = setup.inputs(pages=item.page_count, colour=colour, sides=sides, laminate=laminate)
@@ -486,13 +522,14 @@ def record_file(
     page_count = result.get("page_count")
     if detected not in PORTAL_TYPES:
         raise PortalError("file_type_not_accepted", TYPE_REFUSED, 415)
-    if detected != doc.PDF and page_count is None:
+    if detected in COUNTER_TYPES:
+        page_count = None  # counted when staff prepare the file (priced by the shop)
+    elif detected != doc.PDF and page_count is None:
         page_count = 1  # a photo prints on one page (analysis counts pages only for PDFs)
     if (
         detected != expected_type
         or detected not in STATUS_FOR_TYPE
-        or page_count is None
-        or not 1 <= page_count <= records.MAX_PAGE_COUNT
+        or (detected not in COUNTER_TYPES and (page_count is None or not 1 <= page_count <= records.MAX_PAGE_COUNT))
     ):
         raise FileRefusedError("analysis_failed", "The file could not be checked safely, so it was not accepted.")
     item_id = new_id()
@@ -581,6 +618,28 @@ def _description(item: PortalSubmissionItem) -> str:
     return " ".join(item.original_name.split())[:DESCRIPTION_MAX_LENGTH]
 
 
+def _counter_line(item: PortalSubmissionItem, setup: print_options.PrintSetup) -> order_service.LineInput:
+    """An Office or text file's order line: unpriced (staff price it after
+    preparing the file), with the customer's choices written in its notes so
+    nobody has to ask again. The choices also stay on the request's item."""
+    inputs = order_pricing.inputs_from_json(item.pricing_inputs)  # type: ignore[arg-type]
+    chosen = print_options.choices_of(inputs)
+    label = next((c.label for c in setup.colours if c.key == chosen.colour), chosen.colour)
+    if chosen.colour in order_line_model.COLOUR_MODES:
+        colour_mode = chosen.colour
+    else:
+        colour_mode = order_line_model.BLACK_WHITE if "black" in label.lower() else order_line_model.COLOUR
+    parts = [label, print_options.SIDE_LABELS.get(chosen.sides, chosen.sides).lower()]
+    if chosen.laminate:
+        parts.append(setup.lamination_label.lower() if setup.lamination_label else "lamination")
+    notes = "Price at the counter (pages counted after preparing the file). Customer chose: " + ", ".join(parts) + "."
+    if item.note:
+        notes += "\n" + item.note
+    return order_service.LineInput(
+        description=_description(item), copies=item.copies, colour_mode=colour_mode, notes=notes, pricing=None
+    )
+
+
 def submit(
     database: Database,
     documents_dir: Path,
@@ -614,7 +673,14 @@ def submit(
             # Price every file again with the current setup and price list.
             lines: list[order_service.LineInput] = []
             total = 0
+            counter = 0
             for item in items:
+                if item.detected_type in COUNTER_TYPES:
+                    if item.pricing_inputs is None:
+                        raise PortalError("choices_missing", "Choose how each file is printed before sending.", 409)
+                    counter += 1
+                    lines.append(_counter_line(item, setup))
+                    continue
                 if item.pricing_inputs is None or item.page_count is None:
                     raise PortalError("choices_missing", "Choose how each file is printed before sending.", 409)
                 chosen = print_options.choices_of(order_pricing.inputs_from_json(item.pricing_inputs))
@@ -652,7 +718,8 @@ def submit(
 
             new = order_service.prepare_order(lines=lines, walk_in_name=submission.customer_name, customer_notes=clean)
             order = order_service.insert_order(session, None, (), new, source=order_model.PORTAL)
-            if order.total_pesewas != total:
+            # With files priced by the shop the order has no total yet.
+            if order.total_pesewas != (None if counter else total):
                 # Must never happen: the order is priced like the quote. Roll
                 # everything back (files too, below) and tell the customer
                 # plainly. Logged without names, phones or file names.
@@ -711,7 +778,7 @@ def submit(
             submission.customer_note = clean
             submission.price_list_version_id = version.id
             submission.estimate_pesewas = total
-            submission.unpriced_items = 0
+            submission.unpriced_items = counter  # files the shop prices
             session.flush()
             audit.record(
                 session,
@@ -719,7 +786,12 @@ def submit(
                 outcome="success",
                 target_type="order",
                 target_id=order.id,
-                details={"files": len(items), "total_pesewas": total, "price_list_version": version.version_no},
+                details={
+                    "files": len(items),
+                    "total_pesewas": total,
+                    "price_list_version": version.version_no,
+                    "priced_by_shop": counter,
+                },
             )
             return SubmitResult(DraftView(submission, items, _estimate(session, items, version)), order)
     except BaseException:
@@ -830,6 +902,9 @@ def track(database: Database, token: str | None) -> TrackView:
                 estimate = order.total_pesewas
         payment = None
         progress: tuple[order_progress.Step, ...] = ()
+        counter_files = 0
+        if status == model.ORDERED and order is not None and order.total_pesewas is None and order.status != order_model.CANCELLED:
+            counter_files = submission.unpriced_items or 0
         if status == model.ORDERED and order is not None:
             payment = _payment_view(session, order)
             progress = tuple(order_progress.customer_steps(order_progress.progress_of(session, order), order.status))
@@ -846,6 +921,7 @@ def track(database: Database, token: str | None) -> TrackView:
             message=message,
             order_number=order.order_number if order else None,
             order_status_label=order_status_label,
+            counter_files=counter_files,
         )
 
 
