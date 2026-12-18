@@ -1,4 +1,4 @@
-import { AlertTriangle, Eye, Printer, RefreshCw } from "lucide-react";
+import { AlertTriangle, ChevronRight, Eye, FileText, Printer, RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 
 import type { Employee } from "../../../api/auth";
@@ -14,7 +14,9 @@ import {
   type PrintAttempt,
   type PrintQueueItem,
 } from "../../../api/documents";
+import { Empty } from "../../../components/Charts";
 import { describeError, FormError, type ErrorView } from "../../../components/Form";
+import { PageActions } from "../../../dashboard/PageActions";
 import { DocumentPreview } from "./DocumentPreview";
 import { PrintDocumentDialog } from "./PrintDocumentDialog";
 import { formatBytes } from "../../../utils/files";
@@ -49,6 +51,7 @@ export function PrintQueuePage({ currentEmployee, refreshMe, mode }: Props) {
   const [previewing, setPreviewing] = useState<PrintQueueItem | null>(null);
   const [printing, setPrinting] = useState<PrintQueueItem | null>(null);
   const [reloadCount, setReloadCount] = useState(0);
+  const [chosen, setChosen] = useState<string | null>(null);
 
   const explain = useCallback(
     (error: unknown): ErrorView => {
@@ -80,128 +83,68 @@ export function PrintQueuePage({ currentEmployee, refreshMe, mode }: Props) {
     return () => window.clearTimeout(timer);
   }, [preparing, reloadCount]);
 
+  const selected = items?.find((item) => item.document.id === chosen) ?? items?.[0] ?? null;
+  const canPrint = currentEmployee.permissions.includes("printing.run");
+
   return (
-    <section className="panel">
-      <div className="section-heading">
-        <h2>{mode === "documents" ? "Order documents" : "Order-linked print queue"}</h2>
-        <button type="button" className="button button--secondary button--icon" onClick={() => setReloadCount((count) => count + 1)}>
+    <>
+      <PageActions>
+        <button type="button" className="button button--secondary" onClick={() => setReloadCount((count) => count + 1)}>
           <RefreshCw aria-hidden="true" size={16} />
           Refresh
         </button>
-      </div>
-      <p className="muted">
-        Only separately prepared PDFs can be printed. Print opens the Windows dialog; each attempt is recorded separately.
-        A submitted job is not marked Printed until staff confirm the result.
-      </p>
+      </PageActions>
       {loadError && <FormError error={loadError} />}
-      {items === null && !loadError && <p className="muted">Loading order documents…</p>}
-      {items !== null && items.length === 0 && <p className="muted">No order documents yet.</p>}
-      {items && items.length > 0 && (
-        <div className="table-wrap">
-          <table className="table table--compact">
-            <thead>
-              <tr>
-                <th scope="col">Order</th>
-                <th scope="col">Document</th>
-                <th scope="col">Preparation</th>
-                <th scope="col">Latest print attempt</th>
-                <th scope="col">History</th>
-                <th scope="col"><span className="visually-hidden">Actions</span></th>
-              </tr>
-            </thead>
-            <tbody>
-              {items.map((item) => {
-                const document = item.document;
-                const latest = item.attempts[0];
-                return (
-                  <tr key={document.id}>
-                    <td>
-                      <strong className="nowrap">{item.order_number}</strong>
-                      <span className="muted"> {item.order_status_label}</span>
-                    </td>
-                    <td>
-                      <strong className="document-name">{document.name}</strong>
-                      <span className="muted">
-                        {" "}{document.type_label}, {formatBytes(document.size_bytes)}
-                        {document.page_count ? `, ${plural(document.page_count, "page")}` : ""}
+
+      <div className="workspace">
+        <section className="panel panel--flush">
+          <header className="panel__header">
+            <div>
+              <h2>{mode === "documents" ? "Order documents" : "Print queue"}</h2>
+              <p className="muted">{items ? plural(items.length, "document") : "Loading…"}</p>
+            </div>
+          </header>
+          {items !== null && items.length === 0 && <Empty title="No order documents yet" text="Files added to orders appear here, ready to prepare and print." />}
+          {items && items.length > 0 && (
+            <ul className="queue">
+              {items.map((item) => (
+                <li key={item.document.id}>
+                  <button type="button" className="queue__item" aria-pressed={item.document.id === selected?.document.id} onClick={() => setChosen(item.document.id)}>
+                    <FileText size={18} aria-hidden="true" className="queue__icon" />
+                    <span className="queue__text">
+                      <span className="queue__title">{item.document.name}</span>
+                      <span className="queue__detail">
+                        {item.order_number} · {preparationLabel(item.document)}
+                        {item.attempts[0] ? ` · ${item.attempts[0].outcome === "pending" ? "printing" : item.attempts[0].outcome}` : ""}
                       </span>
-                      <span className="muted queue-meta">Added {formatDateTime(document.uploaded_at)} by {document.uploaded_by?.full_name ?? "Customer (portal)"}</span>
-                      <QueueLine document={document} />
-                      {document.preparation_error && (
-                        <span className="queue-error"><AlertTriangle aria-hidden="true" size={14} /> {document.preparation_error}</span>
-                      )}
-                    </td>
-                    <td><span className={preparationClass(document)}>{preparationLabel(document)}</span></td>
-                    <td>
-                      {latest ? (
-                        <>
-                          <span className={`badge ${latest.outcome === "failed" ? "badge--error" : latest.outcome === "printed" ? "badge--ok" : "badge--info"}`}>
-                            {latest.outcome === "pending" ? "In progress" : latest.outcome}
-                          </span>
-                          <span className="muted">{formatDateTime(latest.submitted_at ?? latest.created_at)}</span>
-                          {latest.printer_name && <span className="muted">{latest.printer_name}</span>}
-                          {latest.reason && <span className="muted">{latest.reason}</span>}
-                        </>
-                      ) : <span className="muted">No print attempts</span>}
-                    </td>
-                    <td>
-                      {item.attempts.length === 0 ? <span className="muted">—</span> : (
-                        <details className="print-history">
-                          <summary>{plural(item.attempts.length, "attempt")}</summary>
-                          <ul>
-                            {item.attempts.map((attempt) => (
-                              <li key={attempt.id}>
-                                <strong>{attempt.outcome}</strong> · {formatDateTime(attempt.created_at)} · {attempt.employee.full_name ?? "Staff"}
-                                {attempt.printer_name ? ` · ${attempt.printer_name}` : ""}
-                                {attempt.reason ? ` · ${attempt.reason}` : ""}
-                                <br />
-                                <span className="muted">
-                                  {attempt.settings
-                                    ? `Confirmed: ${describeSettings(attempt.settings)}${attempt.settings.extras.length ? `, then ${attempt.settings.extras.join(", ")}` : ""}`
-                                    : "Settings not recorded"}
-                                </span>
-                                {["pending", "submitted"].includes(attempt.outcome) && (
-                                  <AttemptResolution
-                                    attempt={attempt}
-                                    explain={explain}
-                                    onUpdated={() => setReloadCount((count) => count + 1)}
-                                  />
-                                )}
-                              </li>
-                            ))}
-                          </ul>
-                        </details>
-                      )}
-                    </td>
-                    <td className="table__actions">
-                      <div className="button-row button-row--tight">
-                        {document.preview_pages > 0 && (
-                          <button
-                            type="button"
-                            className="button button--secondary button--small button--icon"
-                            onClick={() => setPreviewing(item)}
-                          >
-                            <Eye aria-hidden="true" size={14} /> Preview
-                          </button>
-                        )}
-                        {hasPrintFile(document) && currentEmployee.permissions.includes("printing.run") && (
-                          <button
-                            type="button"
-                            className="button button--small button--icon"
-                            onClick={() => setPrinting(item)}
-                          >
-                            <Printer aria-hidden="true" size={14} /> Print
-                          </button>
-                        )}
-                      </div>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
+                    </span>
+                    <ChevronRight size={15} aria-hidden="true" className="queue__icon" />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+
+        <div className="workspace__detail">
+          {items === null && !loadError && (
+            <section className="panel">
+              <p className="muted">Loading order documents…</p>
+            </section>
+          )}
+          {selected && (
+            <QueueDetail
+              item={selected}
+              canPrint={canPrint}
+              explain={explain}
+              onPreview={() => setPreviewing(selected)}
+              onPrint={() => setPrinting(selected)}
+              onUpdated={() => setReloadCount((count) => count + 1)}
+            />
+          )}
         </div>
-      )}
+      </div>
+
       {previewing && (
         <DocumentPreview
           key={previewing.document.id}
@@ -228,7 +171,129 @@ export function PrintQueuePage({ currentEmployee, refreshMe, mode }: Props) {
           }}
         />
       )}
-    </section>
+    </>
+  );
+}
+
+/** The chosen document: its details, Preview and Print, and every print attempt. */
+function QueueDetail({
+  item,
+  canPrint,
+  explain,
+  onPreview,
+  onPrint,
+  onUpdated,
+}: {
+  item: PrintQueueItem;
+  canPrint: boolean;
+  explain: (error: unknown) => ErrorView;
+  onPreview: () => void;
+  onPrint: () => void;
+  onUpdated: () => void;
+}) {
+  const document = item.document;
+  const latest = item.attempts[0];
+  return (
+    <>
+      <section className="panel">
+        <header className="panel__header panel__header--plain">
+          <div>
+            <h2 className="document-name">{document.name}</h2>
+            <p className="muted">
+              {item.order_number} · {item.order_status_label}
+            </p>
+          </div>
+          <span className={preparationClass(document)}>{preparationLabel(document)}</span>
+        </header>
+        <dl className="facts">
+          <div>
+            <dt>File</dt>
+            <dd>
+              {document.type_label}, {formatBytes(document.size_bytes)}
+              {document.page_count ? `, ${plural(document.page_count, "page")}` : ""}
+            </dd>
+          </div>
+          <div>
+            <dt>Added</dt>
+            <dd>
+              {formatDateTime(document.uploaded_at)} by {document.uploaded_by?.full_name ?? "Customer (portal)"}
+            </dd>
+          </div>
+          <div className="facts__wide">
+            <dt>Print settings</dt>
+            <dd>
+              <QueueLine document={document} />
+              {!document.print_settings && "—"}
+            </dd>
+          </div>
+          <div className="facts__wide">
+            <dt>Latest print attempt</dt>
+            <dd>
+              {latest ? (
+                <>
+                  <span className={`badge ${latest.outcome === "failed" ? "badge--error" : latest.outcome === "printed" ? "badge--ok" : "badge--info"}`}>
+                    {latest.outcome === "pending" ? "In progress" : latest.outcome}
+                  </span>{" "}
+                  <span className="muted">
+                    {formatDateTime(latest.submitted_at ?? latest.created_at)}
+                    {latest.printer_name ? ` · ${latest.printer_name}` : ""}
+                    {latest.reason ? ` · ${latest.reason}` : ""}
+                  </span>
+                </>
+              ) : (
+                <span className="muted">No print attempts</span>
+              )}
+            </dd>
+          </div>
+        </dl>
+        {document.preparation_error && (
+          <p className="queue-error">
+            <AlertTriangle aria-hidden="true" size={14} /> {document.preparation_error}
+          </p>
+        )}
+        <div className="panel__footer">
+          <div className="button-row">
+            {hasPrintFile(document) && canPrint && (
+              <button type="button" className="button button--icon" onClick={onPrint}>
+                <Printer aria-hidden="true" size={16} /> Print document
+              </button>
+            )}
+            {document.preview_pages > 0 && (
+              <button type="button" className="button button--secondary button--icon" onClick={onPreview}>
+                <Eye aria-hidden="true" size={16} /> Preview
+              </button>
+            )}
+          </div>
+          <p className="muted">
+            Print opens the Windows print dialog with the customer's settings. Each attempt is recorded, and a job is not marked Printed until staff confirm the result.
+          </p>
+        </div>
+      </section>
+
+      <section className="panel">
+        <h2>Print history</h2>
+        {item.attempts.length === 0 ? (
+          <p className="muted">No print attempts yet.</p>
+        ) : (
+          <ul className="print-history print-history--open">
+            {item.attempts.map((attempt) => (
+              <li key={attempt.id}>
+                <strong>{attempt.outcome}</strong> · {formatDateTime(attempt.created_at)} · {attempt.employee.full_name ?? "Staff"}
+                {attempt.printer_name ? ` · ${attempt.printer_name}` : ""}
+                {attempt.reason ? ` · ${attempt.reason}` : ""}
+                <br />
+                <span className="muted">
+                  {attempt.settings
+                    ? `Confirmed: ${describeSettings(attempt.settings)}${attempt.settings.extras.length ? `, then ${attempt.settings.extras.join(", ")}` : ""}`
+                    : "Settings not recorded"}
+                </span>
+                {["pending", "submitted"].includes(attempt.outcome) && <AttemptResolution attempt={attempt} explain={explain} onUpdated={onUpdated} />}
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+    </>
   );
 }
 
