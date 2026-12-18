@@ -9,21 +9,13 @@ interface Props {
 }
 
 /**
- * Start page. It shows only facts PrintFlow already has: who is signed in
- * and which sections they can use. Business figures arrive with the phases
- * that record them.
+ * Start page. The "Welcome back" heading is in the layout (U1); the daily
+ * figures arrive in U2. Until then: shortcuts to this employee's sections.
  */
-export function OverviewPage({ employee, sections, onOpen }: Props) {
+export function OverviewPage({ sections, onOpen }: Props) {
   const shortcuts = sections.filter((section) => section.id !== "overview");
   return (
     <>
-      <section className="panel">
-        <h2>Welcome, {employee.full_name}</h2>
-        <p className="muted">
-          Signed in as <strong>{employee.username}</strong> ({employee.role_label}).
-        </p>
-      </section>
-
       <h2 className="section-heading">Your sections</h2>
       <ul className="tile-grid">
         {shortcuts.map((section) => {
@@ -31,7 +23,9 @@ export function OverviewPage({ employee, sections, onOpen }: Props) {
           return (
             <li key={section.id}>
               <button type="button" className="tile" onClick={() => onOpen(section.id)}>
-                <Icon aria-hidden="true" size={22} className="tile__icon" />
+                <span className="tile__icon" aria-hidden="true">
+                  <Icon size={20} />
+                </span>
                 <span className="tile__label">{section.label}</span>
                 <span className="tile__summary">{section.summary}</span>
                 {!section.ready && <span className="badge">Not built yet</span>}

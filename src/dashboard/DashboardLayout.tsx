@@ -1,4 +1,4 @@
-import { LogOut } from "lucide-react";
+import { ChevronRight, LogOut, Printer } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import type { Employee, SessionInfo } from "../api/auth";
@@ -28,6 +28,8 @@ interface Props {
 }
 
 const GROUP_ORDER: SectionGroup[] = ["work", "admin", "personal"];
+/** How long a newly opened page's entrance animation may run (see App.css). */
+const ENTRANCE_MS = 900;
 
 /**
  * The signed-in layout: a sidebar listing only the sections this employee's
@@ -59,6 +61,15 @@ export function DashboardLayout({ employee, session, versionLabel, refreshMe, on
   useEffect(() => {
     if (!allowed) setCurrent("overview");
   }, [allowed]);
+
+  // The page's blocks rise in only when a section opens, not on every save
+  // (panels that reload would otherwise fade out and in again).
+  const [entering, setEntering] = useState(true);
+  useEffect(() => {
+    setEntering(true);
+    const timer = window.setTimeout(() => setEntering(false), ENTRANCE_MS);
+    return () => window.clearTimeout(timer);
+  }, [current, visit]);
 
   function renderPage() {
     if (!allowed) return null;
@@ -132,11 +143,25 @@ export function DashboardLayout({ employee, session, versionLabel, refreshMe, on
     }
   }
 
+  const firstName = employee.full_name.trim().split(/\s+/)[0] ?? employee.full_name;
+  const heading =
+    current === "overview"
+      ? { kicker: "Daily overview", title: `Welcome back, ${firstName}`, subtitle: currentSection.summary }
+      : { kicker: GROUP_LABELS[currentSection.group], title: currentSection.label, subtitle: currentSection.summary };
+
   return (
     <div className="dashboard">
       <aside className="sidebar">
-        <p className="sidebar__brand">PrintFlow</p>
-        <nav aria-label="Sections">
+        <div className="sidebar__brand">
+          <span className="sidebar__logo" aria-hidden="true">
+            <Printer size={22} />
+          </span>
+          <span className="sidebar__brand-text">
+            <span className="sidebar__brand-name">PrintFlow</span>
+            <span className="sidebar__brand-tagline">Print Shop Management</span>
+          </span>
+        </div>
+        <nav aria-label="Sections" className="sidebar__nav">
           {GROUP_ORDER.map((group) => {
             const items = sections.filter((section) => section.group === group);
             if (items.length === 0) return null;
@@ -155,8 +180,9 @@ export function DashboardLayout({ employee, session, versionLabel, refreshMe, on
                           aria-current={active ? "page" : undefined}
                           onClick={() => open(section.id)}
                         >
-                          <Icon aria-hidden="true" size={18} />
-                          <span>{section.label}</span>
+                          <Icon aria-hidden="true" size={18} className="sidebar__icon" />
+                          <span className="sidebar__label">{section.label}</span>
+                          {active && <ChevronRight aria-hidden="true" size={14} />}
                         </button>
                       </li>
                     );
@@ -166,14 +192,32 @@ export function DashboardLayout({ employee, session, versionLabel, refreshMe, on
             );
           })}
         </nav>
-        <p className="sidebar__version">{versionLabel}</p>
+        <div className="sidebar__footer">
+          <button type="button" className="sidebar__user" onClick={() => open("account")}>
+            <span className="avatar avatar--blue" aria-hidden="true">
+              {initials(employee.full_name)}
+            </span>
+            <span className="sidebar__user-text">
+              <span className="sidebar__user-name">{employee.full_name}</span>
+              <span className="sidebar__user-role">{employee.role_label}</span>
+            </span>
+          </button>
+          <p className="sidebar__version">{versionLabel}</p>
+        </div>
       </aside>
 
       <div className="dashboard__main">
         <header className="topbar">
-          <h1 className="topbar__title">{currentSection.label}</h1>
+          <p className="topbar__crumbs">
+            <span className="topbar__crumb">{GROUP_LABELS[currentSection.group]}</span>
+            <ChevronRight aria-hidden="true" size={14} className="topbar__crumb-sep" />
+            <span className="topbar__crumb topbar__crumb--current">{currentSection.label}</span>
+          </p>
           <div className="topbar__user">
-            <span>
+            <span className="avatar avatar--blue" aria-hidden="true">
+              {initials(employee.full_name)}
+            </span>
+            <span className="topbar__who">
               <strong>{employee.full_name}</strong>
               <span className="topbar__role">{employee.role_label}</span>
             </span>
@@ -183,8 +227,25 @@ export function DashboardLayout({ employee, session, versionLabel, refreshMe, on
             </button>
           </div>
         </header>
-        <div className="dashboard__content">{renderPage()}</div>
+        <main className={entering ? "dashboard__content dashboard__content--entering" : "dashboard__content"} key={current}>
+          <div className="page-heading">
+            <p className="page-heading__kicker">{heading.kicker}</p>
+            <h1 className="page-heading__title">{heading.title}</h1>
+            <p className="page-heading__subtitle">{heading.subtitle}</p>
+          </div>
+          {renderPage()}
+        </main>
       </div>
     </div>
   );
+}
+
+/** "Kofi Mensah" -> "KM" (shown in the round avatar). */
+function initials(name: string): string {
+  return name
+    .trim()
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((part) => part[0]?.toUpperCase() ?? "")
+    .join("");
 }
