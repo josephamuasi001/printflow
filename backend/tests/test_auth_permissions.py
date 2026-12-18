@@ -62,8 +62,8 @@ def test_every_route_has_exactly_one_access_marker(settings: Settings) -> None:
     for methods, path, dependant in routes:
         rules = _rules(dependant)
         assert len(rules) == 1, f"{sorted(methods)} {path} has {len(rules)} access markers"
-    # Existing routes, Phase 9/10, Phase 11 audit/backup routes, and G5 customer-notified.
-    assert len(routes) == 114
+    # Existing routes, Phase 9/10, Phase 11 audit/backup routes, G5 customer-notified and U2 dashboard/today.
+    assert len(routes) == 115
 
 
 def test_marker_check_detects_unmarked_and_double_marked_routes(settings: Settings) -> None:
@@ -147,6 +147,7 @@ def test_route_access_table(settings: Settings) -> None:
         ("POST", "/api/v1/customers/{customer_id}/unarchive"): customers_manage,
         ("GET", "/api/v1/customers/{customer_id}/orders"): orders_view_all,
         ("GET", "/api/v1/orders"): orders_view,
+        ("GET", "/api/v1/dashboard/today"): orders_view,
         ("POST", "/api/v1/orders"): orders_manage,
         ("GET", "/api/v1/orders/{order_id}"): orders_view,
         ("PATCH", "/api/v1/orders/{order_id}"): orders_manage,
