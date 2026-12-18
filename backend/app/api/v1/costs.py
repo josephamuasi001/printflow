@@ -17,6 +17,7 @@ from backend.app.auth.sessions import AuthContext
 from backend.app.core.errors import ApiError
 from backend.app.db.session import Database
 from backend.app.services import costs, money, reports
+from backend.app.services.payments import METHOD_LABELS
 from backend.app.services.pricing import engine
 
 router = APIRouter(tags=["costs and reports"])
@@ -151,6 +152,40 @@ class CashReportOut(BaseModel):
     change_pesewas: int
     applied_pesewas: int
     cancelled_order_applied_pesewas: int
+
+
+class SummaryBucketOut(BaseModel):
+    key: str
+    applied_pesewas: int
+
+
+class SummaryMethodOut(BaseModel):
+    method: str
+    method_label: str
+    payments: int
+    applied_pesewas: int
+
+
+class SummaryServiceOut(BaseModel):
+    service_id: uuid.UUID | None
+    name: str | None
+    kind: Literal["service", "unpriced", "other"]
+    lines: int
+    copies: int
+
+
+class SummaryReportOut(BaseModel):
+    date_from: date
+    date_to: date
+    granularity: Literal["hour_block", "day", "week", "month", "year"]
+    revenue_pesewas: int
+    payments: int
+    buckets: list[SummaryBucketOut]
+    orders: int
+    status_counts: dict[str, int]
+    collected: int
+    methods: list[SummaryMethodOut]
+    services: list[SummaryServiceOut]
 
 
 def _plain(value: Decimal) -> str:
@@ -376,4 +411,43 @@ def get_cash_report(
         change_pesewas=report.change_pesewas,
         applied_pesewas=report.applied_pesewas,
         cancelled_order_applied_pesewas=report.cancelled_order_applied_pesewas,
+    )
+
+
+@router.get("/reports/summary", response_model=SummaryReportOut)
+def get_summary_report(
+    request: Request,
+    response: Response,
+    date_to: date = Query(),
+    date_from: date | None = Query(default=None),
+    auth: AuthContext = require(Permission.REPORTS_VIEW),
+) -> SummaryReportOut:
+    """UI revamp U3: the Reports & Analytics figures for one period. Without
+    ``date_from``: all time (from the first recorded order or payment)."""
+    _no_store(response)
+    with translate_service_errors():
+        report = reports.summary_report(_database(request), auth, date_from=date_from, date_to=date_to)
+    return SummaryReportOut(
+        date_from=report.date_from,
+        date_to=report.date_to,
+        granularity=report.granularity,  # type: ignore[arg-type]
+        revenue_pesewas=report.revenue_pesewas,
+        payments=report.payments,
+        buckets=[SummaryBucketOut(key=b.key, applied_pesewas=b.applied_pesewas) for b in report.buckets],
+        orders=report.orders,
+        status_counts=report.status_counts,
+        collected=report.collected,
+        methods=[
+            SummaryMethodOut(
+                method=m.method,
+                method_label=METHOD_LABELS.get(m.method, m.method),
+                payments=m.payments,
+                applied_pesewas=m.applied_pesewas,
+            )
+            for m in report.methods
+        ],
+        services=[
+            SummaryServiceOut(service_id=x.service_id, name=x.name, kind=x.kind, lines=x.lines, copies=x.copies)  # type: ignore[arg-type]
+            for x in report.services
+        ],
     )
