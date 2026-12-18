@@ -75,7 +75,13 @@ export function DashboardLayout({ employee, session, versionLabel, refreshMe, on
     if (!allowed) return null;
     switch (current) {
       case "overview":
-        return <OverviewPage employee={employee} sections={sections} onOpen={(id) => open(id)} />;
+        return (
+          <OverviewPage
+            employee={employee}
+            onOpen={(id) => open(id)}
+            onOpenOrder={(orderId) => open("orders", { orders: { kind: "open", orderId } })}
+          />
+        );
       case "customers":
         return (
           <CustomersPage
