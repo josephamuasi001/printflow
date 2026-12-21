@@ -492,6 +492,9 @@ body {
 }
 
 .sidebar__brand-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-size: 17px;
   font-weight: 700;
   letter-spacing: -0.035em;
@@ -1797,6 +1800,13 @@ body {
   body.printing-receipt .dashboard__content > :not(.payment-receipt) {
     display: none !important;
   }
+}
+
+/* S3: the shop's name at the top of a payment receipt */
+.payment-receipt__shop {
+  margin: 0;
+  font-size: 1.25rem;
+  font-weight: 700;
 }
 
 /* --- Phase 7: documents and the customer portal ------------------------------ */

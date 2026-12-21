@@ -1,6 +1,7 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 
 import { login, type SignInResponse } from "../api/auth";
+import { getShopName } from "../api/shop";
 import { AuthCard, describeError, Field, FormError, Notice, type ErrorView } from "../components/Form";
 
 interface Props {
@@ -15,6 +16,18 @@ export function LoginScreen({ notice, initialUsername, onSignedIn, onForgot }: P
   const [password, setPassword] = useState("");
   const [error, setError] = useState<ErrorView | null>(null);
   const [busy, setBusy] = useState(false);
+  const [shopName, setShopName] = useState<string | null>(null);
+
+  // S3: say which shop this is. Signing in works the same if this fails.
+  useEffect(() => {
+    let active = true;
+    getShopName()
+      .then((name) => active && setShopName(name))
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, []);
 
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -30,7 +43,7 @@ export function LoginScreen({ notice, initialUsername, onSignedIn, onForgot }: P
   }
 
   return (
-    <AuthCard title="Sign in">
+    <AuthCard title={shopName ? `Sign in to ${shopName}` : "Sign in"}>
       {notice && <Notice>{notice}</Notice>}
       <form onSubmit={submit} noValidate>
         <Field id="username" label="Username" value={username} onChange={setUsername} autoComplete="off" autoFocus={!initialUsername} maxLength={64} />

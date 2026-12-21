@@ -6,7 +6,7 @@ import { FormError, Notice, type ErrorView } from "../../../components/Form";
 
 /** Same limits as backend/app/services/portal/settings.py (the backend checks again). */
 const MOMO_NUMBER_MAX = 30;
-const MOMO_NAME_MAX = 60;
+const MOMO_NAME_MAX = 80; // the same limits as Settings -> Shop details
 
 interface Props {
   explain: (error: unknown) => ErrorView;
@@ -201,6 +201,7 @@ function MomoForm({
       <p className="muted">
         Customers who choose MoMo see this number and name and send the money themselves. PrintFlow cannot see MoMo
         transfers: when the money arrives, record the payment on the order as usual. Leave both empty to offer cash only.
+        These are the shop's own MoMo details, the same as in Settings, Shop details.
       </p>
       <div className="form-grid form-grid--top">
         <div className="field">

@@ -120,7 +120,10 @@ export function SettingsPage({ refreshMe, onShopChanged }: Props) {
           />
         </div>
         <h3>Mobile Money</h3>
-        <p className="muted">The number customers send payments to, as it shows on their phone when they pay.</p>
+        <p className="muted">
+          The number customers send payments to, as it shows on their phone when they pay. With both the number and the
+          account name, customers ordering from their phones can choose to pay by MoMo.
+        </p>
         <div className="form-grid">
           <Field id="shop-momo-number" label="MoMo number (optional)" type="tel" value={draft.momo_number} onChange={set("momo_number")} autoComplete="off" maxLength={SHOP_LIMITS.phone} required={false} />
           <Field id="shop-momo-name" label="MoMo account name (optional)" value={draft.momo_name} onChange={set("momo_name")} autoComplete="off" maxLength={SHOP_LIMITS.momo_name} required={false} />

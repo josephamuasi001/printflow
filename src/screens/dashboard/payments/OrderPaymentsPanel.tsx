@@ -7,6 +7,7 @@ import {
   type PaymentMethod,
   type PaymentReceipt,
 } from "../../../api/payments";
+import { getShop, type ShopProfile } from "../../../api/shop";
 import { FormError, Notice, type ErrorView } from "../../../components/Form";
 import { formatDateTime } from "../../../utils/format";
 import { formatPesewas } from "../../../utils/money";
@@ -33,6 +34,8 @@ export function OrderPaymentsPanel({ history, loadError, canIssueReceipt, onUpda
   const [message, setMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [receipt, setReceipt] = useState<PaymentReceipt | null>(null);
+  // S3: the shop's name, contacts and receipt message head and close the receipt.
+  const [shop, setShop] = useState<ShopProfile | null>(null);
   const requestKey = useRef<string | null>(null);
 
   useEffect(() => {
@@ -68,7 +71,9 @@ export function OrderPaymentsPanel({ history, loadError, canIssueReceipt, onUpda
     setError(null);
     setMessage(null);
     try {
-      setReceipt(await issuePaymentReceipt(paymentId));
+      const [issued, profile] = await Promise.all([issuePaymentReceipt(paymentId), getShop().catch(() => null)]);
+      setShop(profile);
+      setReceipt(issued);
     } catch (caught) {
       setError(explain(caught));
     } finally {
@@ -200,7 +205,11 @@ export function OrderPaymentsPanel({ history, loadError, canIssueReceipt, onUpda
             <button type="button" className="button" onClick={() => window.print()}>Print receipt…</button>
             <button type="button" className="button button--secondary" onClick={() => setReceipt(null)}>Close receipt</button>
           </div>
-          <h2>PrintFlow payment receipt</h2>
+          {shop?.name && <p className="payment-receipt__shop">{shop.name}</p>}
+          {shop && (shop.location || shop.phone) && (
+            <p className="muted">{[shop.location, shop.phone].filter(Boolean).join(" · ")}</p>
+          )}
+          <h2>Payment receipt</h2>
           <p><strong>{receipt.receipt_number}</strong></p>
           <p>Order: <strong>{receipt.order_number}</strong></p>
           <p>Customer: {receipt.customer_name || "Walk-in"}</p>
@@ -214,7 +223,7 @@ export function OrderPaymentsPanel({ history, loadError, canIssueReceipt, onUpda
           <p>Balance before payment: {formatPesewas(receipt.balance_before_pesewas)}</p>
           <p>Balance after payment: <strong>{formatPesewas(receipt.balance_after_pesewas)}</strong></p>
           <p>Received by: {receipt.employee_name}</p>
-          <p className="muted">Thank you.</p>
+          <p className="muted">{shop?.receipt_footer || "Thank you."}</p>
         </section>
       )}
     </>

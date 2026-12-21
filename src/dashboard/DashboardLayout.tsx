@@ -58,21 +58,20 @@ export function DashboardLayout({ employee, session, versionLabel, refreshMe, on
   }
   const sections = visibleSections(employee);
 
-  // S1: an owner whose shop has no name yet in PrintFlow (a new
-  // installation, or one set up before shop details existed) is reminded on
-  // every page until they add it.
+  // The shop's details: its name heads the sidebar for everyone (S3). An
+  // owner whose shop has no name yet (an installation set up before shop
+  // details existed) is reminded on every page until they add it (S1).
   const canSetUpShop = employee.permissions.includes("settings.manage");
   const [shop, setShop] = useState<ShopProfile | null>(null);
   useEffect(() => {
-    if (!canSetUpShop) return undefined;
     let active = true;
     getShop()
       .then((profile) => active && setShop(profile))
-      .catch(() => undefined); // the reminder is a convenience; pages show their own errors
+      .catch(() => undefined); // a convenience; pages show their own errors
     return () => {
       active = false;
     };
-  }, [canSetUpShop]);
+  }, []);
   const remindShop = canSetUpShop && shop !== null && !shop.set_up && current !== "settings";
 
   // If the employee's permissions shrink while a section is open (an admin
@@ -190,8 +189,19 @@ export function DashboardLayout({ employee, session, versionLabel, refreshMe, on
             <Printer size={22} />
           </span>
           <span className="sidebar__brand-text">
-            <span className="sidebar__brand-name">PrintFlow</span>
-            <span className="sidebar__brand-tagline">Print Shop Management</span>
+            {shop?.name ? (
+              <>
+                <span className="sidebar__brand-name" title={shop.name}>
+                  {shop.name}
+                </span>
+                <span className="sidebar__brand-tagline">PrintFlow</span>
+              </>
+            ) : (
+              <>
+                <span className="sidebar__brand-name">PrintFlow</span>
+                <span className="sidebar__brand-tagline">Print Shop Management</span>
+              </>
+            )}
           </span>
         </div>
         <nav aria-label="Sections" className="sidebar__nav">
