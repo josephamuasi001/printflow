@@ -43,7 +43,19 @@ export function getSetupStatus(): Promise<{ needs_setup: boolean }> {
   return apiRequest("/api/v1/auth/setup-status");
 }
 
-export function setupOwner(body: { username: string; full_name: string; password: string }): Promise<SetupResponse> {
+/** The "Create your shop" steps; sent with the owner's account in one request. */
+export interface ShopSetup {
+  name: string;
+  phone: string | null;
+  location: string | null;
+  momo_number: string | null;
+  momo_name: string | null;
+  order_code: string;
+  /** Common service and paper names, never prices. */
+  starter_catalogue: boolean;
+}
+
+export function setupOwner(body: { username: string; full_name: string; password: string; shop?: ShopSetup }): Promise<SetupResponse> {
   return apiRequest("/api/v1/auth/setup", { method: "POST", body });
 }
 

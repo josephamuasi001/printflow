@@ -276,6 +276,60 @@ body {
   color: var(--color-muted);
 }
 
+/* First-run "Create your shop" steps */
+.setup-steps {
+  display: flex;
+  gap: 6px;
+  margin: 0 0 16px;
+  padding: 0;
+  list-style: none;
+}
+
+.setup-steps__step {
+  flex: 1;
+  padding-top: 8px;
+  font-size: 0.8rem;
+  color: var(--color-muted);
+  border-top: 3px solid var(--color-border);
+}
+
+.setup-steps__step--done {
+  border-top-color: var(--color-primary);
+}
+
+.setup-steps__step--current {
+  font-weight: 600;
+  color: var(--color-text);
+  border-top-color: var(--color-primary);
+}
+
+.setup-step-title {
+  margin: 0 0 8px;
+  font-size: 1rem;
+}
+
+.setup-example {
+  margin: 0 0 16px;
+  padding: 10px 12px;
+  font-variant-numeric: tabular-nums;
+  background: var(--color-row-hover);
+  border-radius: var(--radius);
+}
+
+.setup-starter {
+  align-items: flex-start;
+  margin-bottom: 8px;
+}
+
+.setup-starter input {
+  margin-top: 4px;
+}
+
+.setup-actions {
+  justify-content: flex-end;
+  margin-top: 16px;
+}
+
 .field {
   margin-bottom: 14px;
 }

@@ -31,6 +31,10 @@ const FIELD_NAMES: Record<string, string> = {
   customer_notes: "Customer notes",
   reason: "Reason",
   code: "Shop code",
+  order_code: "Shop code",
+  location: "Location",
+  momo_number: "Mobile Money number",
+  momo_name: "Mobile Money account name",
   version: "Version",
 };
 
