@@ -7,6 +7,8 @@ import { AuthCard, describeError, Field, FormError, PASSWORD_HINT, type ErrorVie
 
 interface Props {
   onDone: (result: SetupResponse) => void;
+  /** M2: back to Choose your shop (only when this PC has other shops). */
+  onSwitchShop?: () => void;
 }
 
 type Step = 0 | 1 | 2;
@@ -36,7 +38,7 @@ function cleanCode(value: string): string {
 }
 
 /** First run only: create the shop and its Owner/Admin account in three short steps. */
-export function SetupScreen({ onDone }: Props) {
+export function SetupScreen({ onDone, onSwitchShop }: Props) {
   const [step, setStep] = useState<Step>(0);
 
   const [shopName, setShopName] = useState("");
@@ -222,6 +224,11 @@ export function SetupScreen({ onDone }: Props) {
           </button>
         </div>
       </form>
+      {onSwitchShop && step === 0 && (
+        <button type="button" className="link-button" disabled={busy} onClick={onSwitchShop}>
+          Back to the shops on this PC
+        </button>
+      )}
     </AuthCard>
   );
 }

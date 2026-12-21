@@ -1,4 +1,4 @@
-import { Bell, CheckCircle2, ChevronDown, CircleUser, Inbox, LogOut, Search } from "lucide-react";
+import { ArrowLeftRight, Bell, CheckCircle2, ChevronDown, CircleUser, Inbox, LogOut, Search } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import type { Employee } from "../api/auth";
@@ -45,11 +45,14 @@ export function TopBarTools({
   onOpenOrder,
   onOpenAccount,
   onSignOut,
+  onSwitchShop,
 }: {
   employee: Employee;
   onOpenOrder: (orderId: string) => void;
   onOpenAccount: () => void;
   onSignOut: () => void;
+  /** M2: sign out and choose another shop on this PC. */
+  onSwitchShop: () => void;
 }) {
   const [popover, setPopover] = useState<Popover>(null);
   const canSeeOrders = employee.permissions.includes("orders.view");
@@ -72,6 +75,7 @@ export function TopBarTools({
           onOpenAccount();
         }}
         onSignOut={onSignOut}
+        onSwitchShop={onSwitchShop}
       />
     </div>
   );
@@ -255,6 +259,7 @@ function UserMenu({
   close,
   onOpenAccount,
   onSignOut,
+  onSwitchShop,
 }: {
   employee: Employee;
   open: boolean;
@@ -262,6 +267,7 @@ function UserMenu({
   close: () => void;
   onOpenAccount: () => void;
   onSignOut: () => void;
+  onSwitchShop: () => void;
 }) {
   const box = useRef<HTMLDivElement>(null);
   useDismiss(box, open, close);
@@ -281,6 +287,9 @@ function UserMenu({
         <div className="popover popover--user">
           <button type="button" className="popover__item" onClick={onOpenAccount}>
             <CircleUser size={16} aria-hidden="true" /> My account
+          </button>
+          <button type="button" className="popover__item" onClick={onSwitchShop}>
+            <ArrowLeftRight size={16} aria-hidden="true" /> Switch shop
           </button>
           <button type="button" className="popover__item" onClick={onSignOut}>
             <LogOut size={16} aria-hidden="true" /> Sign out

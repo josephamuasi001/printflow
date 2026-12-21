@@ -9,9 +9,11 @@ interface Props {
   initialUsername: string;
   onSignedIn: (result: SignInResponse) => void;
   onForgot: () => void;
+  /** M2: choose another shop on this PC, or create a new one. */
+  onSwitchShop?: () => void;
 }
 
-export function LoginScreen({ notice, initialUsername, onSignedIn, onForgot }: Props) {
+export function LoginScreen({ notice, initialUsername, onSignedIn, onForgot, onSwitchShop }: Props) {
   const [username, setUsername] = useState(initialUsername);
   const [password, setPassword] = useState("");
   const [error, setError] = useState<ErrorView | null>(null);
@@ -56,6 +58,11 @@ export function LoginScreen({ notice, initialUsername, onSignedIn, onForgot }: P
       <button type="button" className="link-button" onClick={onForgot}>
         Owner forgot the password? Use the recovery code
       </button>
+      {onSwitchShop && (
+        <button type="button" className="link-button" onClick={onSwitchShop}>
+          Another shop? Switch shop or create a new one
+        </button>
+      )}
     </AuthCard>
   );
 }

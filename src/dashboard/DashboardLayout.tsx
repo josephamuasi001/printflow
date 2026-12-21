@@ -29,6 +29,8 @@ interface Props {
   versionLabel: string;
   refreshMe: () => Promise<void>;
   onSignOut: () => void;
+  /** M2: sign out and go to Choose your shop. */
+  onSwitchShop: () => void;
 }
 
 const GROUP_ORDER: SectionGroup[] = ["work", "admin", "personal"];
@@ -42,7 +44,7 @@ const ENTRANCE_MS = 900;
  * Hiding a section is a convenience. The backend refuses the section's API
  * calls for anyone without the permission, whatever React shows.
  */
-export function DashboardLayout({ employee, session, versionLabel, refreshMe, onSignOut }: Props) {
+export function DashboardLayout({ employee, session, versionLabel, refreshMe, onSignOut, onSwitchShop }: Props) {
   const [current, setCurrent] = useState<SectionId>("overview");
   // Opening a section (again) starts it fresh; another section can ask it to
   // start on a particular order or customer.
@@ -259,7 +261,7 @@ export function DashboardLayout({ employee, session, versionLabel, refreshMe, on
             <ChevronRight aria-hidden="true" size={14} className="topbar__crumb-sep" />
             <span className="topbar__crumb topbar__crumb--current">{currentSection.label}</span>
           </p>
-          <TopBarTools employee={employee} onOpenOrder={openOrder} onOpenAccount={() => open("account")} onSignOut={onSignOut} />
+          <TopBarTools employee={employee} onOpenOrder={openOrder} onOpenAccount={() => open("account")} onSignOut={onSignOut} onSwitchShop={onSwitchShop} />
         </header>
         <main className={entering ? "dashboard__content dashboard__content--entering" : "dashboard__content"} key={current}>
           <div className="page-heading">
