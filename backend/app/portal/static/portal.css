@@ -1,4 +1,4 @@
-/* Faya Consult customer portal and tracking page (Phase 7 M4; Phase 12; P1).
+/* Customer portal and tracking page (Phase 7 M4; Phase 12; P1).
    Bold app style: a red header, clean white cards, grey filled fields, pill
    chips, a "− 1 +" copies stepper and a bottom bar with the price beside a
    dark Send button. Plain CSS, no web fonts, no images (works offline on the
@@ -112,6 +112,11 @@ main {
   text-align: center;
   font-size: 0.82rem;
   color: var(--muted);
+}
+
+.foot-contact {
+  display: block;
+  margin-top: 4px;
 }
 
 /* --- Progress chips (like category chips) --------------------------------------- */

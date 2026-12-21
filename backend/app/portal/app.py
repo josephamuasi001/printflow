@@ -71,6 +71,7 @@ from backend.app.db.session import Database
 from backend.app.models import document as doc
 from backend.app.models import portal as portal_model
 from backend.app.services import money, order_pricing
+from backend.app.services import shop as shop_service
 from backend.app.services.documents import isolation, storage
 from backend.app.services.portal import print_options
 from backend.app.services.portal import requests as portal_requests
@@ -265,6 +266,15 @@ class PaymentOut(BaseModel):
     balance: str
     momo_number: str | None  # the shop's MoMo number; None: MoMo not offered
     momo_name: str | None
+
+
+class ShopOut(BaseModel):
+    """What the customer pages say about the shop (S3). Shown to anyone on
+    the shop's Wi-Fi, like the sign above the counter: no secrets here."""
+
+    name: str | None
+    phone: str | None
+    location: str | None
 
 
 class StepOut(BaseModel):
@@ -514,6 +524,11 @@ def create_portal_app(
         if wake_preparation is not None:
             wake_preparation()
         return _track_out(view)
+
+    @app.get("/api/shop", response_model=ShopOut)
+    def shop_details() -> ShopOut:
+        profile = shop_service.get_profile(database)
+        return ShopOut(name=profile.name, phone=profile.phone, location=profile.location)
 
     @app.get("/api/track", response_model=TrackOut)
     def track(token: Token) -> TrackOut:

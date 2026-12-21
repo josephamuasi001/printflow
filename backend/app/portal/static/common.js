@@ -98,6 +98,26 @@ var Portal = (function () {
     return (bytes / (1024 * 1024)).toFixed(1) + " MB";
   }
 
+  /* S3: the shop's own name (and phone and location in the footer). The
+     page works the same if this fails; it then just says PrintFlow. */
+  function showShop() {
+    api("/api/shop").then(function (shop) {
+      if (!shop || !shop.name) return;
+      Array.prototype.forEach.call(document.querySelectorAll(".shop-name"), function (node) {
+        node.textContent = shop.name;
+      });
+      document.title = shop.name + " – " + document.title;
+      var contact = [shop.location, shop.phone].filter(Boolean).join(" · ");
+      var box = byId("shop-contact");
+      if (box && contact) {
+        box.textContent = contact;
+        box.hidden = false;
+      }
+    }, function () {});
+  }
+
+  showShop();
+
   return {
     byId: byId,
     element: element,
