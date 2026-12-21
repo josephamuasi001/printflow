@@ -248,6 +248,77 @@ impl BackendManager {
         Ok(())
     }
 
+    /// Run the backend as a helper (M3 shop copies) and return its stdout.
+    fn run_helper(&self, args: &[&std::ffi::OsStr]) -> Result<String, String> {
+        let mut command = helper_command(&self.resource_dir, args)?;
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+        }
+        let output = command
+            .env("PYTHONIOENCODING", "utf-8")
+            .stdin(Stdio::null())
+            .output()
+            .map_err(|error| format!("Could not start the helper: {error}"))?;
+        if !output.status.success() {
+            let reason = String::from_utf8_lossy(&output.stderr).trim().trim_start_matches("PrintFlow backend: ").to_string();
+            return Err(if reason.is_empty() { format!("The helper failed ({})", output.status) } else { reason });
+        }
+        Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+    }
+
+    /// Shop copies on the Desktop and USB drives (M3).
+    pub fn list_shop_copies(&self) -> Result<Vec<ShopCopy>, String> {
+        let output = self.run_helper(&["--list-shop-copies".as_ref()])?;
+        serde_json::from_str(output.trim()).map_err(|error| format!("The list of shop copies could not be read: {error}"))
+    }
+
+    /// M3: the open shop's copy was made; check it once more with the shop
+    /// closed, then remove the shop from this PC and open the main shop.
+    /// If the check fails, nothing is removed and the shop opens again.
+    pub fn remove_shop_after_move(self: &Arc<Self>, copy_path: &str) -> Result<(), String> {
+        let id = self.shop_id();
+        let shop_dir = self.data_dir();
+        self.shutdown();
+        let checked = self.run_helper(&[
+            "--verify-shop-copy".as_ref(),
+            std::ffi::OsStr::new(copy_path),
+            shop_dir.as_os_str(),
+        ]);
+        if let Err(error) = checked {
+            desktop_log::warn(&format!("Shop not removed, the copy check failed: {error}"));
+            self.open_shop(&id)?;
+            return Err(format!("Nothing was removed: {error}"));
+        }
+        let removed = shops::remove(&self.root_dir, &id);
+        match &removed {
+            Ok(()) => desktop_log::info("Shop moved off this PC after its copy was checked"),
+            Err(error) => desktop_log::error(&format!("Removing the moved shop did not finish: {error}")),
+        }
+        self.open_shop(shops::MAIN_ID)?;
+        removed
+    }
+
+    /// M3: bring a shop in from a copy into a new folder, then open it.
+    pub fn bring_in_shop(self: &Arc<Self>, copy_path: &str) -> Result<String, String> {
+        let id = shops::create(&self.root_dir, || token::generate().map(|token| token[..32].to_string()))?;
+        let target = shops::folder(&self.root_dir, &id)?;
+        let output = match self.run_helper(&["--import-shop-copy".as_ref(), std::ffi::OsStr::new(copy_path), target.as_os_str()]) {
+            Ok(output) => output,
+            Err(error) => {
+                shops::discard_new(&self.root_dir, &id);
+                return Err(error);
+            }
+        };
+        if let Ok(copy) = serde_json::from_str::<ShopCopy>(output.trim()) {
+            let _ = shops::remember_name(&self.root_dir, &id, &copy.shop_name);
+        }
+        desktop_log::info("Shop brought in from a copy");
+        self.open_shop(&id)?;
+        Ok(id)
+    }
+
     /// Make an empty folder for a new shop and open it; the first-run
     /// "Create your shop" steps then set it up.
     pub fn create_shop(self: &Arc<Self>) -> Result<String, String> {
@@ -697,8 +768,13 @@ fn rollback_restore(files: &[(PathBuf, PathBuf)]) -> Result<(), String> {
     }
 }
 
+fn recovery_helper_command(resource_dir: &Path, backup_id: &str) -> Result<Command, String> {
+    helper_command(resource_dir, &["--stage-restore", backup_id])
+}
+
+/// The backend started as a short-lived helper (restore staging, shop copies).
 #[cfg(debug_assertions)]
-fn recovery_helper_command(_resource_dir: &Path, backup_id: &str) -> Result<Command, String> {
+fn helper_command<S: AsRef<std::ffi::OsStr>>(_resource_dir: &Path, args: &[S]) -> Result<Command, String> {
     let project_root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .ok_or("could not determine the project folder")?;
@@ -707,20 +783,18 @@ fn recovery_helper_command(_resource_dir: &Path, backup_id: &str) -> Result<Comm
         return Err(format!("Python virtual environment not found at {}", python.display()));
     }
     let mut command = Command::new(python);
-    command
-        .args(["-m", "backend.app", "--stage-restore", backup_id])
-        .current_dir(project_root);
+    command.args(["-m", "backend.app"]).args(args).current_dir(project_root);
     Ok(command)
 }
 
 #[cfg(not(debug_assertions))]
-fn recovery_helper_command(resource_dir: &Path, backup_id: &str) -> Result<Command, String> {
+fn helper_command<S: AsRef<std::ffi::OsStr>>(resource_dir: &Path, args: &[S]) -> Result<Command, String> {
     let backend = resource_dir.join(BUNDLED_BACKEND_FILENAME);
     if !backend.is_file() {
-        return Err(format!("The bundled recovery helper is missing at {}", backend.display()));
+        return Err(format!("The bundled helper is missing at {}", backend.display()));
     }
     let mut command = Command::new(backend);
-    command.args(["--stage-restore", backup_id]).current_dir(resource_dir);
+    command.args(args).current_dir(resource_dir);
     Ok(command)
 }
 
@@ -845,6 +919,41 @@ pub fn get_backend_info(manager: State<'_, Arc<BackendManager>>) -> BackendInfo 
 #[tauri::command]
 pub fn restart_backend(manager: State<'_, Arc<BackendManager>>) {
     manager.launch();
+}
+
+/// A shop copy found on the Desktop or a USB drive (M3), as the helper lists it.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ShopCopy {
+    path: String,
+    shop_name: String,
+    created_at: String,
+    bytes: u64,
+}
+
+#[tauri::command]
+pub async fn list_shop_copies(manager: State<'_, Arc<BackendManager>>) -> Result<Vec<ShopCopy>, String> {
+    let manager = Arc::clone(&manager);
+    tauri::async_runtime::spawn_blocking(move || manager.list_shop_copies())
+        .await
+        .map_err(|error| error.to_string())?
+}
+
+/// After the backend made the checked copy: check again, remove the shop, open main.
+#[tauri::command]
+pub async fn remove_shop_after_move(copy_path: String, manager: State<'_, Arc<BackendManager>>) -> Result<(), String> {
+    let manager = Arc::clone(&manager);
+    tauri::async_runtime::spawn_blocking(move || manager.remove_shop_after_move(&copy_path))
+        .await
+        .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+pub async fn bring_in_shop(copy_path: String, manager: State<'_, Arc<BackendManager>>) -> Result<String, String> {
+    let manager = Arc::clone(&manager);
+    tauri::async_runtime::spawn_blocking(move || manager.bring_in_shop(&copy_path))
+        .await
+        .map_err(|error| error.to_string())?
 }
 
 /// The shops on this PC (M1), and which one is open.

@@ -162,6 +162,46 @@ pub fn create(root: &Path, new_id: impl FnOnce() -> io::Result<String>) -> Resul
     Ok(id)
 }
 
+/// What makes up a shop inside its folder. For "main" these sit in the root,
+/// beside shops.json, the shared desktop log and the other shops, which stay.
+const SHOP_PARTS: [&str; 4] = ["documents", "backups", "quarantine", "data"];
+
+/// Remove a shop's data from this PC (M3). Only call after its copy was
+/// checked. Another shop's folder is first renamed out of the list, so even a
+/// half-finished removal never shows a broken shop.
+pub fn remove(root: &Path, id: &str) -> Result<(), String> {
+    let folder = folder(root, id)?;
+    if id == MAIN_ID {
+        // The database last: until then the shop can still be opened.
+        for part in SHOP_PARTS {
+            let path = folder.join(part);
+            if path.exists() {
+                fs::remove_dir_all(&path).map_err(|error| format!("Could not remove the shop's {part} folder: {error}"))?;
+            }
+        }
+    } else {
+        let leaving = root.join(SHOPS_DIR).join(format!("removing-{id}"));
+        fs::rename(&folder, &leaving).map_err(|error| format!("Could not remove the shop: {error}"))?;
+        fs::remove_dir_all(&leaving).map_err(|error| format!("The shop is out of the list, but some files could not be deleted: {error}"))?;
+    }
+    let mut registry = read_registry(root);
+    registry.names.remove(id);
+    if registry.last_opened.as_deref() == Some(id) {
+        registry.last_opened = None;
+    }
+    write_registry(root, &registry).map_err(|error| format!("Could not save the list of shops: {error}"))
+}
+
+/// Forget a folder that never became a shop (a failed bring-in).
+pub fn discard_new(root: &Path, id: &str) {
+    if id == MAIN_ID {
+        return;
+    }
+    if let Ok(path) = folder(root, id) {
+        let _ = fs::remove_dir_all(path);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -245,6 +285,34 @@ mod tests {
         assert!(remember_name(&root, "main", &"x".repeat(81)).is_err());
         assert!(create(&root, || Ok("../evil".into())).is_err());
         assert!(create(&root, || Ok("main".into())).is_err());
+    }
+
+    #[test]
+    fn removing_a_shop_keeps_everything_else() {
+        let root = temp_root("remove");
+        for part in ["data", "documents", "backups", "logs"] {
+            fs::create_dir_all(root.join(part)).unwrap();
+            fs::write(root.join(part).join("file"), b"x").unwrap();
+        }
+        let other = create(&root, || Ok(A.to_string())).unwrap();
+        fs::create_dir_all(root.join("shops").join(&other).join("data")).unwrap();
+        remember_name(&root, "main", "Old Main").unwrap();
+        remember_name(&root, &other, "Other Shop").unwrap();
+        remember_opened(&root, &other).unwrap();
+
+        remove(&root, &other).unwrap();
+        assert!(!root.join("shops").join(&other).exists());
+        assert!(!root.join("shops").join(format!("removing-{other}")).exists());
+        assert!(root.join("data").join("file").exists(), "main untouched");
+        assert_eq!(last_opened(&root), "main");
+
+        remove(&root, "main").unwrap();
+        for part in ["data", "documents", "backups"] {
+            assert!(!root.join(part).exists(), "{part} removed");
+        }
+        assert!(root.join("logs").join("file").exists(), "the shared desktop log stays");
+        assert_eq!(list(&root), vec![Shop { id: "main".into(), name: None, set_up: false }]);
+        assert!(remove(&root, "../x").is_err());
     }
 
     #[test]
