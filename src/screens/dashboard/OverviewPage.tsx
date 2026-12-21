@@ -25,6 +25,7 @@ import { describeError, FormError, type ErrorView } from "../../components/Form"
 import type { SectionId } from "../../dashboard/sections";
 import { formatDate } from "../../utils/format";
 import { formatPesewas } from "../../utils/money";
+import { GettingStartedCard } from "./GettingStartedCard";
 import { OrderBadges } from "./orders/OrderStatusBadge";
 
 interface Props {
@@ -65,6 +66,7 @@ export function OverviewPage({ employee, onOpen, onOpenOrder }: Props) {
   }, [load]);
 
   const canReport = employee.permissions.includes("reports.view");
+  const isOwner = employee.permissions.includes("settings.manage");
 
   return (
     <>
@@ -84,6 +86,7 @@ export function OverviewPage({ employee, onOpen, onOpenOrder }: Props) {
           </button>
         )}
       </PageActions>
+      {isOwner && <GettingStartedCard onOpen={onOpen} />}
       <FormError error={error} />
       {today && <Overview today={today} onOpen={onOpen} onOpenOrder={onOpenOrder} />}
       {!today && !error && <p className="muted">Loading today's figures…</p>}

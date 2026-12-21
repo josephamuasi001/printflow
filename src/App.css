@@ -3759,3 +3759,70 @@ button.topbar__user:hover {
   grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
   align-items: start;
 }
+
+/* --- S4: the owner's getting-started list on the dashboard ------------------ */
+.getting-started {
+  margin-bottom: 20px;
+}
+
+.getting-started__head {
+  display: flex;
+  gap: 16px;
+  align-items: flex-start;
+  justify-content: space-between;
+}
+
+.getting-started__head h2 {
+  margin: 0 0 4px;
+}
+
+.getting-started__head p {
+  margin: 0;
+}
+
+.getting-started__steps {
+  display: grid;
+  gap: 4px;
+  margin: 16px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.getting-started__step {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  padding: 10px 12px;
+  border-radius: var(--radius);
+}
+
+.getting-started__step:not(.getting-started__step--done) {
+  background: var(--color-row-hover);
+}
+
+.getting-started__icon {
+  flex: none;
+  color: var(--color-muted);
+}
+
+.getting-started__icon--done {
+  color: #16a34a;
+}
+
+.getting-started__text {
+  display: grid;
+  flex: 1;
+  gap: 2px;
+  min-width: 0;
+}
+
+.getting-started__step .button {
+  flex: none;
+  gap: 6px;
+}
+
+.getting-started-show {
+  margin-top: 24px;
+  padding-top: 16px;
+  border-top: 1px solid var(--color-border);
+}

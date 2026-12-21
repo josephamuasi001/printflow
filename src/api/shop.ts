@@ -33,3 +33,22 @@ export function saveShop(profile: ShopProfileInput): Promise<ShopProfile> {
 export async function getShopName(): Promise<string | null> {
   return (await apiRequest<{ name: string | null }>(`${URL}-name`)).name;
 }
+
+/** S4: the owner's getting-started list; every tick comes from the shop's real data. */
+export type GettingStartedKey = "shop" | "prices" | "momo" | "staff" | "portal";
+
+export interface GettingStarted {
+  steps: { key: GettingStartedKey; done: boolean; optional: boolean }[];
+  hidden: boolean;
+  complete: boolean;
+  /** A draft price list exists but nothing is published yet. */
+  prices_drafted: boolean;
+}
+
+export function getGettingStarted(): Promise<GettingStarted> {
+  return apiRequest("/api/v1/settings/getting-started");
+}
+
+export function setGettingStartedHidden(hidden: boolean): Promise<GettingStarted> {
+  return apiRequest("/api/v1/settings/getting-started", { method: "PUT", body: { hidden } });
+}

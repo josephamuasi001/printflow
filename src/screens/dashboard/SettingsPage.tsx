@@ -2,7 +2,7 @@ import { Store } from "lucide-react";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 
 import { ApiError } from "../../api/client";
-import { getShop, saveShop, SHOP_LIMITS, type ShopProfile } from "../../api/shop";
+import { getGettingStarted, getShop, saveShop, setGettingStartedHidden, SHOP_LIMITS, type GettingStarted, type ShopProfile } from "../../api/shop";
 import { describeError, Field, FormError, Notice, type ErrorView } from "../../components/Form";
 
 interface Props {
@@ -148,6 +148,48 @@ export function SettingsPage({ refreshMe, onShopChanged }: Props) {
           </button>
         </div>
       </form>
+      <ShowGettingStarted />
     </section>
+  );
+}
+
+/** S4: bring back the getting-started list the owner hid, while steps remain. */
+function ShowGettingStarted() {
+  const [status, setStatus] = useState<GettingStarted | null>(null);
+  const [error, setError] = useState<ErrorView | null>(null);
+  const [shown, setShown] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    getGettingStarted()
+      .then((next) => active && setStatus(next))
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  if (shown) return <Notice>The getting-started list is back on the Dashboard.</Notice>;
+  if (!status || !status.hidden || status.complete) return null;
+
+  async function show() {
+    setError(null);
+    try {
+      setStatus(await setGettingStartedHidden(false));
+      setShown(true);
+    } catch (caught) {
+      setError(describeError(caught));
+    }
+  }
+
+  return (
+    <div className="getting-started-show">
+      <h3>Getting started</h3>
+      <p className="muted">You hid the list of steps to get your shop ready. Some steps are not done yet.</p>
+      <FormError error={error} />
+      <button type="button" className="button button--secondary" onClick={() => void show()}>
+        Show it on the Dashboard again
+      </button>
+    </div>
   );
 }
