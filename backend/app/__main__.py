@@ -30,6 +30,7 @@ import json
 import logging
 import os
 import socket
+import sqlite3
 import sys
 
 import uvicorn
@@ -103,6 +104,48 @@ def stage_restore_cli(args: list[str]) -> int:
     sys.stdout.write(json.dumps({"restore_id": stage.restore_id}) + "\n")
     sys.stdout.flush()
     return EXIT_OK
+
+
+def shop_copy_cli(command: str, args: list[str]) -> int:
+    """M3 helpers the desktop app runs while no backend is running.
+
+    --list-shop-copies                    the shop copies on the Desktop and USB drives (JSON)
+    --verify-shop-copy COPY SHOP_FOLDER   before removing a shop: the copy is whole and holds it all
+    --import-shop-copy COPY NEW_FOLDER    bring a shop in from a copy into an empty folder
+
+    COPY must be one of the copies --list-shop-copies finds.
+    """
+    from pathlib import Path
+
+    from backend.app.services import shop_transfer
+
+    def info(copy: shop_transfer.CopyInfo) -> dict[str, object]:
+        return {"path": str(copy.path), "shopName": copy.shop_name, "createdAt": copy.created_at, "bytes": copy.bytes}
+
+    try:
+        if command == "--list-shop-copies" and not args:
+            sys.stdout.write(json.dumps([info(copy) for copy in shop_transfer.list_copies()]) + "\n")
+            return EXIT_OK
+        if len(args) != 2:
+            return _fail(f"{command} needs a copy folder and a shop folder", EXIT_CONFIG)
+        copy_dir, shop_dir = Path(args[0]), Path(args[1])
+        if not shop_transfer.is_listed_copy(copy_dir):
+            return _fail("That folder is not a shop copy on the Desktop or a USB drive.", EXIT_CONFIG)
+        if command == "--verify-shop-copy":
+            shop_transfer.verify_against_shop(copy_dir, shop_dir)
+            sys.stdout.write(json.dumps({"ok": True}) + "\n")
+            return EXIT_OK
+        if command == "--import-shop-copy":
+            sys.stdout.write(json.dumps(info(shop_transfer.import_copy(copy_dir, shop_dir))) + "\n")
+            return EXIT_OK
+    except shop_transfer.ShopTransferError as error:
+        return _fail(error.message, EXIT_DATABASE_UNUSABLE)
+    except (OSError, sqlite3.Error) as error:
+        return _fail(f"The shop copy could not be read: {error}", EXIT_DATABASE_UNUSABLE)
+    return _fail(f"unknown shop copy command {command}", EXIT_CONFIG)
+
+
+SHOP_COPY_COMMANDS = ("--list-shop-copies", "--verify-shop-copy", "--import-shop-copy")
 
 
 def bind_loopback_socket() -> socket.socket:
@@ -235,6 +278,8 @@ def main() -> int:
 if __name__ == "__main__":
     if len(sys.argv) > 1 and sys.argv[1] == "--stage-restore":
         sys.exit(stage_restore_cli(sys.argv[2:]))
+    if len(sys.argv) > 1 and sys.argv[1] in SHOP_COPY_COMMANDS:
+        sys.exit(shop_copy_cli(sys.argv[1], sys.argv[2:]))
     if len(sys.argv) > 1 and sys.argv[1] == "--recover-owner":
         from backend.app.tools.recover_owner import main as recover_owner
 
