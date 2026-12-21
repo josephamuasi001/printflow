@@ -33,6 +33,7 @@ import { OrderHistory } from "./OrderHistory";
 import { OrderPricePanel } from "./OrderPricePanel";
 import { OrderPriceSummary } from "./OrderPriceSummary";
 import { OrderBadges } from "./OrderStatusBadge";
+import { useAutoPricing } from "./useAutoPricing";
 import { OrderPaymentsPanel } from "../payments/OrderPaymentsPanel";
 
 interface Props {
@@ -128,6 +129,16 @@ export function OrderDetail({ orderId, message: initialMessage = null, canAddCus
       setLoadError(notFoundOr(error, explain));
     }
   }, [orderId, explain, onChanged]);
+
+  // R2: a converted Office file's line is priced from the customer's choices.
+  const onAutoPriced = useCallback(
+    (text: string) => {
+      setMessage(text);
+      void refresh();
+    },
+    [refresh],
+  );
+  useAutoPricing(order, Boolean(pricing && documents), onAutoPriced);
 
   const apply: Apply = useCallback(
     async (change, text) => {

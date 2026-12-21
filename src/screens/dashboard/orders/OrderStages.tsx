@@ -5,9 +5,12 @@ import { ApiError } from "../../../api/client";
 import {
   describeSettings,
   hasPrintFile,
+  isConvertingOffice,
   isPreparing,
   listDocuments,
   needsOfficePreparation,
+  officeProgram,
+  retryPreparation,
   type DocumentRecord,
 } from "../../../api/documents";
 import {
@@ -515,6 +518,12 @@ function OrderFiles({ orderId, mode, canManage, canPrint, nextFileId, explain, o
                   busy={busyId === file.id}
                   onOpen={() => void office(file, () => openInOffice(file))}
                   onAttach={(chosen) => void office(file, () => attachEditedPdf(file, chosen))}
+                  onRetry={() =>
+                    void office(file, async () => {
+                      await retryPreparation(file.id);
+                      return { ok: true, message: `${file.name}: PrintFlow will try converting it again.` };
+                    })
+                  }
                 />
               )}
               <div className="button-row button-row--tight">
@@ -556,8 +565,8 @@ function OrderFiles({ orderId, mode, canManage, canPrint, nextFileId, explain, o
 
 function FileState({ file }: { file: DocumentRecord }) {
   if (file.preparation_error) return <span className="badge badge--error">Preparation failed</span>;
+  if (isConvertingOffice(file)) return <span className="badge badge--info">Converting with {officeProgram(file)}…</span>;
   if (isPreparing(file)) return <span className="badge badge--info">Preparing…</span>;
-  if (needsOfficePreparation(file)) return <span className="badge badge--warn">Staff must prepare</span>;
   if (hasPrintFile(file))
     return (
       <span className="badge badge--ok">

@@ -6,11 +6,13 @@ import {
   describeSettings,
   downloadOriginal,
   hasPrintFile,
+  isConvertingOffice,
   isPreparing,
   linkDocumentLine,
   listDocuments,
   MAX_FILE_BYTES,
   needsOfficePreparation,
+  officeFailure,
   officeProgram,
   REASON_MAX_LENGTH,
   removeDocument,
@@ -295,7 +297,13 @@ export function DocumentsPanel({ orderId, orderNumber, orderIsOpen, canManage, c
                   </td>
                   <td>
                     <span className={document.preparation_error ? "badge badge--error" : STATUS_BADGES[document.status] ?? "badge"}>
-                      {document.preparation_error ? "Preparation failed" : isPreparing(document) ? "Preparing…" : document.status_label}
+                      {document.preparation_error
+                        ? "Preparation failed"
+                        : isConvertingOffice(document)
+                          ? `Converting with ${officeProgram(document)}…`
+                          : isPreparing(document)
+                            ? "Preparing…"
+                            : document.status_label}
                     </span>
                     {document.preparation_error && <p className="muted">Reason: {document.preparation_error}</p>}
                   </td>
@@ -459,20 +467,38 @@ interface OfficePreparationProps {
   busy: boolean;
   onOpen: () => void;
   onAttach: (file: File) => void;
+  /** R2: put it back in PrintFlow's automatic conversion. */
+  onRetry?: () => void;
 }
 
-/** Portal P3: open a working copy in Word/Excel/PowerPoint, then attach the PDF saved from it. */
-export function OfficePreparation({ document, busy, onOpen, onAttach }: OfficePreparationProps) {
+/**
+ * Shown only when PrintFlow could not convert an Office file itself (R2):
+ * the reason, "Try converting again", and the manual way (Portal P3): open a
+ * working copy in Word/Excel/PowerPoint, then attach the PDF saved from it.
+ */
+export function OfficePreparation({ document, busy, onOpen, onAttach, onRetry }: OfficePreparationProps) {
   const program = officeProgram(document) ?? "Office";
   const inputId = `prepared-pdf-${document.id}`;
+  const reason = officeFailure(document);
   return (
     <div className="office-prep">
+      {reason && (
+        <p className="office-prep__reason">
+          <AlertTriangle aria-hidden="true" size={14} /> {reason}
+        </p>
+      )}
       <p className="office-prep__steps">
-        <strong>Prepare this file:</strong> open it in {program} (a copy; the customer's file never changes), check or
+        <strong>Prepare it by hand:</strong> open it in {program} (a copy; the customer's file never changes), check or
         edit it, choose File, Save As, PDF, then attach that PDF. Its pages are counted and, for a portal file, its line is
         priced from the customer's choices.
       </p>
       <div className="button-row button-row--tight">
+        {onRetry && (
+          <button type="button" className="button button--secondary button--small button--icon" disabled={busy} onClick={onRetry}>
+            <RefreshCw aria-hidden="true" size={14} />
+            Try converting again
+          </button>
+        )}
         <button type="button" className="button button--secondary button--small button--icon" disabled={busy} onClick={onOpen}>
           <FilePen aria-hidden="true" size={14} />
           Open in {program}

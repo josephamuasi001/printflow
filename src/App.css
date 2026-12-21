@@ -3550,6 +3550,15 @@ button.topbar__user:hover {
   font-size: 0.9em;
 }
 
+.office-prep__reason {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  color: var(--color-error);
+  font-size: 0.9em;
+}
+
 /* --- R1: the order one step at a time ------------------------------------- */
 
 .step-panel > h2 {

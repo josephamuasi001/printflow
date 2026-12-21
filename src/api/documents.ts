@@ -180,7 +180,7 @@ export function retryPreparation(documentId: string): Promise<DocumentRecord> {
 
 // --- Portal P3: Office files prepared by staff ---------------------------------------------------
 
-/** Word, Excel, PowerPoint and RTF: no converter, staff prepare them. */
+/** Word, Excel, PowerPoint and RTF: converted with the installed Office (R2); by hand if that fails. */
 const OFFICE_PROGRAMS: Record<string, string> = {
   doc: "Word",
   docx: "Word",
@@ -191,19 +191,48 @@ const OFFICE_PROGRAMS: Record<string, string> = {
   pptx: "PowerPoint",
 };
 
-/** "Word", "Excel" or "PowerPoint" for a file staff prepare by hand; null otherwise. */
+/** "Word", "Excel" or "PowerPoint" for an Office or RTF file; null otherwise. */
 export function officeProgram(document: DocumentRecord): string | null {
   return OFFICE_PROGRAMS[document.type] ?? null;
 }
 
-/** Still waiting for staff to attach its print-ready PDF. */
+/** R2: PrintFlow converts Office files with the installed Office; this one
+ * is still waiting or being converted (nothing for staff to do yet). */
+export function isConvertingOffice(document: DocumentRecord): boolean {
+  return (
+    officeProgram(document) !== null &&
+    !document.removed &&
+    document.prepared_at === null &&
+    document.status === "needs_preparation" &&
+    document.preparation_error === null
+  );
+}
+
+/** Automatic conversion did not work: staff prepare it by hand (Open in
+ * Word, Attach edited PDF). */
 export function needsOfficePreparation(document: DocumentRecord): boolean {
   return (
     officeProgram(document) !== null &&
     !document.removed &&
     document.prepared_at === null &&
-    (document.status === "needs_preparation" || document.status === "conversion_failed")
+    (document.status === "needs_preparation" || document.status === "conversion_failed") &&
+    document.preparation_error !== null
   );
+}
+
+const OFFICE_FAILURES: Record<string, string> = {
+  office_not_installed: "Microsoft Office is not installed on this PC, so PrintFlow could not convert it.",
+  office_open_failed: "Office could not open it (it may be password-protected or damaged).",
+  office_export_failed: "Office opened it but could not save it as a PDF (it may be empty).",
+  office_timeout: "Office took too long to convert it.",
+  office_no_output: "Office did not produce a PDF.",
+  office_pdf_unreadable: "The PDF Office made could not be read.",
+};
+
+/** Why automatic conversion did not work, in plain words. */
+export function officeFailure(document: DocumentRecord): string | null {
+  if (!document.preparation_error) return null;
+  return OFFICE_FAILURES[document.preparation_error] ?? "PrintFlow could not convert it.";
 }
 
 export interface WorkingCopy {
@@ -229,6 +258,11 @@ export function makeWorkingCopy(documentId: string): Promise<WorkingCopy> {
 }
 
 /** Attach the PDF staff saved from the working copy as the file's print-ready PDF. */
+/** R2: price a converted portal file's line from the customer's choices. */
+export function priceFromChoices(documentId: string): Promise<Omit<PreparedPdfResult, "document">> {
+  return apiRequest(`${BASE}/${id(documentId)}/price-from-choices`, { method: "POST" });
+}
+
 export function attachPreparedPdf(documentId: string, file: File): Promise<PreparedPdfResult> {
   return apiUpload(`${BASE}/${id(documentId)}/prepared-pdf`, file, { "X-File-Name": encodeURIComponent(file.name) });
 }
@@ -283,7 +317,7 @@ export function hasPrintFile(document: DocumentRecord): boolean {
 /** Preparation still running or waiting in the queue. */
 export function isPreparing(document: DocumentRecord): boolean {
   if (document.removed) return false;
-  if (document.status === "pending_conversion") return true;
+  if (document.status === "pending_conversion" || isConvertingOffice(document)) return true;
   return document.status === "ready" && document.preparation_error === null && document.prepared_at === null;
 }
 
