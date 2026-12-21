@@ -1,0 +1,183 @@
+"""The shop's own details (S1): who this PrintFlow installation belongs to.
+
+PrintFlow is installed by any print shop; each installation is one shop
+(sign-up happens on the PC, no online accounts). These details are what the
+app, receipts and (S3) the customer portal show: the shop's name, phone,
+location, the Mobile Money number and account name customers pay to, and a
+line printed at the foot of receipts.
+
+Stored in ``app_metadata`` (one row per field, keys ``shop.*``), like the
+other settings: no migration, and the installation-identity rows stay
+protected by their triggers. Only an Owner/Admin (settings.manage) changes
+them; every change is audited with the names of the fields that changed,
+never their values.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, fields, replace
+
+from sqlalchemy import select
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
+from sqlalchemy.orm import Session
+
+from backend.app.auth.roles import Permission
+from backend.app.auth.sessions import AuthContext
+from backend.app.db import clock
+from backend.app.db.session import Database
+from backend.app.models.app_metadata import AppMetadata
+from backend.app.services import audit
+from backend.app.services import customers as customer_service
+from backend.app.services import orders as order_service
+
+KEY_PREFIX = "shop."
+NAME_MIN_LENGTH = 2
+NAME_MAX_LENGTH = 80
+LOCATION_MAX_LENGTH = 120
+MOMO_NAME_MAX_LENGTH = 80
+RECEIPT_FOOTER_MAX_LENGTH = 200
+
+_CONTROL = re.compile(r"[\x00-\x1f\x7f]")
+
+
+class ShopInputError(ValueError):
+    def __init__(self, code: str, message: str, field: str) -> None:
+        super().__init__(message)
+        self.code = code
+        self.message = message
+        self.field = field
+
+
+@dataclass(frozen=True)
+class ShopProfile:
+    name: str | None = None
+    phone: str | None = None
+    location: str | None = None
+    momo_number: str | None = None
+    momo_name: str | None = None
+    receipt_footer: str | None = None
+
+    @property
+    def is_set_up(self) -> bool:
+        """The shop has at least told PrintFlow its name."""
+        return self.name is not None
+
+
+FIELDS = tuple(f.name for f in fields(ShopProfile))
+
+
+def _key(field: str) -> str:
+    return KEY_PREFIX + field
+
+
+def read_profile(session: Session) -> ShopProfile:
+    rows = session.scalars(select(AppMetadata).where(AppMetadata.key.in_([_key(f) for f in FIELDS]))).all()
+    stored = {row.key.removeprefix(KEY_PREFIX): row.value for row in rows}
+    return ShopProfile(**{f: (stored.get(f) or None) for f in FIELDS})
+
+
+def get_profile(database: Database) -> ShopProfile:
+    with database.read() as session:
+        return read_profile(session)
+
+
+# --- validation ------------------------------------------------------------------------------
+
+
+def _text(value: str | None, field: str, label: str, max_length: int, *, required: bool = False, min_length: int = 1) -> str | None:
+    text = " ".join((value or "").split())  # one line, single spaces
+    if not text:
+        if required:
+            raise ShopInputError(f"{field}_required", f"Enter the {label}.", field)
+        return None
+    if _CONTROL.search(text):
+        raise ShopInputError(f"invalid_{field}", f"The {label} contains characters that cannot be used.", field)
+    if not min_length <= len(text) <= max_length:
+        raise ShopInputError(
+            f"invalid_{field}", f"The {label} must be {min_length}-{max_length} characters.", field
+        )
+    return text
+
+
+def _phone(value: str | None, field: str, label: str) -> str | None:
+    text = (value or "").strip()
+    if not text:
+        return None
+    try:
+        phone, _digits = customer_service.normalise_phone(text)
+    except customer_service.InvalidPhoneError as error:
+        raise ShopInputError(f"invalid_{field}", f"The {label}: {error}", field) from None
+    return phone
+
+
+def clean_profile(
+    *,
+    name: str | None,
+    phone: str | None = None,
+    location: str | None = None,
+    momo_number: str | None = None,
+    momo_name: str | None = None,
+    receipt_footer: str | None = None,
+) -> ShopProfile:
+    """Checked, tidied details; the name is required, everything else optional."""
+    profile = ShopProfile(
+        name=_text(name, "name", "shop's name", NAME_MAX_LENGTH, required=True, min_length=NAME_MIN_LENGTH),
+        phone=_phone(phone, "phone", "shop's phone number"),
+        location=_text(location, "location", "location", LOCATION_MAX_LENGTH),
+        momo_number=_phone(momo_number, "momo_number", "Mobile Money number"),
+        momo_name=_text(momo_name, "momo_name", "Mobile Money account name", MOMO_NAME_MAX_LENGTH),
+        receipt_footer=_text(receipt_footer, "receipt_footer", "receipt message", RECEIPT_FOOTER_MAX_LENGTH),
+    )
+    if profile.momo_name and not profile.momo_number:
+        raise ShopInputError(
+            "momo_number_required", "Enter the Mobile Money number that goes with the account name.", "momo_number"
+        )
+    return profile
+
+
+# --- writing ---------------------------------------------------------------------------------
+
+
+def write_profile(session: Session, profile: ShopProfile, previous: ShopProfile) -> list[str]:
+    """Store ``profile`` in the caller's transaction; returns the changed fields."""
+    now = clock.utc_now()
+    changed: list[str] = []
+    for field in FIELDS:
+        new, old = getattr(profile, field), getattr(previous, field)
+        if new == old:
+            continue
+        changed.append(field)
+        key = _key(field)
+        if new is None:
+            row = session.get(AppMetadata, key)
+            if row is not None:
+                session.delete(row)
+        else:
+            session.execute(
+                sqlite_insert(AppMetadata)
+                .values(key=key, value=new, created_at=now, updated_at=now)
+                .on_conflict_do_update(index_elements=["key"], set_={"value": new, "updated_at": now})
+            )
+    return changed
+
+
+def update_profile(database: Database, actor: AuthContext, profile: ShopProfile) -> ShopProfile:
+    """Owner/Admin: save the shop's details (already cleaned by ``clean_profile``)."""
+    with database.transaction() as session:
+        employee, _permissions = order_service._fresh_actor(session, actor, Permission.SETTINGS_MANAGE)
+        previous = read_profile(session)
+        changed = write_profile(session, profile, previous)
+        if changed:
+            audit.record(
+                session,
+                action="settings.shop_profile_changed",
+                outcome="success",
+                actor_employee_id=employee.id,
+                target_type="setting",
+                target_id="shop",
+                # Field names only: the values are on the Settings page.
+                details={"changed": ",".join(changed), "first_time": not previous.is_set_up},
+            )
+        session.flush()
+        return replace(profile)

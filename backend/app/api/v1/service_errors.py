@@ -24,6 +24,7 @@ from backend.app.services import print_settings as print_settings_service
 from backend.app.services import printing as printing_service
 from backend.app.services import payments as payment_service
 from backend.app.services import reports as report_service
+from backend.app.services import shop as shop_service
 from backend.app.services.money import MoneyInputError
 from backend.app.services.portal import PortalError
 from backend.app.services.pricing import common as pricing_common
@@ -94,6 +95,8 @@ def translate_service_errors() -> Iterator[None]:
     # --- customers ---
     except customer_service.CustomerNotFoundError:
         raise ApiError(404, "Customer not found.", code="not_found") from None
+    except shop_service.ShopInputError as error:
+        raise ApiError(422, error.message, code=error.code) from None
     except customer_service.InvalidPhoneError as error:
         raise ApiError(422, str(error), code="invalid_phone") from None
     except customer_service.CustomerArchivedError:
