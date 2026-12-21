@@ -19,7 +19,42 @@ export type BackendStatus =
 export type BackendInfo = BackendStatus & {
   token: string | null;
   logDir: string;
+  /** The open shop (M1): "main" or its id. */
+  shopId: string;
 };
+
+/** A shop on this PC (M1/M2). Each has its own folder, staff, prices and orders. */
+export interface LocalShop {
+  id: string;
+  /** Its name as last seen; null until it has been opened and named. */
+  name: string | null;
+  /** It has a database (it was started at least once). */
+  setUp: boolean;
+}
+
+export interface ShopList {
+  shops: LocalShop[];
+  current: string;
+}
+
+export function listShops(): Promise<ShopList> {
+  return invoke<ShopList>("list_shops");
+}
+
+/** Close the open shop and start PrintFlow on another. Sign out first. */
+export function openShop(shopId: string): Promise<void> {
+  return invoke<void>("open_shop", { shopId });
+}
+
+/** Make a new, empty shop and open it; its first run shows Create your shop. */
+export function createShop(): Promise<string> {
+  return invoke<string>("create_shop");
+}
+
+/** Remember the open shop's name for the Choose your shop screen. */
+export function rememberShopName(name: string): Promise<void> {
+  return invoke<void>("remember_shop_name", { name });
+}
 
 export interface RecoveryBackup {
   id: string | null;

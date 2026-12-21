@@ -3826,3 +3826,73 @@ button.topbar__user:hover {
   padding-top: 16px;
   border-top: 1px solid var(--color-border);
 }
+
+/* --- M2: Choose your shop -------------------------------------------------- */
+.shop-choices {
+  display: grid;
+  gap: 8px;
+  margin: 0 0 16px;
+  padding: 0;
+  list-style: none;
+}
+
+.shop-choice {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  width: 100%;
+  min-height: 52px;
+  padding: 10px 14px;
+  font: inherit;
+  color: var(--color-text);
+  text-align: left;
+  cursor: pointer;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  transition:
+    border-color 0.15s ease,
+    background 0.15s ease;
+}
+
+.shop-choice:hover:not(:disabled) {
+  background: var(--color-row-hover);
+  border-color: var(--color-primary);
+}
+
+.shop-choice:disabled {
+  cursor: default;
+  opacity: 0.7;
+}
+
+.shop-choice--current {
+  border-color: var(--color-primary);
+}
+
+.shop-choice__name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.shop-choice__badge {
+  display: inline-flex;
+  flex: none;
+  gap: 4px;
+  align-items: center;
+  font-size: 0.8rem;
+  color: var(--color-primary);
+}
+
+.shop-create-confirm {
+  padding: 12px 14px;
+  background: var(--color-row-hover);
+  border-radius: var(--radius);
+}
+
+.shop-create-confirm p {
+  margin: 0 0 12px;
+}
