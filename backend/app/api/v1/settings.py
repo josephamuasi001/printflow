@@ -7,6 +7,8 @@
 - GET  /settings/shop-name           public          (S1: the sign-in screen shows the shop's name)
 - GET  /settings/shop                authenticated   (S1: any signed-in employee; receipts, MoMo number)
 - PUT  /settings/shop                settings.manage (S1: Owner/Admin only)
+- GET  /settings/getting-started     settings.manage (S4: the owner's checklist on the dashboard)
+- PUT  /settings/getting-started     settings.manage (S4: hide or show that checklist)
 
 The code is the letters in PF-2026-ACME-000001, chosen by the shop.
 It can be changed only while the current year has no orders, so one year's
@@ -21,7 +23,7 @@ from __future__ import annotations
 from typing import Annotated
 
 from fastapi import APIRouter, Request
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StrictBool
 
 from backend.app.api.v1.service_errors import translate_service_errors
 from backend.app.auth.dependencies import authenticated, public, require
@@ -29,7 +31,7 @@ from backend.app.auth.roles import Permission
 from backend.app.auth.sessions import AuthContext
 from backend.app.core.errors import ApiError
 from backend.app.db.session import Database
-from backend.app.services import money, order_numbers
+from backend.app.services import getting_started, money, order_numbers
 from backend.app.services import shop as shop_service
 from backend.app.services import orders as order_service
 from backend.app.services.pricing import settings as pricing_settings
@@ -172,3 +174,47 @@ def set_shop(body: ShopProfileRequest, request: Request, auth: AuthContext = req
     with translate_service_errors():
         profile = shop_service.clean_profile(**body.model_dump())
         return _shop_out(shop_service.update_profile(_database(request), auth, profile))
+
+
+# --- the owner's getting-started list (S4) ------------------------------------------------
+
+
+class GettingStartedStepOut(BaseModel):
+    key: str
+    done: bool
+    optional: bool
+
+
+class GettingStartedOut(BaseModel):
+    steps: list[GettingStartedStepOut]
+    hidden: bool
+    complete: bool
+    prices_drafted: bool
+
+
+class GettingStartedRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    hidden: StrictBool
+
+
+def _getting_started_out(status: getting_started.GettingStarted) -> GettingStartedOut:
+    return GettingStartedOut(
+        steps=[GettingStartedStepOut(key=step.key, done=step.done, optional=step.optional) for step in status.steps],
+        hidden=status.hidden,
+        complete=status.complete,
+        prices_drafted=status.prices_drafted,
+    )
+
+
+@router.get("/getting-started", response_model=GettingStartedOut)
+def get_getting_started(request: Request, auth: AuthContext = require(Permission.SETTINGS_MANAGE)) -> GettingStartedOut:
+    return _getting_started_out(getting_started.get_status(_database(request)))
+
+
+@router.put("/getting-started", response_model=GettingStartedOut)
+def set_getting_started(
+    body: GettingStartedRequest, request: Request, auth: AuthContext = require(Permission.SETTINGS_MANAGE)
+) -> GettingStartedOut:
+    with translate_service_errors():
+        return _getting_started_out(getting_started.set_hidden(_database(request), auth, body.hidden))

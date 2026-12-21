@@ -62,8 +62,8 @@ def test_every_route_has_exactly_one_access_marker(settings: Settings) -> None:
     for methods, path, dependant in routes:
         rules = _rules(dependant)
         assert len(rules) == 1, f"{sorted(methods)} {path} has {len(rules)} access markers"
-    # Existing routes, Phase 9/10, Phase 11 audit/backup routes, G5 customer-notified, U2 dashboard/today, U3 reports/summary Portal P3 working-copy/prepared-pdf, R2 price-from-choices and S1 shop details.
-    assert len(routes) == 122
+    # Existing routes, Phase 9/10, Phase 11 audit/backup routes, G5 customer-notified, U2 dashboard/today, U3 reports/summary Portal P3 working-copy/prepared-pdf, R2 price-from-choices, S1 shop details and S4 getting-started.
+    assert len(routes) == 124
 
 
 def test_marker_check_detects_unmarked_and_double_marked_routes(settings: Settings) -> None:
@@ -193,6 +193,8 @@ def test_route_access_table(settings: Settings) -> None:
         ("GET", "/api/v1/settings/shop-name"): public,
         ("GET", "/api/v1/settings/shop"): signed_in_only,
         ("PUT", "/api/v1/settings/shop"): settings_manage,
+        ("GET", "/api/v1/settings/getting-started"): settings_manage,
+        ("PUT", "/api/v1/settings/getting-started"): settings_manage,
         ("GET", "/api/v1/pricing/services"): pricing_view,
         ("POST", "/api/v1/pricing/services"): pricing_manage,
         ("GET", "/api/v1/pricing/services/{service_id}"): pricing_view,
