@@ -1,17 +1,14 @@
-import { invoke } from "@tauri-apps/api/core";
 import { AlertTriangle, Download, Eye, FilePen, FileUp, Link2, Printer, RefreshCw, ShieldCheck, Trash2, Upload } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 
 import {
   ACCEPTED_EXTENSIONS,
-  attachPreparedPdf,
   describeSettings,
   downloadOriginal,
   hasPrintFile,
   isPreparing,
   linkDocumentLine,
   listDocuments,
-  makeWorkingCopy,
   MAX_FILE_BYTES,
   needsOfficePreparation,
   officeProgram,
@@ -27,6 +24,7 @@ import { FormError, Notice, type ErrorView } from "../../../components/Form";
 import { formatBytes, saveFile } from "../../../utils/files";
 import { formatDateTime, plural } from "../../../utils/format";
 import { DocumentPreview } from "./DocumentPreview";
+import { attachEditedPdf, openInOffice, type OfficeResult } from "./officeFiles";
 import { PrintDocumentDialog } from "./PrintDocumentDialog";
 
 interface Props {
@@ -155,36 +153,15 @@ export function DocumentsPanel({ orderId, orderNumber, orderIsOpen, canManage, c
     }
   }
 
-  async function openInOffice(document: DocumentRecord) {
-    const program = officeProgram(document) ?? "its program";
-    let opening: string | null = null;
+  // Portal P3: the shared helpers say what happened; show it like any action.
+  async function office(document: DocumentRecord, action: () => Promise<OfficeResult>) {
+    let refused: string | null = null;
     await run(document, async () => {
-      const copy = await makeWorkingCopy(document.id);
-      try {
-        await invoke("open_working_copy", { documentId: copy.document_id, fileName: copy.file_name });
-      } catch (caught) {
-        // The desktop app's own short message (never a file name or path).
-        opening = typeof caught === "string" ? caught : "The file could not be opened.";
-        return;
-      }
-      setMessage(
-        copy.new_copy
-          ? `Opened a copy of ${document.name} in ${program}. Edit it, then choose File, Save As, PDF, and attach that PDF here.`
-          : `Opened your working copy of ${document.name} again; your earlier edits are kept.`,
-      );
+      const result = await action();
+      if (result.ok) setMessage(result.message);
+      else refused = result.message;
     });
-    if (opening) setError({ message: opening, items: [] });
-  }
-
-  async function attachPdf(document: DocumentRecord, file: File) {
-    if (file.size > MAX_FILE_BYTES) {
-      setError({ message: `${file.name}: larger than ${MAX_FILE_BYTES / (1024 * 1024)} MB.`, items: [] });
-      return;
-    }
-    await run(document, async () => {
-      const result = await attachPreparedPdf(document.id, file);
-      setMessage(`${document.name}: ${result.message}`);
-    });
+    if (refused) setError({ message: refused, items: [] });
   }
 
   async function check(document: DocumentRecord) {
@@ -305,8 +282,8 @@ export function DocumentsPanel({ orderId, orderNumber, orderIsOpen, canManage, c
                       <OfficePreparation
                         document={document}
                         busy={busyId === document.id}
-                        onOpen={() => void openInOffice(document)}
-                        onAttach={(file) => void attachPdf(document, file)}
+                        onOpen={() => void office(document, () => openInOffice(document))}
+                        onAttach={(file) => void office(document, () => attachEditedPdf(document, file))}
                       />
                     )}
                     {document.removed && (
@@ -485,7 +462,7 @@ interface OfficePreparationProps {
 }
 
 /** Portal P3: open a working copy in Word/Excel/PowerPoint, then attach the PDF saved from it. */
-function OfficePreparation({ document, busy, onOpen, onAttach }: OfficePreparationProps) {
+export function OfficePreparation({ document, busy, onOpen, onAttach }: OfficePreparationProps) {
   const program = officeProgram(document) ?? "Office";
   const inputId = `prepared-pdf-${document.id}`;
   return (
