@@ -60,10 +60,10 @@ def test_printing_service_gets_its_fixed_options(client: TestClient, database: D
     assert row.target_id == service["id"]
 
 
-def test_starter_catalogue_creates_only_confirmed_rates(client: TestClient, staff: Staff) -> None:  # noqa: F811
+def test_starter_catalogue_creates_names_but_no_prices(client: TestClient, staff: Staff) -> None:  # noqa: F811
     response = client.post(f"{PRICING}/starter-catalogue", headers=staff.owner.headers)
     seeded = ok(response, 201)
-    assert seeded == {"services_created": 12, "rates_seeded": 5, "status": "draft"}
+    assert seeded == {"services_created": 12, "rates_seeded": 0, "status": "draft"}
 
     services = ok(client.get(SERVICES, headers=staff.owner.headers))["services"]
     assert len(services) == seeded["services_created"]
@@ -107,19 +107,9 @@ def test_starter_catalogue_creates_only_confirmed_rates(client: TestClient, staf
     }
 
     draft = ok(client.get(DRAFT, headers=staff.owner.headers))
-    print_prices = next(entry for entry in draft["services"] if entry["service_name"] == "Document printing")
-    assert {
-        (rate["selector"]["paper_size"], rate["selector"]["colour"]): rate["amount_pesewas"]
-        for rate in print_prices["rates"]
-    } == {
-        ("a4", "black_white"): 70,
-        ("a4", "colour"): 200,
-        ("a3", "black_white"): 100,
-        ("a3", "colour"): 400,
-        ("a2", "black_white"): 150,
-    }
-    banner_prices = next(entry for entry in draft["services"] if entry["service_name"] == "Banner printing")
-    assert banner_prices["minimum_area_m2"] == "0.5"
+    # Every shop sets its own prices: none are seeded, not even a minimum banner area.
+    assert all(entry["rates"] == [] for entry in draft["services"])
+    assert all(entry.get("minimum_area_m2") is None for entry in draft["services"])
     assert draft["taxes"] == []
     assert draft["can_publish"] is False
     assert error_code(client.get(f"{PRICING}/price-lists/current", headers=staff.owner.headers)) == (

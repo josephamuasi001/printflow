@@ -41,7 +41,7 @@ export function ServicesTab({ services, explain, onSaved, onReload }: Props) {
     try {
       const result = await seedStarterCatalogue();
       setSeedMessage(
-        `Created ${result.services_created} services and ${result.rates_seeded} confirmed print rates in an unpublished draft. Open Draft price list to complete the remaining prices before publishing.`,
+        `Created ${result.services_created} services with no prices. Open Draft price list to enter your prices before publishing.`,
       );
       onReload();
     } catch (caught) {
@@ -111,8 +111,8 @@ export function ServicesTab({ services, explain, onSaved, onReload }: Props) {
         <section className="panel narrow">
           <h2>Start with the pricing catalogue</h2>
           <p>
-            Add the starter services and only the printing rates that have been confirmed. All other prices stay unset in a
-            draft and must be completed before it can be published.
+            Add common services and paper names (printing on A4, A3 and A2, scanning, typing, binding, lamination,
+            banners). No prices are added: you enter them in a draft price list before publishing.
           </p>
           <FormError error={seedError} />
           <button type="button" className="button" disabled={seeding} onClick={() => void addStarterCatalogue()}>

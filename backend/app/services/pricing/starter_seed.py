@@ -1,4 +1,10 @@
-"""Opt-in starter catalogue for an empty installation."""
+"""Opt-in starter catalogue for an empty installation.
+
+Common service names, paper sizes and paper stocks, so a new shop does not
+start from a blank page. It never contains prices: every shop sets its own,
+in a draft price list that cannot be published until it is complete. Offered
+once at first-run setup and, while pricing is still empty, on the Pricing page.
+"""
 
 from __future__ import annotations
 
@@ -11,7 +17,7 @@ from sqlalchemy.orm import Session
 from backend.app.auth.roles import Permission
 from backend.app.auth.sessions import AuthContext
 from backend.app.db.session import Database
-from backend.app.models.price_list import PriceListServiceTerms, PriceListVersion, PriceRate
+from backend.app.models.price_list import PriceListVersion
 from backend.app.models.service import (
     AREA,
     COLOUR,
@@ -26,10 +32,10 @@ from backend.app.models.service import (
     ServiceOption,
 )
 from backend.app.services import audit
-from backend.app.services.pricing import catalogue, engine
+from backend.app.services.pricing import catalogue
 from backend.app.services.pricing.common import PricingRuleError, compare_key, fresh_actor, make_key
 
-STARTER_NOTE = "Starter price list - complete and review before publishing"
+STARTER_NOTE = "Starter price list - add your prices before publishing"
 
 
 @dataclass(frozen=True)
@@ -67,7 +73,7 @@ SERVICE_SEEDS = (
         "printing",
         PRINTING,
         "side",
-        "Charged per printed side. Paper surcharges are charged per physical sheet. Bond is included.",
+        "Charged per printed side. Paper surcharges are charged per physical sheet.",
         options=(
             OptionSeed("Paper size", (ChoiceSeed("A4"), ChoiceSeed("A3"), ChoiceSeed("A2"))),
             OptionSeed(
@@ -149,15 +155,6 @@ SERVICE_SEEDS = (
         "Configure package names, components and prices before offering them.",
     ),
 )
-
-PRINT_RATES = (
-    engine.Rate.of(engine.SIDE_RATE, {"paper_size": "a4", "colour": "black_white"}, 70),
-    engine.Rate.of(engine.SIDE_RATE, {"paper_size": "a4", "colour": "colour"}, 200),
-    engine.Rate.of(engine.SIDE_RATE, {"paper_size": "a3", "colour": "black_white"}, 100),
-    engine.Rate.of(engine.SIDE_RATE, {"paper_size": "a3", "colour": "colour"}, 400),
-    engine.Rate.of(engine.SIDE_RATE, {"paper_size": "a2", "colour": "black_white"}, 150),
-)
-
 
 @dataclass(frozen=True)
 class SeedResult:
@@ -290,63 +287,43 @@ def _create_service(session: Session, actor_id: uuid.UUID, spec: ServiceSeed, so
     return service
 
 
+def has_pricing(session: Session) -> bool:
+    return session.scalar(select(Service.id).limit(1)) is not None or session.scalar(
+        select(PriceListVersion.id).limit(1)
+    ) is not None
+
+
+def add_starter_catalogue(session: Session, employee_id: uuid.UUID) -> SeedResult:
+    """Create the starter services and an empty draft price list in the caller's transaction.
+
+    The caller checks that pricing is still empty and that the employee may manage pricing.
+    """
+    services = [
+        _create_service(session, employee_id, spec, position * 10)
+        for position, spec in enumerate(SERVICE_SEEDS, start=1)
+    ]
+    draft = PriceListVersion(status="draft", note=STARTER_NOTE, created_by_employee_id=employee_id)
+    session.add(draft)
+    session.flush()
+    _record(
+        session,
+        employee_id,
+        "pricing.draft_created",
+        "price_list",
+        draft.id,
+        {"rates_copied": 0, "rates_left_out": 0},
+    )
+    return SeedResult(services_created=len(services), rates_seeded=0)
+
+
 def seed_starter_catalogue(database: Database, actor: AuthContext) -> SeedResult:
-    """Create the starter catalogue and confirmed rates only on a blank pricing setup."""
+    """Create the starter catalogue (no prices) only on a blank pricing setup."""
     with database.transaction() as session:
         employee = fresh_actor(session, actor, Permission.PRICING_MANAGE)
-        if session.scalar(select(Service.id).limit(1)) is not None or session.scalar(
-            select(PriceListVersion.id).limit(1)
-        ) is not None:
+        if has_pricing(session):
             raise PricingRuleError(
                 "starter_seed_requires_empty_pricing",
                 "The starter catalogue can only be added before any services or price lists exist.",
                 status=409,
             )
-
-        services = [
-            _create_service(session, employee.id, spec, position * 10)
-            for position, spec in enumerate(SERVICE_SEEDS, start=1)
-        ]
-        printing = next(service for service in services if service.pricing_method == PRINTING)
-        banner = next(service for service in services if service.pricing_method == AREA)
-
-        draft = PriceListVersion(status="draft", note=STARTER_NOTE, created_by_employee_id=employee.id)
-        session.add(draft)
-        session.flush()
-        session.add_all(
-            (
-                PriceListServiceTerms(version_id=draft.id, service_id=printing.id),
-                PriceListServiceTerms(version_id=draft.id, service_id=banner.id, minimum_area_mm2=500_000),
-            )
-        )
-        for rate in PRINT_RATES:
-            session.add(
-                PriceRate(
-                    version_id=draft.id,
-                    service_id=printing.id,
-                    component=rate.component,
-                    selector=engine.selector_json(rate.selector),
-                    amount_pesewas=rate.amount_pesewas,
-                    rate_key=rate.key,
-                )
-            )
-        session.flush()
-
-        _record(
-            session,
-            employee.id,
-            "pricing.draft_created",
-            "price_list",
-            draft.id,
-            {"rates_copied": 0, "rates_left_out": 0},
-        )
-        audit.record(
-            session,
-            action="pricing.draft_service_prices_set",
-            outcome="success",
-            actor_employee_id=employee.id,
-            target_type="service",
-            target_id=printing.id,
-            details={"price_list_id": str(draft.id), "rates": len(PRINT_RATES), "removed": False},
-        )
-        return SeedResult(services_created=len(services), rates_seeded=len(PRINT_RATES))
+        return add_starter_catalogue(session, employee.id)
