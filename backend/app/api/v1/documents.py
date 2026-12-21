@@ -14,6 +14,7 @@
 | POST   /documents/{id}/line            | documents.manage  |
 | POST   /documents/{id}/working-copy    | documents.manage  |
 | POST   /documents/{id}/prepared-pdf    | documents.manage  |
+| POST   /documents/{id}/price-from-choices | orders.manage   |
 
 Every new staff upload names the line of its order that the file is printed
 for (Phase 12 M5); ``/line`` moves a file to another active line of the same
@@ -207,6 +208,12 @@ class WorkingCopyOut(BaseModel):
     document_id: uuid.UUID
     file_name: str  # e.g. PF-2026-FAYA-000123-line2.docx (never the customer's name)
     new_copy: bool  # false: the copy made earlier, with any edits, is kept
+
+
+class PricedFromChoicesOut(BaseModel):
+    pricing: str  # as PreparedPdfOut.pricing
+    line_no: int | None
+    message: str
 
 
 class PreparedPdfOut(BaseModel):
@@ -571,4 +578,24 @@ async def attach_prepared_pdf(
         pricing=pricing,
         line_no=line_no,
         message=_pricing_message(pricing, line_no, view.document.page_count),
+    )
+
+
+@router.post("/{document_id}/price-from-choices", response_model=PricedFromChoicesOut)
+def price_from_choices(
+    document_id: uuid.UUID, request: Request, response: Response, auth: AuthContext = require(Permission.ORDERS_MANAGE)
+) -> PricedFromChoicesOut:
+    """R2: after Office converted a portal file automatically, price its line
+    from the customer's saved choices and the pages counted. Called by the
+    staff app as soon as someone who may price has the order open, so the
+    order history names them (as when attaching a PDF by hand). A line that
+    already has a price is never changed; without pricing.view nothing is
+    priced ("not_permitted")."""
+    _no_store(response)
+    database = _database(request)
+    with translate_service_errors():
+        pricing, line_no = records.price_from_portal_choices(database, auth, document_id)
+        view = records.get_document(database, auth.permissions, document_id)
+    return PricedFromChoicesOut(
+        pricing=pricing, line_no=line_no, message=_pricing_message(pricing, line_no, view.document.page_count)
     )

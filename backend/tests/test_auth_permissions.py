@@ -62,8 +62,8 @@ def test_every_route_has_exactly_one_access_marker(settings: Settings) -> None:
     for methods, path, dependant in routes:
         rules = _rules(dependant)
         assert len(rules) == 1, f"{sorted(methods)} {path} has {len(rules)} access markers"
-    # Existing routes, Phase 9/10, Phase 11 audit/backup routes, G5 customer-notified, U2 dashboard/today, U3 reports/summary and Portal P3 working-copy/prepared-pdf.
-    assert len(routes) == 118
+    # Existing routes, Phase 9/10, Phase 11 audit/backup routes, G5 customer-notified, U2 dashboard/today, U3 reports/summary Portal P3 working-copy/prepared-pdf and R2 price-from-choices.
+    assert len(routes) == 119
 
 
 def test_marker_check_detects_unmarked_and_double_marked_routes(settings: Settings) -> None:
@@ -228,6 +228,8 @@ def test_route_access_table(settings: Settings) -> None:
         # Portal P3: Office files prepared by staff
         ("POST", "/api/v1/documents/{document_id}/working-copy"): documents_manage,
         ("POST", "/api/v1/documents/{document_id}/prepared-pdf"): documents_manage,
+        # R2: a converted portal file's line priced from the customer's choices
+        ("POST", "/api/v1/documents/{document_id}/price-from-choices"): orders_manage,
         # Phase 8: printing is separate from document management.
         ("GET", "/api/v1/print-jobs"): printing_run,
         ("POST", "/api/v1/print-jobs"): printing_run,
