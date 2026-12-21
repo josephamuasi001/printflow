@@ -9,6 +9,8 @@
 - PUT  /settings/shop                settings.manage (S1: Owner/Admin only)
 - GET  /settings/getting-started     settings.manage (S4: the owner's checklist on the dashboard)
 - PUT  /settings/getting-started     settings.manage (S4: hide or show that checklist)
+- GET  /settings/move-off/destinations settings.manage (M3: the Desktop and USB drives a shop copy can go to)
+- POST /settings/move-off            settings.manage (M3: make the checked copy before the shop leaves this PC)
 
 The code is the letters in PF-2026-ACME-000001, chosen by the shop.
 It can be changed only while the current year has no orders, so one year's
@@ -23,7 +25,7 @@ from __future__ import annotations
 from typing import Annotated
 
 from fastapi import APIRouter, Request
-from pydantic import BaseModel, ConfigDict, Field, StrictBool
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, StrictBool
 
 from backend.app.api.v1.service_errors import translate_service_errors
 from backend.app.auth.dependencies import authenticated, public, require
@@ -31,7 +33,7 @@ from backend.app.auth.roles import Permission
 from backend.app.auth.sessions import AuthContext
 from backend.app.core.errors import ApiError
 from backend.app.db.session import Database
-from backend.app.services import getting_started, money, order_numbers
+from backend.app.services import getting_started, money, order_numbers, shop_transfer
 from backend.app.services import shop as shop_service
 from backend.app.services import orders as order_service
 from backend.app.services.pricing import settings as pricing_settings
@@ -218,3 +220,51 @@ def set_getting_started(
 ) -> GettingStartedOut:
     with translate_service_errors():
         return _getting_started_out(getting_started.set_hidden(_database(request), auth, body.hidden))
+
+
+# --- moving the shop off this PC (M3) -----------------------------------------------------
+
+
+class DestinationOut(BaseModel):
+    id: str
+    label: str
+
+
+class DestinationsOut(BaseModel):
+    destinations: list[DestinationOut]
+
+
+class MoveOffRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    destination: Annotated[str, Field(min_length=1, max_length=20)]
+    password: Annotated[SecretStr, Field(min_length=1, max_length=1024)]
+    confirm_name: Annotated[str, Field(max_length=200)]
+
+
+class MoveOffOut(BaseModel):
+    # Where the copy is: the desktop app checks it again and removes the shop.
+    copy_path: str
+    files: int
+    bytes: int
+
+
+@router.get("/move-off/destinations", response_model=DestinationsOut)
+def move_off_destinations(request: Request, auth: AuthContext = require(Permission.SETTINGS_MANAGE)) -> DestinationsOut:
+    return DestinationsOut(
+        destinations=[DestinationOut(id=d.id, label=d.label) for d in shop_transfer.destinations()]
+    )
+
+
+@router.post("/move-off", response_model=MoveOffOut)
+def move_off(body: MoveOffRequest, request: Request, auth: AuthContext = require(Permission.SETTINGS_MANAGE)) -> MoveOffOut:
+    with translate_service_errors():
+        result = shop_transfer.export_copy(
+            request.app.state.settings,
+            _database(request),
+            auth,
+            destination_id=body.destination,
+            password=body.password.get_secret_value(),
+            confirm_name=body.confirm_name,
+        )
+    return MoveOffOut(copy_path=str(result.path), files=result.files, bytes=result.bytes)
