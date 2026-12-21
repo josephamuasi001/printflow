@@ -26,6 +26,11 @@ pub fn run() {
             // large, constantly changing files that must not be copied around
             // by Windows roaming profiles.
             let data_dir = app.path().app_local_data_dir()?;
+            // Development builds only: the end-to-end test of several shops
+            // (M4) points PrintFlow at a throwaway folder. An installed
+            // (release) PrintFlow never reads this variable.
+            #[cfg(debug_assertions)]
+            let data_dir = std::env::var_os("PRINTFLOW_TEST_ROOT").map(std::path::PathBuf::from).unwrap_or(data_dir);
             let resource_dir = app.path().resource_dir()?;
             match desktop_log::init(&data_dir.join("logs")) {
                 Ok(path) => desktop_log::info(&format!(

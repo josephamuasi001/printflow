@@ -163,3 +163,12 @@ def test_helpers_only_accept_listed_copies(
     assert entry.shop_copy_cli("--verify-shop-copy", [str(elsewhere), str(named_shop.data_dir)]) != entry.EXIT_OK
     assert entry.shop_copy_cli("--list-shop-copies", []) == entry.EXIT_OK
     assert json.loads(capsys.readouterr().out) == []
+
+
+def test_test_places_are_never_used_by_the_installed_app(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    import sys
+
+    monkeypatch.setenv(shop_transfer.TEST_PLACES_ENV, str(tmp_path))
+    assert [place.path for place in shop_transfer.destinations()] == [tmp_path]
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    assert tmp_path not in [place.path for place in shop_transfer.destinations()]

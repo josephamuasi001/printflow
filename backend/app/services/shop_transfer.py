@@ -140,7 +140,29 @@ def _removable_roots() -> list[tuple[str, Path]]:
     return roots
 
 
+# Only when running from source (never in the installed, packaged backend):
+# the end-to-end test of moving shops (M4) uses throwaway folders instead of
+# the real Desktop and USB drives. Folders separated by ";".
+TEST_PLACES_ENV = "PRINTFLOW_TEST_COPY_PLACES"
+
+
+def _test_places() -> list[Destination] | None:
+    import sys
+
+    value = os.environ.get(TEST_PLACES_ENV)
+    if not value or getattr(sys, "frozen", False):
+        return None
+    paths = [Path(part) for part in value.split(";") if part]
+    return [
+        Destination("desktop" if index == 0 else f"T{index}", "Desktop" if index == 0 else f"Test drive {index}", path)
+        for index, path in enumerate(paths)
+    ]
+
+
 def destinations() -> list[Destination]:
+    test_places = _test_places()
+    if test_places is not None:
+        return [place for place in test_places if place.path.is_dir()]
     found = []
     desktop = _desktop_path()
     if desktop is not None and desktop.is_dir():
