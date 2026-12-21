@@ -492,7 +492,7 @@ def test_taxes_are_stored_on_drafts_but_none_by_default(
 
 
 def test_a_draft_with_taxes_cannot_be_published(client: TestClient, database: Database, staff: Staff) -> None:  # noqa: F811
-    """Taxes are off at Faya Consult (Phase 6): the draft shows the problem at
+    """Taxes are off in PrintFlow for now (Phase 6): the draft shows the problem at
     once, publishing is refused, and the tax rows are kept, not deleted."""
     service = new_service(client, staff.owner)
     start_draft(client, staff.owner)

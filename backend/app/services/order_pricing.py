@@ -272,7 +272,7 @@ def adjustment_amount(adjustment: OrderAdjustment, subtotal: int) -> int:
 
 
 def version_taxes(session: Session, version: PriceListVersion) -> list[PriceListTax]:
-    """The taxes stored on a price list, in order. Faya Consult keeps taxes
+    """The taxes stored on a price list, in order. PrintFlow keeps taxes
     off (Phase 6): publishing refuses a draft with taxes, and the customer
     portal refuses a published list that has any (e.g. one published before
     that check existed). Order totals still apply what a list holds."""

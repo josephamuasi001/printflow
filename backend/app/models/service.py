@@ -1,4 +1,4 @@
-"""Service catalogue: what Faya Consult sells, and the choices staff pick (Phase 6).
+"""Service catalogue: what the shop sells, and the choices staff pick (Phase 6).
 
 - ``services``         one row per service (A4/A3 printing, scanning, typing,
                        binding, banners, academic packages...). Each has one
