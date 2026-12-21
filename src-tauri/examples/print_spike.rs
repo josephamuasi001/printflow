@@ -37,7 +37,7 @@ mod spike {
 
     use printflow_lib::native_print::printers::{self, DialogOutcome};
     use printflow_lib::native_print::settings::{Colour, CopyMaker, Paper, Requested, Sides};
-    use printflow_lib::native_print::{self as np, job};
+    use printflow_lib::native_print::{self as np, job, render};
     use serde_json::{Value, json};
     use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
 
@@ -363,10 +363,17 @@ mod spike {
 
             // 4. Print and follow the job.
             let job_name = format!("PrintFlow-spike-{}", std::process::id());
+            let document = match render::Document::open(&file) {
+                Ok(document) => document,
+                Err(e) => {
+                    emit("error", json!({ "stage": "open_file", "detail": e.message() }));
+                    return 1;
+                }
+            };
             let result = job::print_document(
                 dc.0,
                 &chosen,
-                &file,
+                &document,
                 &job_name,
                 output.as_deref(),
                 app_copies,

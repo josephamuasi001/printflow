@@ -9,7 +9,7 @@ use windows::Graphics::Imaging::{
     BitmapAlphaMode, BitmapDecoder, BitmapEncoder, BitmapPixelFormat, BitmapTransform, ColorManagementMode,
     ExifOrientationMode,
 };
-use windows::Storage::Streams::{IRandomAccessStream, InMemoryRandomAccessStream};
+use windows::Storage::Streams::{DataWriter, IRandomAccessStream, InMemoryRandomAccessStream};
 use windows::Storage::{FileAccessMode, StorageFile};
 use windows::core::{HSTRING, Interface};
 
@@ -54,6 +54,20 @@ impl Document {
         } else {
             Ok(Document::Image(file))
         }
+    }
+
+    /// A PDF held in memory (the verified print file the app downloaded);
+    /// nothing is written to disk.
+    pub fn from_pdf_bytes(bytes: &[u8]) -> windows::core::Result<Document> {
+        let stream = InMemoryRandomAccessStream::new()?;
+        let writer = DataWriter::CreateDataWriter(&stream)?;
+        writer.WriteBytes(bytes)?;
+        writer.StoreAsync()?.join()?;
+        writer.FlushAsync()?.join()?;
+        writer.DetachStream()?;
+        stream.Seek(0)?;
+        let random: IRandomAccessStream = stream.cast()?;
+        Ok(Document::Pdf(PdfDocument::LoadFromStreamAsync(&random)?.join()?))
     }
 
     pub fn page_count(&self) -> windows::core::Result<u32> {

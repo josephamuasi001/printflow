@@ -239,18 +239,13 @@ fn draw(dc: HDC, bitmap: &Bitmap, at: &Placement) -> bool {
 pub fn print_document(
     dc: HDC,
     printer: &str,
-    file: &Path,
+    document: &Document,
     job_name: &str,
     output_file: Option<&Path>,
     app_copies: u32,
     two_sided: bool,
     max_render_dpi: u32,
 ) -> Result<Submitted, PrintError> {
-    let document = Document::open(file).map_err(|e| PrintError {
-        stage: "open_file",
-        detail: describe(&e),
-        job_id: None,
-    })?;
     let pages = document.page_count().map_err(|e| PrintError {
         stage: "open_file",
         detail: describe(&e),
