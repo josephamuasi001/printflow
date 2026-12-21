@@ -2067,10 +2067,6 @@ body {
   border-radius: var(--radius);
 }
 
-button.stage-bar__button {
-  cursor: pointer;
-}
-
 .stage-bar__number {
   font-weight: 700;
 }
@@ -2099,17 +2095,8 @@ button.stage-bar__button {
   border-style: dashed;
 }
 
-.stage-bar__step--viewing .stage-bar__button {
-  outline: 2px solid var(--color-primary);
-  outline-offset: 1px;
-}
-
 .stage-panel {
   border-left: 4px solid var(--color-primary);
-}
-
-.stage-panel--past {
-  border-left-color: var(--color-ok);
 }
 
 .more-actions > summary {
@@ -3585,4 +3572,106 @@ button.topbar__user:hover {
 .office-prep__steps {
   margin: 0;
   font-size: 0.9em;
+}
+
+/* --- R1: the order one step at a time ------------------------------------- */
+
+.step-panel > h2 {
+  margin-bottom: 6px;
+}
+
+.step-facts {
+  margin: 8px 0 4px;
+}
+
+.step-reject {
+  display: grid;
+  gap: 8px;
+  width: 100%;
+  max-width: 480px;
+}
+
+.step-files {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 12px;
+  margin: 12px 0 4px;
+  padding: 0;
+  list-style: none;
+}
+
+.step-file {
+  display: grid;
+  align-content: start;
+  gap: 6px;
+  padding: 12px 14px;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-card);
+}
+
+.step-file--next {
+  border-color: var(--color-primary);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--color-primary) 25%, transparent);
+}
+
+.step-file__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 10px;
+}
+
+.step-file__meta,
+.step-file__choices {
+  margin: 0;
+  font-size: 0.9em;
+}
+
+.step-file__choices {
+  font-weight: 600;
+}
+
+.cost-summary {
+  max-width: 640px;
+  margin: 8px 0 4px;
+}
+
+.cost-summary__amount {
+  text-align: right;
+  white-space: nowrap;
+}
+
+.cost-summary__total td {
+  font-size: 1.15rem;
+  font-weight: 700;
+  border-top: 2px solid var(--color-border);
+}
+
+.step-payment {
+  display: grid;
+  gap: 8px;
+  max-width: 640px;
+}
+
+.step-payment p {
+  margin: 0;
+}
+
+.step-payment__amount {
+  font-size: 1.25rem;
+}
+
+.step-payment__other {
+  font-size: 0.9em;
+}
+
+.more-details {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  margin: 4px 0 16px;
 }

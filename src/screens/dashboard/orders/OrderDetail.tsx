@@ -1,4 +1,4 @@
-import { ArrowLeft, Plus } from "lucide-react";
+import { ArrowLeft, ChevronDown, ChevronUp, Plus } from "lucide-react";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 
 import { ApiError } from "../../../api/client";
@@ -17,7 +17,6 @@ import {
   type Order,
   type OrderChanges,
   type OrderLine,
-  type OrderStage,
   type OrderStatus,
   type StatusOption,
 } from "../../../api/orders";
@@ -29,7 +28,7 @@ import { emptyPricing, pricingFromLine, toPricingInput } from "./LinePricingFiel
 import { emptyLine, LineFields, toLineInput, type DraftLine, type PricingContext } from "./OrderLinesEditor";
 import { DocumentsPanel } from "../documents/DocumentsPanel";
 import { PrintDocumentDialog } from "../documents/PrintDocumentDialog";
-import { OrderStageHeader, StagePanel, stepsOf } from "./OrderStages";
+import { OrderStepHeader, OrderStepPanel } from "./OrderStages";
 import { OrderHistory } from "./OrderHistory";
 import { OrderPricePanel } from "./OrderPricePanel";
 import { OrderPriceSummary } from "./OrderPriceSummary";
@@ -64,7 +63,12 @@ type Apply = (change: (version: number) => Promise<Order>, message: string | ((o
 const CHANGED_ELSEWHERE =
   "Someone else changed this order a moment ago. The latest version is shown now; check it and try again.";
 
-/** One order: details, status buttons, lines, corrections and history. */
+/**
+ * One order (R1): the step it is at, one at a time (Accept, Files, Print,
+ * Cost, Payment), with only that step's buttons. Everything else (lines,
+ * prices, payments, customer, notes, documents, history) is under
+ * "More details", closed by default.
+ */
 export function OrderDetail({ orderId, message: initialMessage = null, canAddCustomers, explain, onOpenCustomer, onChanged, onBack, pricing, documents, payments }: Props) {
   const [order, setOrder] = useState<Order | null>(null);
   const [paymentHistory, setPaymentHistory] = useState<PaymentHistory | null>(null);
@@ -74,10 +78,12 @@ export function OrderDetail({ orderId, message: initialMessage = null, canAddCus
   const [loadError, setLoadError] = useState<ErrorView | null>(null);
   // Shown at the top: the forms below are rebuilt when the latest version loads.
   const [conflict, setConflict] = useState<ErrorView | null>(null);
-  // Guided workflow (G4): a finished stage being looked at, the file being
-  // printed from the stage panel, and a counter that makes the documents
-  // list load again after that.
-  const [viewing, setViewing] = useState<OrderStage | null>(null);
+  // R1: the file being printed from the Print step, a counter that makes
+  // the file lists load again after that, whether staff looked at the cost
+  // (then the Payment step shows) and the "More details" section.
+  const [costReviewed, setCostReviewed] = useState(false);
+  const [showDetails, setShowDetails] = useState(false);
+  const [scrollTo, setScrollTo] = useState<string | null>(null);
   const [printingFile, setPrintingFile] = useState<{ id: string; name: string } | null>(null);
   const [documentsRefresh, setDocumentsRefresh] = useState(0);
 
@@ -104,6 +110,13 @@ export function OrderDetail({ orderId, message: initialMessage = null, canAddCus
   useEffect(() => {
     void load();
   }, [load]);
+
+  // "Price the lines" / "Different amount": open More details, then go there.
+  useEffect(() => {
+    if (!showDetails || !scrollTo) return;
+    document.getElementById(scrollTo)?.scrollIntoView({ behavior: "smooth", block: "start" });
+    setScrollTo(null);
+  }, [showDetails, scrollTo]);
 
   // Something outside the order's own forms changed it (a file printed,
   // uploaded or removed; a payment): load the order again for its stage.
@@ -170,22 +183,30 @@ export function OrderDetail({ orderId, message: initialMessage = null, canAddCus
   }
 
   const activeLines = order.lines.filter((line) => line.removed_at === null);
-  // Moving forward is the stage panel's main action; "More actions" keeps the
+  // Moving forward is the step panel's main action; "More details" keeps the
   // explained moves back and cancelling.
   const showActions = order.allowed.statuses.some((option) => option.reason_required) || order.allowed.cancel;
-  const viewingNow = viewing && stepsOf(order).some((step) => step.key === viewing && step.state === "done") ? viewing : null;
+  // The cost was looked at for this checkout only.
+  const costLooked = costReviewed && order.progress.stage === "checkout";
   const financialLocked = payments !== undefined && (paymentHistory === null || paymentHistory.payments.length > 0);
 
   return (
     <>
       {back}
 
-      <OrderStageHeader order={order} viewing={viewingNow} onView={setViewing} />
-      <StagePanel
-        key={`stage-${order.version}-${order.progress.stage}`}
+      <OrderStepHeader order={order} costReviewed={costLooked} />
+      {message && <Notice>{message}</Notice>}
+      <FormError error={conflict} />
+      <OrderStepPanel
+        key={`step-${order.version}-${order.progress.stage}`}
         order={order}
         apply={apply}
-        canPrint={Boolean(documents?.canPrint)}
+        costReviewed={costLooked}
+        onCostReviewed={() => {
+          setMessage(null);
+          setCostReviewed(true);
+        }}
+        documents={documents}
         canTakePayment={payments !== undefined}
         // Only staff with customers.view get onOpenCustomer (and phone numbers).
         canSeePhone={onOpenCustomer !== undefined}
@@ -200,10 +221,14 @@ export function OrderDetail({ orderId, message: initialMessage = null, canAddCus
             void load();
           }
         }}
-        viewing={viewingNow}
-        onBackToCurrent={() => setViewing(null)}
+        onMessage={setMessage}
         onPrintFile={setPrintingFile}
-        onTakePayment={() => document.getElementById("order-payments")?.scrollIntoView({ behavior: "smooth", block: "start" })}
+        onOpenDetails={(target) => {
+          setShowDetails(true);
+          setScrollTo(target === "lines" ? "order-lines" : "order-payments");
+        }}
+        onFilesChanged={() => void refresh()}
+        filesRefresh={documentsRefresh}
       />
       {printingFile && (
         <PrintDocumentDialog
@@ -215,6 +240,8 @@ export function OrderDetail({ orderId, message: initialMessage = null, canAddCus
           canLink={Boolean(documents?.canManage) && OPEN_STATUSES.includes(order.status)}
           explain={explain}
           onClose={() => {
+            // The message of the step before printing no longer applies.
+            setMessage(null);
             setPrintingFile(null);
             setDocumentsRefresh((count) => count + 1);
             void refresh();
@@ -222,135 +249,153 @@ export function OrderDetail({ orderId, message: initialMessage = null, canAddCus
         />
       )}
 
-      <section className="panel">
-        <header className="panel__header panel__header--plain">
-          <div>
-            <h2>Order summary</h2>
-            <p className="muted">
-              <span className="order-number">{order.order_number}</span> · submitted {formatDateTime(order.created_at)}
-            </p>
-          </div>
-          <OrderBadges
-            status={order.status}
-            label={order.status_label}
-            isUrgent={order.is_urgent}
-            dueDate={order.due_date}
-            source={order.source}
-            awaitingAcceptance={awaitingAcceptance(order)}
-          />
-        </header>
-        {message && <Notice>{message}</Notice>}
-        <FormError error={conflict} />
-        <dl className="facts">
-          <div>
-            <dt>Customer</dt>
-            <dd>
-              <CustomerSummary order={order} onOpenCustomer={onOpenCustomer} />
-            </dd>
-          </div>
-          <div>
-            <dt>Collection date</dt>
-            <dd>{order.due_date ? formatDate(order.due_date) : "Not set"}</dd>
-          </div>
-          <div>
-            <dt>Work</dt>
-            <dd>
-              {plural(activeLines.length, "line")},{" "}
-              {copiesLabel(activeLines.reduce((sum, line) => sum + line.copies, 0))}
-            </dd>
-          </div>
-          {order.pricing && (
-            <div>
-              <dt>Total</dt>
-              <dd>
-                {order.pricing.total_pesewas !== null ? (
-                  <span className="facts__strong">{formatPesewas(order.pricing.total_pesewas)}</span>
-                ) : (
-                  <span className="muted">Not priced yet</span>
-                )}
-              </dd>
-            </div>
-          )}
-          <div>
-            <dt>Received</dt>
-            <dd>
-              {formatDateTime(order.created_at)}
-              {order.created_by ? ` by ${order.created_by.full_name}` : " from the customer's phone"}
-            </dd>
-          </div>
-          <div>
-            <dt>Status since</dt>
-            <dd>{formatDateTime(order.status_changed_at)}</dd>
-          </div>
-          {order.collected_at && (
-            <div>
-              <dt>Collected</dt>
-              <dd>{formatDateTime(order.collected_at)}</dd>
-            </div>
-          )}
-          {order.cancelled_at && (
-            <div className="facts__wide">
-              <dt>Cancelled</dt>
-              <dd>
-                {formatDateTime(order.cancelled_at)}. Reason: {order.cancel_reason}
-              </dd>
-            </div>
-          )}
-          {order.customer_notes && (
-            <div className="facts__wide">
-              <dt>Customer notes</dt>
-              <dd className="preserve-lines facts__note">{order.customer_notes}</dd>
-            </div>
-          )}
-        </dl>
-        {!order.allowed.edit && order.status !== "collected" && order.status !== "cancelled" && (
-          <p className="muted">You can move this order through its stages; only the front desk can change its details.</p>
-        )}
-        {(order.status === "collected" || order.status === "cancelled") && (
-          <p className="muted">This order is closed, so its details can no longer be changed.</p>
-        )}
-      </section>
+      <div className="more-details">
+        <button
+          type="button"
+          className="button button--secondary button--icon more-details__toggle"
+          aria-expanded={showDetails}
+          aria-controls="order-more-details"
+          onClick={() => setShowDetails((shown) => !shown)}
+        >
+          {showDetails ? <ChevronUp aria-hidden="true" size={16} /> : <ChevronDown aria-hidden="true" size={16} />}
+          {showDetails ? "Hide details" : "More details"}
+        </button>
+        <span className="muted">Edit lines and prices, other payments, customer, notes, all files and history.</span>
+      </div>
 
-      {order.portal && <PortalRequestPanel order={order} />}
-      {showActions && <StatusPanel key={`status-${order.version}`} order={order} apply={apply} hasPayments={Boolean(paymentHistory && paymentHistory.payments.length > 0)} />}
-      <LinesPanel order={order} apply={apply} pricing={pricing} financialLocked={financialLocked} />
-      {order.pricing && <OrderPricePanel order={order} apply={apply} explain={explain} financialLocked={financialLocked} onShowSummary={() => setShowSummary(true)} />}
-      {payments && (
-        <div id="order-payments">
-          <OrderPaymentsPanel
-            history={paymentHistory}
-            loadError={paymentLoadError}
-            canIssueReceipt={payments.canIssueReceipt}
-            onUpdated={(updated) => {
-              setPaymentHistory(updated);
-              setPaymentLoadError(null);
-              void refresh();
-            }}
-            onChanged={onChanged}
-            explain={explain}
-          />
+      {showDetails && (
+        <div id="order-more-details">
+          <section className="panel">
+            <header className="panel__header panel__header--plain">
+              <div>
+                <h2>Order summary</h2>
+                <p className="muted">
+                  <span className="order-number">{order.order_number}</span> · submitted {formatDateTime(order.created_at)}
+                </p>
+              </div>
+              <OrderBadges
+                status={order.status}
+                label={order.status_label}
+                isUrgent={order.is_urgent}
+                dueDate={order.due_date}
+                source={order.source}
+                awaitingAcceptance={awaitingAcceptance(order)}
+              />
+            </header>
+            <dl className="facts">
+              <div>
+                <dt>Customer</dt>
+                <dd>
+                  <CustomerSummary order={order} onOpenCustomer={onOpenCustomer} />
+                </dd>
+              </div>
+              <div>
+                <dt>Collection date</dt>
+                <dd>{order.due_date ? formatDate(order.due_date) : "Not set"}</dd>
+              </div>
+              <div>
+                <dt>Work</dt>
+                <dd>
+                  {plural(activeLines.length, "line")},{" "}
+                  {copiesLabel(activeLines.reduce((sum, line) => sum + line.copies, 0))}
+                </dd>
+              </div>
+              {order.pricing && (
+                <div>
+                  <dt>Total</dt>
+                  <dd>
+                    {order.pricing.total_pesewas !== null ? (
+                      <span className="facts__strong">{formatPesewas(order.pricing.total_pesewas)}</span>
+                    ) : (
+                      <span className="muted">Not priced yet</span>
+                    )}
+                  </dd>
+                </div>
+              )}
+              <div>
+                <dt>Received</dt>
+                <dd>
+                  {formatDateTime(order.created_at)}
+                  {order.created_by ? ` by ${order.created_by.full_name}` : " from the customer's phone"}
+                </dd>
+              </div>
+              <div>
+                <dt>Status since</dt>
+                <dd>{formatDateTime(order.status_changed_at)}</dd>
+              </div>
+              {order.collected_at && (
+                <div>
+                  <dt>Collected</dt>
+                  <dd>{formatDateTime(order.collected_at)}</dd>
+                </div>
+              )}
+              {order.cancelled_at && (
+                <div className="facts__wide">
+                  <dt>Cancelled</dt>
+                  <dd>
+                    {formatDateTime(order.cancelled_at)}. Reason: {order.cancel_reason}
+                  </dd>
+                </div>
+              )}
+              {order.customer_notes && (
+                <div className="facts__wide">
+                  <dt>Customer notes</dt>
+                  <dd className="preserve-lines facts__note">{order.customer_notes}</dd>
+                </div>
+              )}
+            </dl>
+            {!order.allowed.edit && order.status !== "collected" && order.status !== "cancelled" && (
+              <p className="muted">You can move this order through its stages; only the front desk can change its details.</p>
+            )}
+            {(order.status === "collected" || order.status === "cancelled") && (
+              <p className="muted">This order is closed, so its details can no longer be changed.</p>
+            )}
+          </section>
+
+          {order.portal && <PortalRequestPanel order={order} />}
+          {showActions && <StatusPanel key={`status-${order.version}`} order={order} apply={apply} hasPayments={Boolean(paymentHistory && paymentHistory.payments.length > 0)} />}
+          <div id="order-lines">
+            <LinesPanel order={order} apply={apply} pricing={pricing} financialLocked={financialLocked} />
+          </div>
+          {order.pricing && <OrderPricePanel order={order} apply={apply} explain={explain} financialLocked={financialLocked} onShowSummary={() => setShowSummary(true)} />}
+          {payments && (
+            <div id="order-payments">
+              <OrderPaymentsPanel
+                history={paymentHistory}
+                loadError={paymentLoadError}
+                canIssueReceipt={payments.canIssueReceipt}
+                onUpdated={(updated) => {
+                  setPaymentHistory(updated);
+                  setPaymentLoadError(null);
+                  void refresh();
+                }}
+                onChanged={onChanged}
+                explain={explain}
+              />
+            </div>
+          )}
+          {order.allowed.edit && (
+            <>
+              <CustomerPanel key={`customer-${order.version}`} order={order} apply={apply} canAddCustomers={canAddCustomers} explain={explain} />
+              <DetailsPanel key={`details-${order.version}`} order={order} apply={apply} />
+            </>
+          )}
+          {documents && (
+            <DocumentsPanel
+              orderId={order.id}
+              orderNumber={order.order_number}
+              orderIsOpen={OPEN_STATUSES.includes(order.status)}
+              canManage={documents.canManage}
+              canPrint={documents.canPrint}
+              lines={order.lines}
+              explain={explain}
+              onChanged={() => void refresh()}
+              refreshKey={documentsRefresh}
+            />
+          )}
+          <OrderHistory orderId={order.id} version={order.version} explain={explain} />
         </div>
       )}
-      {order.allowed.edit && (
-        <>
-          <CustomerPanel key={`customer-${order.version}`} order={order} apply={apply} canAddCustomers={canAddCustomers} explain={explain} />
-          <DetailsPanel key={`details-${order.version}`} order={order} apply={apply} />
-        </>
-      )}
-      {documents && (
-        <DocumentsPanel
-          orderId={order.id}
-          orderNumber={order.order_number}
-          orderIsOpen={OPEN_STATUSES.includes(order.status)}
-          canManage={documents.canManage}
-          canPrint={documents.canPrint}
-          lines={order.lines}
-          explain={explain}
-          onChanged={() => void refresh()}
-          refreshKey={documentsRefresh}
-        />
-      )}
-      <OrderHistory orderId={order.id} version={order.version} explain={explain} />
     </>
   );
 }
