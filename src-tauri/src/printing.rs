@@ -96,7 +96,10 @@ fn problems(printer: &str, requested: &crate::native_print::settings::Requested)
         return Err("That printer is not installed on this PC.".into());
     }
     let caps = printers::capabilities(printer);
-    let mut found: Vec<String> = settings::capability_problems(requested, &caps).into_iter().map(|d| d.message).collect();
+    let to_file = saves_to_file(printer);
+    let applies = |d: &settings::Difference| !(to_file && d.setting == "sides");
+    let mut found: Vec<String> =
+        settings::capability_problems(requested, &caps).into_iter().filter(applies).map(|d| d.message).collect();
     if found.is_empty() {
         let maker = settings::copy_maker(requested, &caps);
         let devmode = printers::prepare_devmode(printer, requested, maker == settings::CopyMaker::Driver)
@@ -104,10 +107,47 @@ fn problems(printer: &str, requested: &crate::native_print::settings::Requested)
         found.extend(
             settings::differences(requested, &devmode.settings(), 1, maker, &caps)
                 .into_iter()
+                .filter(applies)
                 .map(|d| format!("{} The printer's driver did not accept the customer's setting.", d.message)),
         );
     }
     Ok(found)
+}
+
+/// Printers that save a file instead of printing on paper (Microsoft Print
+/// to PDF, XPS, OneNote, "print to file"): one-sided or two-sided does not
+/// apply to them; the pages are kept in order, and a two-sided job still gets
+/// its blank page between copies.
+#[cfg(windows)]
+fn saves_to_file(printer: &str) -> bool {
+    use windows::Win32::Graphics::Printing::{ClosePrinter, GetPrinterW, OpenPrinterW, PRINTER_HANDLE, PRINTER_INFO_2W};
+    use windows::core::HSTRING;
+    let name = HSTRING::from(printer);
+    let mut handle = PRINTER_HANDLE::default();
+    if unsafe { OpenPrinterW(&name, &mut handle, None) }.is_err() {
+        return false;
+    }
+    let mut needed = 0u32;
+    let _ = unsafe { GetPrinterW(handle, 2, None, &mut needed) };
+    let mut port = String::new();
+    if needed > 0 {
+        let mut buf = vec![0u64; (needed as usize).div_ceil(8)];
+        let bytes = unsafe { std::slice::from_raw_parts_mut(buf.as_mut_ptr() as *mut u8, needed as usize) };
+        if unsafe { GetPrinterW(handle, 2, Some(bytes), &mut needed) }.is_ok() {
+            let info = unsafe { &*(buf.as_ptr() as *const PRINTER_INFO_2W) };
+            if !info.pPortName.is_null() {
+                port = unsafe { info.pPortName.to_string() }.unwrap_or_default();
+            }
+        }
+    }
+    let _ = unsafe { ClosePrinter(handle) };
+    file_port(&port)
+}
+
+/// Ports that write a file rather than reach a printer.
+fn file_port(port: &str) -> bool {
+    let port = port.trim().to_ascii_uppercase();
+    matches!(port.as_str(), "PORTPROMPT:" | "FILE:" | "NUL:" | "XPSPORT:") || port.ends_with(".PDF") || port.ends_with(".XPS")
 }
 
 /// Windows' PDF engine is a COM component: every worker thread joins COM first.
@@ -127,7 +167,7 @@ fn print_blocking(
     output_file: Option<&std::path::Path>,
 ) -> Result<Printed, String> {
     use crate::native_print::render::Document;
-    use crate::native_print::settings::{CopyMaker, Sides};
+    use crate::native_print::settings::{Colour, CopyMaker, Sides};
     use crate::native_print::{job, printers, settings};
 
     com();
@@ -152,6 +192,7 @@ fn print_blocking(
         output_file,
         app_copies,
         requested.sides == Sides::Double,
+        requested.colour == Colour::BlackWhite,
         MAX_RENDER_DPI,
     )
     .map_err(|e| format!("Printing stopped ({}). Check the printer and its Windows queue.", e.stage.replace('_', " ")))?;
@@ -349,7 +390,7 @@ fn dialog_blocking(
 ) -> Result<DialogResult, String> {
     use crate::native_print::printers::{self, DialogOutcome};
     use crate::native_print::render::Document;
-    use crate::native_print::settings::{self, CopyMaker, Sides};
+    use crate::native_print::settings::{self, Colour, CopyMaker, Sides};
     use crate::native_print::{check, job};
     use windows::Win32::Foundation::HWND;
     use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
@@ -370,7 +411,11 @@ fn dialog_blocking(
     };
     let chosen_caps = printers::capabilities(&chosen);
     let returned_settings = returned.settings();
-    let problems = check(&requested, &chosen_caps, &returned_settings, dialog_copies, maker);
+    let to_file = saves_to_file(&chosen);
+    let problems: Vec<_> = check(&requested, &chosen_caps, &returned_settings, dialog_copies, maker)
+        .into_iter()
+        .filter(|d| !(to_file && d.setting == "sides"))
+        .collect();
     if !problems.is_empty() {
         drop(dc);
         return Ok(DialogResult::Blocked { printer: chosen, problems: problems.into_iter().map(|d| d.message).collect() });
@@ -384,6 +429,7 @@ fn dialog_blocking(
         None,
         app_copies,
         requested.sides == Sides::Double,
+        requested.colour == Colour::BlackWhite,
         MAX_RENDER_DPI,
     )
     .map_err(|e| format!("Printing stopped ({}). Check the printer and its Windows queue.", e.stage.replace('_', " ")))?;
@@ -409,6 +455,16 @@ mod tests {
     fn names_are_decoded() {
         assert_eq!(percent_decode("HP%20LaserJet%20%C3%A9").as_deref(), Some("HP LaserJet é"));
         assert_eq!(percent_decode("bad%2"), None);
+    }
+
+    #[test]
+    fn file_ports_are_recognised() {
+        assert!(file_port("PORTPROMPT:"));
+        assert!(file_port("nul:"));
+        assert!(file_port("C:\\out\\a.pdf"));
+        assert!(!file_port("USB001"));
+        assert!(!file_port("IP_192.168.1.20"));
+        assert!(!file_port("SHRFAX:"));
     }
 
     #[test]
@@ -450,7 +506,9 @@ mod tests {
         let input = std::env::var("PRINTFLOW_TEST_PDF").expect("PRINTFLOW_TEST_PDF");
         let output = std::env::var("PRINTFLOW_TEST_OUT").expect("PRINTFLOW_TEST_OUT");
         let bytes = std::fs::read(input).unwrap();
-        let requested = requested("A4 · Bond", "colour", "single", 2).unwrap();
+        let requested = requested("A4 · Bond", "black_white", "double", 2).unwrap();
+        let problems = problems("Microsoft Print to PDF", &requested).unwrap();
+        assert!(problems.is_empty(), "{problems:?}");
         let printed = print_blocking(
             "Microsoft Print to PDF".into(),
             requested,
