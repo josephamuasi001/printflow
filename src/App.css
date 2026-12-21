@@ -1766,8 +1766,7 @@ body {
   display: flex;
   flex-direction: column;
   gap: 12px;
-  width: min(100%, 1000px);
-  min-height: 80vh;
+  width: min(100%, 720px);
   margin: 0 auto;
   padding: 20px;
   color: var(--color-text);
@@ -1785,14 +1784,6 @@ body {
 .print-document-dialog__header h2,
 .print-document-dialog__header p {
   margin: 0;
-}
-
-.print-document-dialog__pdf {
-  flex: 1;
-  width: 100%;
-  min-height: 60vh;
-  border: 1px solid var(--color-border);
-  background: #fff;
 }
 
 .print-job-decision {
@@ -1886,36 +1877,55 @@ body {
   gap: 6px;
 }
 
-.print-checklist,
-.print-settings {
+.print-plan {
+  display: grid;
+  gap: 12px;
   padding: 14px;
   border: 1px solid var(--color-border);
   border-radius: var(--radius);
 }
 
-.print-checklist h3 {
-  margin-top: 0;
-}
-
-.print-checklist__items {
-  display: grid;
-  gap: 10px;
-  margin: 12px 0;
-  padding: 0;
-  list-style: none;
-}
-
-.print-checklist__items .field {
-  max-width: 360px;
-  margin: 0 0 4px;
-}
-
-.print-settings p {
+.print-plan__choose {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-  margin: 0 0 6px;
+  align-items: flex-end;
+  gap: 10px;
+}
+
+.print-plan__choose > p {
+  flex-basis: 100%;
+  margin: 0;
+}
+
+.print-plan__choose .field,
+.print-plan__printer {
+  min-width: 180px;
+  max-width: 360px;
+  margin: 0;
+}
+
+.print-plan__problems {
+  align-items: flex-start;
+}
+
+.print-plan dl {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 4px 12px;
+  margin: 0;
+}
+
+.print-plan dd {
+  margin: 0;
+}
+
+.print-job-decision .field {
+  max-width: 480px;
+}
+
+.print-plan__problems ul {
+  margin: 4px 0;
+  padding-left: 18px;
 }
 
 .print-settings__extra {
@@ -1933,40 +1943,6 @@ body {
   align-items: center;
   gap: 4px;
   color: var(--color-error);
-}
-
-@media print {
-  body.printing-document {
-    margin: 0;
-    background: #fff;
-  }
-
-  body.printing-document > #root {
-    display: none !important;
-  }
-
-  body.printing-document > .print-document-overlay {
-    position: static;
-    overflow: visible;
-    padding: 0;
-    background: #fff;
-  }
-
-  body.printing-document .print-document-dialog {
-    display: block;
-    width: 100%;
-    min-height: 0;
-    margin: 0;
-    padding: 0;
-    border-radius: 0;
-  }
-
-  body.printing-document .print-document-dialog__pdf {
-    width: 100%;
-    height: 100vh;
-    min-height: 0;
-    border: 0;
-  }
 }
 
 .preview__bar {

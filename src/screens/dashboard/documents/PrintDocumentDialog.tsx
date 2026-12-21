@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import { AlertTriangle, CheckSquare, Printer, X } from "lucide-react";
+import { AlertTriangle, Printer, X } from "lucide-react";
 import { createPortal } from "react-dom";
 import { useCallback, useEffect, useRef, useState } from "react";
 
@@ -19,7 +19,6 @@ import {
   type ConfirmedSettings,
   type PrintAttempt,
   type RequestedSettings,
-  type SettingName,
   type SidesChoice,
 } from "../../../api/documents";
 import { getOrder, type OrderLine } from "../../../api/orders";
@@ -37,36 +36,63 @@ interface Props {
   onClose: () => void;
 }
 
-interface SpoolerSubmission {
-  printer_name: string;
+/** What the desktop app answers after printing (src-tauri/src/printing.rs). */
+interface Printed {
+  printer: string;
   job_id: number;
+  pages_per_copy: number;
+  copies: number;
+  pages_sent: number;
+}
+
+type DialogResult =
+  | { result: "cancelled" }
+  | { result: "blocked"; printer: string; problems: string[] }
+  | ({ result: "printed" } & Printed);
+
+interface PrinterList {
+  printers: string[];
+  default: string | null;
 }
 
 /** Answers that mean the request changed: look at the settings again. */
 const RECHECK_CODES = new Set(["settings_changed", "line_removed", "line_required"]);
 
+function desktopError(caught: unknown): ErrorView {
+  return {
+    message: typeof caught === "string" ? caught : "The desktop app could not print. Check the printer and try again.",
+    items: [],
+  };
+}
+
 /**
- * Printing one file (Phase 8, Phase 12 M5):
- * 1. staff tick every printer setting the file's order line asks for
- *    (and choose what the line does not say);
- * 2. "Prepare print" creates the attempt WITH that confirmation and fetches
- *    the verified PDF;
- * 3. staff open the Windows print dialog themselves and record the result.
- * Extras such as lamination are manual jobs, shown separately. Nothing is
- * printed automatically; every reprint asks for a new confirmation.
+ * Printing one file (R3). The customer's settings come from the order line;
+ * staff only choose the printer (and anything the line does not say).
+ * "Print" sends the verified PDF, every page, straight to that printer with
+ * those settings. PrintFlow checks first that the printer can do them and
+ * never changes them silently: if it cannot, printing is refused with the
+ * reason. The backup opens the Windows print dialog, pre-filled, and checks
+ * what it returns the same way. Nothing prints without a staff click; staff
+ * then confirm the result. Extras such as lamination are manual jobs.
  */
 export function PrintDocumentDialog({ documentId, name, orderId, orderNumber, canLink, explain, onClose }: Props) {
   const [requested, setRequested] = useState<RequestedSettings | null>(null);
+  const [printers, setPrinters] = useState<PrinterList | null>(null);
+  const [printer, setPrinter] = useState("");
+  const [paper, setPaper] = useState("");
+  const [colour, setColour] = useState<ColourChoice | "">("");
+  const [sides, setSides] = useState<SidesChoice | "">("");
+  const [problems, setProblems] = useState<string[] | null>(null);
   const [attempt, setAttempt] = useState<PrintAttempt | null>(null);
-  const [fileUrl, setFileUrl] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
-  const [preparing, setPreparing] = useState(false);
-  const [printing, setPrinting] = useState(false);
-  const [dialogClosed, setDialogClosed] = useState(false);
+  const [busy, setBusy] = useState<"printing" | "dialog" | null>(null);
   const [failureReason, setFailureReason] = useState("");
+  const [reporting, setReporting] = useState(false);
   const [error, setError] = useState<ErrorView | null>(null);
   const [message, setMessage] = useState<string | null>(null);
-  const urlRef = useRef<string | null>(null);
+  const [blocked, setBlocked] = useState<{ printer: string; problems: string[] } | null>(null);
+  /** The verified print file of the current attempt, kept for a retry. */
+  const fileRef = useRef<Uint8Array | null>(null);
 
   const loadSettings = useCallback(async () => {
     setLoading(true);
@@ -84,93 +110,127 @@ export function PrintDocumentDialog({ documentId, name, orderId, orderNumber, ca
   }, [loadSettings]);
 
   useEffect(() => {
-    document.body.classList.add("printing-document");
+    let active = true;
+    invoke<PrinterList>("list_printers")
+      .then((list) => {
+        if (!active) return;
+        setPrinters(list);
+        setPrinter(list.default ?? list.printers[0] ?? "");
+      })
+      .catch((caught: unknown) => active && setError(desktopError(caught)));
     return () => {
-      document.body.classList.remove("printing-document");
-      if (urlRef.current) URL.revokeObjectURL(urlRef.current);
+      active = false;
     };
   }, []);
 
-  async function prepare(confirmed: ConfirmedSettings) {
-    setPreparing(true);
-    setError(null);
-    setMessage(null);
+  const settings = requested?.state === "ready" ? requested.settings : null;
+  const values = {
+    paper: settings?.paper ?? paper.trim(),
+    colour: settings?.colour ?? colour,
+    sides: settings?.sides ?? sides,
+    copies: settings?.copies ?? 1,
+  };
+  const complete =
+    Boolean(values.paper) && values.paper.length <= PAPER_MAX_LENGTH && Boolean(values.colour) && Boolean(values.sides);
+
+  // Can the chosen printer print it as asked? Checked again on every change.
+  useEffect(() => {
+    if (!settings || !printer || !complete) {
+      setProblems(null);
+      return;
+    }
+    let active = true;
+    setProblems(null);
+    invoke<string[]>("check_printer", {
+      printer,
+      paper: values.paper,
+      colour: values.colour,
+      sides: values.sides,
+      copies: values.copies,
+    })
+      .then((found) => active && setProblems(found))
+      .catch((caught: unknown) => active && setProblems([typeof caught === "string" ? caught : "The printer could not be checked."]));
+    return () => {
+      active = false;
+    };
+  }, [settings, printer, complete, values.paper, values.colour, values.sides, values.copies]);
+
+  /** The attempt records what staff confirmed; the PDF is the verified file. */
+  async function prepared(): Promise<{ attempt: PrintAttempt; file: Uint8Array } | null> {
+    if (attempt?.outcome === "pending" && fileRef.current) return { attempt, file: fileRef.current };
+    const confirmed: ConfirmedSettings = {
+      paper: values.paper,
+      colour: values.colour as ColourChoice,
+      sides: values.sides as SidesChoice,
+      copies: values.copies,
+      chosen_by_staff: requested?.missing ?? [],
+    };
     try {
       const created = await createPrintAttempt(documentId, confirmed);
       setAttempt(created);
-      const file = await downloadAttemptFile(created.id);
-      const url = URL.createObjectURL(file);
-      urlRef.current = url;
-      setFileUrl(url);
+      const file = new Uint8Array(await (await downloadAttemptFile(created.id)).arrayBuffer());
+      fileRef.current = file;
+      return { attempt: created, file };
     } catch (caught) {
       setError(explain(caught));
       if (caught instanceof ApiError && RECHECK_CODES.has(caught.code)) await loadSettings();
-    } finally {
-      setPreparing(false);
+      return null;
     }
   }
 
-  async function print() {
-    if (!attempt || !fileUrl || printing) return;
+  function headers(current: PrintAttempt, target: string): Record<string, string> {
+    return {
+      "x-printer": encodeURIComponent(target),
+      "x-paper": encodeURIComponent(values.paper),
+      "x-colour": values.colour,
+      "x-sides": values.sides,
+      "x-copies": String(values.copies),
+      "x-job-name": `PrintFlow-${current.id}`,
+    };
+  }
+
+  async function recordSent(current: PrintAttempt, printed: Printed) {
+    fileRef.current = null;
+    try {
+      setAttempt(await reportPrintSubmission(current.id, printed.printer, false));
+      const pages = `${printed.pages_per_copy} ${printed.pages_per_copy === 1 ? "page" : "pages"}`;
+      const copies = `${printed.copies} ${printed.copies === 1 ? "copy" : "copies"}`;
+      setMessage(`Sent ${pages} × ${copies} to ${printed.printer}. Check the pages, then confirm below.`);
+    } catch (caught) {
+      setError(explain(caught));
+    }
+  }
+
+  async function print(withDialog: boolean) {
+    if (busy) return;
+    setBusy(withDialog ? "dialog" : "printing");
     setError(null);
     setMessage(null);
-    setPrinting(true);
-    const oldTitle = document.title;
-    const afterPrint = async () => {
-      window.removeEventListener("afterprint", afterPrint);
-      document.title = oldTitle;
-      try {
-        const submission = await invoke<SpoolerSubmission | null>("finish_print_monitor", {
-          attemptId: attempt.id,
-        });
-        if (submission) {
-          const updated = await reportPrintSubmission(attempt.id, submission.printer_name, false);
-          setAttempt(updated);
-          setMessage(`Windows accepted the job on ${submission.printer_name}. Confirm the result after checking the print.`);
-        } else {
-          setMessage("PrintFlow could not match a job in the Windows queue. Check the Windows printer queue before recording the result.");
-        }
-      } catch (caught) {
-        setError(explain(caught));
-      } finally {
-        setDialogClosed(true);
-        setPrinting(false);
+    setBlocked(null);
+    try {
+      const ready = await prepared();
+      if (!ready) return;
+      const options = { headers: headers(ready.attempt, printer) };
+      if (!withDialog) {
+        const printed = await invoke<Printed>("print_pdf", ready.file, options);
+        await recordSent(ready.attempt, printed);
+        return;
       }
-    };
-    document.title = `PrintFlow-${attempt.id}`;
-    window.addEventListener("afterprint", afterPrint, { once: true });
-    try {
-      await invoke("start_print_monitor", { attemptId: attempt.id });
-      window.print();
+      const answer = await invoke<DialogResult>("print_pdf_with_dialog", ready.file, options);
+      if (answer.result === "printed") await recordSent(ready.attempt, answer);
+      else if (answer.result === "blocked") setBlocked({ printer: answer.printer, problems: answer.problems });
+      else setMessage("The Windows print dialog was closed. Nothing was printed.");
     } catch (caught) {
-      window.removeEventListener("afterprint", afterPrint);
-      document.title = oldTitle;
-      setError(explain(caught));
-      setDialogClosed(true);
-      setPrinting(false);
-    }
-  }
-
-  async function submitManually() {
-    if (!attempt) return;
-    try {
-      const updated = await reportPrintSubmission(attempt.id, null, true);
-      setAttempt(updated);
-      setMessage("Recorded as submitted based on your check of the Windows printer queue.");
-      setError(null);
-    } catch (caught) {
-      setError(explain(caught));
+      setError(desktopError(caught));
+    } finally {
+      setBusy(null);
     }
   }
 
   async function finish(outcome: "printed" | "cancelled" | "failed") {
     if (!attempt) return;
     try {
-      const updated = await confirmPrintOutcome(
-        attempt.id,
-        outcome,
-        outcome === "failed" ? failureReason : undefined,
-      );
+      const updated = await confirmPrintOutcome(attempt.id, outcome, outcome === "failed" ? failureReason : undefined);
       setAttempt(updated);
       const extras = updated.settings?.extras ?? [];
       setMessage(
@@ -185,10 +245,9 @@ export function PrintDocumentDialog({ documentId, name, orderId, orderNumber, ca
   }
 
   async function close() {
-    if (attempt?.outcome === "pending" && !printing) {
+    if (attempt?.outcome === "pending") {
       try {
-        const updated = await confirmPrintOutcome(attempt.id, "cancelled", "Staff closed the print dialog.");
-        setAttempt(updated);
+        setAttempt(await confirmPrintOutcome(attempt.id, "cancelled", "Staff closed the print window without printing."));
       } catch (caught) {
         setError(explain(caught));
         return;
@@ -197,12 +256,14 @@ export function PrintDocumentDialog({ documentId, name, orderId, orderNumber, ca
     onClose();
   }
 
-  const awaitingDecision = dialogClosed && attempt?.outcome === "pending";
-  const saved = attempt?.settings ?? null;
+  const choosing = !attempt || attempt.outcome === "pending";
+  /** Once a print is under way its settings are recorded: they stay as they are. */
+  const locked = busy !== null || attempt !== null;
+  const canPrint = choosing && complete && Boolean(printer) && problems !== null && problems.length === 0 && !busy;
   return createPortal(
     <div className="print-document-overlay" role="dialog" aria-modal="true" aria-labelledby="print-dialog-title">
       <div className="print-document-dialog">
-        <header className="print-document-dialog__header no-print">
+        <header className="print-document-dialog__header">
           <div>
             <h2 id="print-dialog-title">Print document</h2>
             <p className="muted">{orderNumber} · {name}</p>
@@ -211,7 +272,7 @@ export function PrintDocumentDialog({ documentId, name, orderId, orderNumber, ca
             type="button"
             className="button button--secondary button--small button--icon"
             onClick={() => void close()}
-            disabled={printing || preparing}
+            disabled={busy !== null}
           >
             <X aria-hidden="true" size={14} />
             Close
@@ -220,8 +281,8 @@ export function PrintDocumentDialog({ documentId, name, orderId, orderNumber, ca
         <FormError error={error} />
         {message && <Notice>{message}</Notice>}
 
-        {!attempt && loading && <p className="muted no-print">Reading the order line…</p>}
-        {!attempt && !loading && requested && requested.state !== "ready" && (
+        {loading && <p className="muted">Reading the order line…</p>}
+        {!loading && requested && requested.state !== "ready" && (
           <LinkLineStep
             key={`${requested.state}-${requested.line?.id ?? "none"}`}
             documentId={documentId}
@@ -231,213 +292,163 @@ export function PrintDocumentDialog({ documentId, name, orderId, orderNumber, ca
             explain={explain}
             onLinked={async () => {
               setError(null);
-              setMessage("The file is linked to its order line. Check the settings below.");
+              setMessage("The file is linked to its order line.");
               await loadSettings();
             }}
           />
         )}
-        {!attempt && !loading && requested?.state === "ready" && requested.settings && (
-          <SettingsChecklist
-            key={JSON.stringify(requested)}
-            requested={requested}
-            busy={preparing}
-            onConfirm={(confirmed) => void prepare(confirmed)}
-          />
-        )}
 
-        {saved && (
-          <section className="print-settings no-print" aria-label="Confirmed printer settings">
-            <p>
-              <CheckSquare aria-hidden="true" size={16} /> Printer settings confirmed
-              {attempt?.settings_confirmed_at ? ` at ${formatDateTime(attempt.settings_confirmed_at)}` : ""}:{" "}
-              <strong>{describeSettings(saved)}</strong>
-            </p>
-            <p className="muted">Choose exactly these in the Windows print dialog.</p>
-            {saved.extras.length > 0 && (
-              <p className="print-settings__extra">
-                <AlertTriangle aria-hidden="true" size={16} /> After printing (manual, not a printer setting):{" "}
-                <strong>{saved.extras.join(", ")}</strong>
-              </p>
-            )}
-          </section>
-        )}
-        {attempt && !fileUrl && preparing && <p className="muted no-print">Verifying the prepared PDF…</p>}
-        {fileUrl && (
-          <>
-            <iframe className="print-document-dialog__pdf" title={`Prepared PDF: ${name}`} src={fileUrl} />
-            {attempt && !dialogClosed && attempt.outcome === "pending" && (
-              <div className="button-row no-print">
-                <button type="button" className="button button--icon" onClick={() => void print()} disabled={printing}>
-                  <Printer aria-hidden="true" size={16} />
-                  {printing ? "Windows print dialog open…" : "Open Windows print dialog"}
-                </button>
+        {!loading && settings && choosing && (
+          <section className="print-plan" aria-label="What will print">
+            <dl className="step-facts">
+              <dt>Prints</dt>
+              <dd>
+                <strong>{describeSettings({ ...values, paper: values.paper || null, colour: values.colour || null, sides: values.sides || null })}</strong>
+                <span className="muted">
+                  {requested?.source === "order_line" && requested.line
+                    ? ` (order line ${requested.line.line_no}: ${requested.line.description})`
+                    : " (the customer's request)"}
+                </span>
+              </dd>
+              {settings.extras.length > 0 && (
+                <>
+                  <dt>After printing</dt>
+                  <dd>{settings.extras.join(", ")} (by hand)</dd>
+                </>
+              )}
+            </dl>
+
+            {(settings.paper === null || settings.colour === null || settings.sides === null) && (
+              <div className="print-plan__choose">
+                <p className="muted">The order does not say everything. Choose:</p>
+                {settings.paper === null && (
+                  <div className="field">
+                    <label htmlFor="print-paper">Paper</label>
+                    <input id="print-paper" value={paper} maxLength={PAPER_MAX_LENGTH} placeholder="A4" disabled={locked} onChange={(event) => setPaper(event.target.value)} />
+                  </div>
+                )}
+                {settings.colour === null && (
+                  <div className="field">
+                    <label htmlFor="print-colour">Colour</label>
+                    <select id="print-colour" value={colour} disabled={locked} onChange={(event) => setColour(event.target.value as ColourChoice | "")}>
+                      <option value="">Choose…</option>
+                      <option value="black_white">{COLOUR_LABELS.black_white}</option>
+                      <option value="colour">{COLOUR_LABELS.colour}</option>
+                    </select>
+                  </div>
+                )}
+                {settings.sides === null && (
+                  <div className="field">
+                    <label htmlFor="print-sides">Sides</label>
+                    <select id="print-sides" value={sides} disabled={locked} onChange={(event) => setSides(event.target.value as SidesChoice | "")}>
+                      <option value="">Choose…</option>
+                      <option value="single">{SIDES_LABELS.single}</option>
+                      <option value="double">{SIDES_LABELS.double}</option>
+                    </select>
+                  </div>
+                )}
               </div>
             )}
-          </>
-        )}
-        {awaitingDecision && attempt && (
-          <section className="print-job-decision no-print" aria-label="Print result">
-            <p><AlertTriangle aria-hidden="true" size={16} /> PrintFlow did not observe a matching Windows spooler job.</p>
-            <p className="muted">Check the selected printer's Windows queue. Do not mark this Printed unless the pages came out successfully.</p>
+
+            <div className="field print-plan__printer">
+              <label htmlFor="print-printer">Printer</label>
+              <select
+                id="print-printer"
+                value={printer}
+                disabled={busy !== null || printers === null}
+                onChange={(event) => setPrinter(event.target.value)}
+              >
+                {printers === null && <option value="">Finding printers…</option>}
+                {printers?.printers.length === 0 && <option value="">No printers installed</option>}
+                {printers?.printers.map((item) => (
+                  <option key={item} value={item}>
+                    {item}
+                    {item === printers.default ? " (default)" : ""}
+                  </option>
+                ))}
+              </select>
+            </div>
+            {complete && printer && problems === null && <p className="muted">Checking the printer…</p>}
+            {problems && problems.length > 0 && (
+              <div className="print-settings__extra print-plan__problems" role="alert">
+                <AlertTriangle aria-hidden="true" size={16} />
+                <div>
+                  <strong>{printer} cannot print it as the customer asked:</strong>
+                  <ul>
+                    {problems.map((problem) => (
+                      <li key={problem}>{problem}</li>
+                    ))}
+                  </ul>
+                  Choose another printer.
+                </div>
+              </div>
+            )}
+            {blocked && (
+              <div className="print-settings__extra print-plan__problems" role="alert">
+                <AlertTriangle aria-hidden="true" size={16} />
+                <div>
+                  <strong>Not printed. The Windows dialog changed the customer's settings on {blocked.printer}:</strong>
+                  <ul>
+                    {blocked.problems.map((problem) => (
+                      <li key={problem}>{problem}</li>
+                    ))}
+                  </ul>
+                  Press Print above to print with the customer's settings, or choose another printer.
+                </div>
+              </div>
+            )}
+
             <div className="button-row">
-              <button type="button" className="button" onClick={() => void submitManually()}>
-                Windows accepted the job
+              <button type="button" className="button button--icon" disabled={!canPrint} onClick={() => void print(false)}>
+                <Printer aria-hidden="true" size={16} />
+                {busy === "printing" ? "Printing…" : "Print"}
               </button>
-              <button type="button" className="button button--secondary" onClick={() => void finish("cancelled")}>
-                Cancelled
+              <button
+                type="button"
+                className="button button--secondary"
+                disabled={!complete || !printer || busy !== null}
+                onClick={() => void print(true)}
+              >
+                {busy === "dialog" ? "Windows print dialog open…" : "Use the Windows print dialog"}
               </button>
             </div>
-            <label className="field">
-              <span>Failure reason (required)</span>
-              <input value={failureReason} maxLength={500} onChange={(event) => setFailureReason(event.target.value)} />
-            </label>
-            <button type="button" className="button button--danger" onClick={() => void finish("failed")}>
-              Record failure
-            </button>
           </section>
         )}
+
         {attempt?.outcome === "submitted" && (
-          <section className="print-job-decision no-print" aria-label="Confirm print result">
-            <p>Submitted {attempt.submitted_at ? `at ${formatDateTime(attempt.submitted_at)}` : ""} to {attempt.printer_name ?? "the selected printer"}.</p>
-            <p className="muted">Windows accepted the job; this does not confirm that the pages printed.</p>
+          <section className="print-job-decision" aria-label="Confirm print result">
+            <p>
+              Sent {attempt.submitted_at ? `at ${formatDateTime(attempt.submitted_at)}` : ""} to {attempt.printer_name ?? "the printer"}. Did
+              every page come out right?
+            </p>
             <div className="button-row">
               <button type="button" className="button" onClick={() => void finish("printed")}>Confirm printed</button>
               <button type="button" className="button button--secondary" onClick={() => void finish("cancelled")}>Cancelled</button>
+              {!reporting && (
+                <button type="button" className="button button--secondary" onClick={() => setReporting(true)}>It did not print</button>
+              )}
             </div>
-            <label className="field">
-              <span>Failure reason (required)</span>
-              <input value={failureReason} maxLength={500} onChange={(event) => setFailureReason(event.target.value)} />
-            </label>
-            <button type="button" className="button button--danger" onClick={() => void finish("failed")}>Record failure</button>
+            {reporting && (
+              <div className="form-grid form-grid--top">
+                <label className="field">
+                  <span>What went wrong?</span>
+                  <input value={failureReason} maxLength={500} autoFocus onChange={(event) => setFailureReason(event.target.value)} />
+                </label>
+                <div className="button-row">
+                  <button type="button" className="button button--danger" disabled={!failureReason.trim()} onClick={() => void finish("failed")}>
+                    Record failure
+                  </button>
+                </div>
+              </div>
+            )}
           </section>
         )}
         {attempt && ["printed", "cancelled", "failed"].includes(attempt.outcome) && (
-          <p className="muted no-print">Outcome recorded: {attempt.outcome}. {attempt.reason}</p>
+          <p className="muted">Outcome recorded: {attempt.outcome}. {attempt.reason}</p>
         )}
       </div>
     </div>,
     document.body,
-  );
-}
-
-// --- step 1: the checklist -----------------------------------------------------------------------------
-
-interface ChecklistProps {
-  requested: RequestedSettings;
-  busy: boolean;
-  onConfirm: (confirmed: ConfirmedSettings) => void;
-}
-
-function SettingsChecklist({ requested, busy, onConfirm }: ChecklistProps) {
-  const settings = requested.settings!;
-  const missing = new Set<SettingName>(requested.missing);
-  const [ticked, setTicked] = useState<Record<SettingName, boolean>>({ paper: false, colour: false, sides: false, copies: false });
-  const [paper, setPaper] = useState("");
-  const [colour, setColour] = useState<ColourChoice | "">("");
-  const [sides, setSides] = useState<SidesChoice | "">("");
-
-  const values = {
-    paper: settings.paper ?? paper.trim(),
-    colour: settings.colour ?? colour,
-    sides: settings.sides ?? sides,
-  };
-  const chosenOk = Boolean(values.paper) && values.paper.length <= PAPER_MAX_LENGTH && Boolean(values.colour) && Boolean(values.sides);
-  const allTicked = Object.values(ticked).every(Boolean);
-
-  function tick(name: SettingName) {
-    return (
-      <input
-        type="checkbox"
-        checked={ticked[name]}
-        disabled={busy}
-        onChange={(event) => setTicked((current) => ({ ...current, [name]: event.target.checked }))}
-      />
-    );
-  }
-
-  return (
-    <section className="print-checklist no-print" aria-labelledby="print-checklist-title">
-      <h3 id="print-checklist-title">1. Check the printer settings</h3>
-      <p className="muted">
-        {requested.source === "order_line" && requested.line
-          ? `From order line ${requested.line.line_no}: ${requested.line.description}.`
-          : "From the customer's phone order."}{" "}
-        Tick each setting once the printer is set to it. PrintFlow cannot see the printer: your check is recorded.
-      </p>
-      <ul className="print-checklist__items">
-        <li>
-          {missing.has("paper") ? (
-            <div className="field">
-              <label htmlFor="print-paper">Paper (not on the order line: choose it)</label>
-              <input id="print-paper" value={paper} maxLength={PAPER_MAX_LENGTH} disabled={busy} onChange={(event) => setPaper(event.target.value)} />
-            </div>
-          ) : null}
-          <label className="checkbox">
-            {tick("paper")} Paper: <strong>{values.paper || "—"}</strong>
-          </label>
-        </li>
-        <li>
-          {missing.has("colour") ? (
-            <div className="field">
-              <label htmlFor="print-colour">Colour (not on the order line: choose it)</label>
-              <select id="print-colour" value={colour} disabled={busy} onChange={(event) => setColour(event.target.value as ColourChoice | "")}>
-                <option value="">Choose…</option>
-                <option value="black_white">{COLOUR_LABELS.black_white}</option>
-                <option value="colour">{COLOUR_LABELS.colour}</option>
-              </select>
-            </div>
-          ) : null}
-          <label className="checkbox">
-            {tick("colour")} Colour: <strong>{values.colour ? COLOUR_LABELS[values.colour] : "—"}</strong>
-          </label>
-        </li>
-        <li>
-          {missing.has("sides") ? (
-            <div className="field">
-              <label htmlFor="print-sides">Sides (not on the order line: choose them)</label>
-              <select id="print-sides" value={sides} disabled={busy} onChange={(event) => setSides(event.target.value as SidesChoice | "")}>
-                <option value="">Choose…</option>
-                <option value="single">{SIDES_LABELS.single}</option>
-                <option value="double">{SIDES_LABELS.double}</option>
-              </select>
-            </div>
-          ) : null}
-          <label className="checkbox">
-            {tick("sides")} Sides: <strong>{values.sides ? SIDES_LABELS[values.sides] : "—"}</strong>
-          </label>
-        </li>
-        <li>
-          <label className="checkbox">
-            {tick("copies")} Copies: <strong>{settings.copies}</strong> (set in the Windows print dialog)
-          </label>
-        </li>
-      </ul>
-      {settings.extras.length > 0 && (
-        <p className="print-settings__extra">
-          <AlertTriangle aria-hidden="true" size={16} /> After printing (manual, not a printer setting):{" "}
-          <strong>{settings.extras.join(", ")}</strong>
-        </p>
-      )}
-      <div className="button-row">
-        <button
-          type="button"
-          className="button button--icon"
-          disabled={busy || !allTicked || !chosenOk}
-          onClick={() =>
-            onConfirm({
-              paper: values.paper,
-              colour: values.colour as ColourChoice,
-              sides: values.sides as SidesChoice,
-              copies: settings.copies,
-              chosen_by_staff: requested.missing,
-            })
-          }
-        >
-          <Printer aria-hidden="true" size={16} />
-          {busy ? "Preparing…" : "Prepare print"}
-        </button>
-      </div>
-    </section>
   );
 }
 
@@ -491,7 +502,7 @@ function LinkLineStep({ documentId, orderId, requested, canLink, explain, onLink
       ? `This file's order line (line ${requested.line?.line_no ?? "?"}) was removed. Choose the line it is printed for before printing.`
       : "This file is not linked to an order line yet, so PrintFlow does not know how to print it. Choose its line first.";
   return (
-    <section className="print-checklist no-print" aria-label="Choose the order line">
+    <section className="print-plan" aria-label="Choose the order line">
       <p className="print-settings__extra">
         <AlertTriangle aria-hidden="true" size={16} /> {problem}
       </p>
