@@ -2,7 +2,9 @@ mod backend;
 mod desktop_log;
 mod office_files;
 mod print_monitor;
-// G1 spike: not used by the app yet (driven by examples/print_spike.rs).
+mod printing;
+// G1 spike, used by the app's own printing since R3 (printing.rs) and by
+// examples/print_spike.rs.
 #[cfg(windows)]
 pub mod native_print;
 
@@ -46,7 +48,11 @@ pub fn run() {
             backend::recover_from_backup,
             print_monitor::start_print_monitor,
             print_monitor::finish_print_monitor,
-            office_files::open_working_copy
+            office_files::open_working_copy,
+            printing::list_printers,
+            printing::check_printer,
+            printing::print_pdf,
+            printing::print_pdf_with_dialog
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application");
