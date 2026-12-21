@@ -9,8 +9,11 @@
 //! the program registered for the extension. Nothing is printed.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
-use tauri::{AppHandle, Manager, Runtime};
+use tauri::{AppHandle, Runtime, State};
+
+use crate::backend::BackendManager;
 use tauri_plugin_opener::OpenerExt;
 
 const EXTENSIONS: [&str; 7] = ["doc", "docx", "xls", "xlsx", "ppt", "pptx", "rtf"];
@@ -85,11 +88,14 @@ fn working_copy_path(data_dir: &Path, document_id: &str, file_name: &str) -> Res
 }
 
 #[tauri::command]
-pub fn open_working_copy<R: Runtime>(app: AppHandle<R>, document_id: String, file_name: String) -> Result<(), String> {
-    let data_dir = app
-        .path()
-        .app_local_data_dir()
-        .map_err(|_| "The data folder is unavailable".to_string())?;
+pub fn open_working_copy<R: Runtime>(
+    app: AppHandle<R>,
+    manager: State<'_, Arc<BackendManager>>,
+    document_id: String,
+    file_name: String,
+) -> Result<(), String> {
+    // The open shop's folder (M1), never another shop's.
+    let data_dir = manager.data_dir();
     let path = working_copy_path(&data_dir, &document_id, &file_name)?;
     app.opener()
         .open_path(path.to_string_lossy(), None::<&str>)

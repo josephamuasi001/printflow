@@ -19,7 +19,7 @@
 
 mod health;
 mod job;
-mod token;
+pub(crate) mod token;
 
 use std::collections::VecDeque;
 use std::fs;
@@ -35,6 +35,7 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, State};
 
 use crate::desktop_log;
+use crate::shops;
 use job::Job;
 
 /// Event sent to the frontend whenever the status changes.
@@ -73,6 +74,8 @@ pub struct BackendInfo {
     status: BackendStatus,
     token: Option<String>,
     log_dir: PathBuf,
+    /// The open shop (M1): "main" or its 32-character id.
+    shop_id: String,
 }
 
 #[derive(Debug, Serialize)]
@@ -151,11 +154,16 @@ struct Inner {
     status: BackendStatus,
     generation: u64,
     running: Option<Running>,
+    /// The open shop and its folder (M1: several shops on one PC). Changed
+    /// only by `open_shop`, together with a new generation.
+    shop_id: String,
+    data_dir: PathBuf,
 }
 
 pub struct BackendManager {
     app: AppHandle,
-    data_dir: PathBuf,
+    /// %LOCALAPPDATA%\com.printflow.app: holds every shop (see shops.rs).
+    root_dir: PathBuf,
     resource_dir: PathBuf,
     inner: Mutex<Inner>,
 }
@@ -166,17 +174,30 @@ fn lock(mutex: &Mutex<Inner>) -> MutexGuard<'_, Inner> {
 }
 
 impl BackendManager {
-    pub fn new(app: AppHandle, data_dir: PathBuf, resource_dir: PathBuf) -> Self {
+    /// Starts on the shop that was open last (or "main", the folder every
+    /// install before M1 already uses).
+    pub fn new(app: AppHandle, root_dir: PathBuf, resource_dir: PathBuf) -> Self {
+        let shop_id = shops::last_opened(&root_dir);
+        let data_dir = shops::folder(&root_dir, &shop_id).unwrap_or_else(|_| root_dir.clone());
         Self {
             app,
-            data_dir,
+            root_dir,
             resource_dir,
-            inner: Mutex::new(Inner { status: BackendStatus::Stopped, generation: 0, running: None }),
+            inner: Mutex::new(Inner { status: BackendStatus::Stopped, generation: 0, running: None, shop_id, data_dir }),
         }
     }
 
-    fn log_dir(&self) -> PathBuf {
-        self.data_dir.join("logs")
+    /// The open shop's folder. Never call while holding `inner`.
+    pub fn data_dir(&self) -> PathBuf {
+        lock(&self.inner).data_dir.clone()
+    }
+
+    pub fn root_dir(&self) -> &Path {
+        &self.root_dir
+    }
+
+    pub fn shop_id(&self) -> String {
+        lock(&self.inner).shop_id.clone()
     }
 
     pub fn info(&self) -> BackendInfo {
@@ -185,13 +206,62 @@ impl BackendManager {
             BackendStatus::Ready { .. } => inner.running.as_ref().map(|r| r.token.clone()),
             _ => None,
         };
-        BackendInfo { status: inner.status.clone(), token, log_dir: self.log_dir() }
+        BackendInfo {
+            status: inner.status.clone(),
+            token,
+            log_dir: inner.data_dir.join("logs"),
+            shop_id: inner.shop_id.clone(),
+        }
+    }
+
+    /// Close the open shop and start PrintFlow on shop `id` (M1). Returns once
+    /// the switch has begun; progress arrives as backend-status events, as
+    /// with any start. The old backend is stopped gracefully first.
+    pub fn open_shop(self: &Arc<Self>, id: &str) -> Result<(), String> {
+        if !shops::exists(&self.root_dir, id) {
+            return Err("Unknown shop.".into());
+        }
+        let data_dir = shops::folder(&self.root_dir, id)?;
+        let (generation, previous) = {
+            let mut inner = lock(&self.inner);
+            inner.generation += 1; // any start in progress for the old shop is superseded
+            let previous = inner.running.take();
+            inner.shop_id = id.to_string();
+            inner.data_dir = data_dir;
+            self.set_status(&mut inner, BackendStatus::Starting);
+            (inner.generation, previous)
+        };
+        if let Err(error) = shops::remember_opened(&self.root_dir, id) {
+            desktop_log::warn(&format!("Could not remember the open shop: {error}"));
+        }
+        desktop_log::info(if id == shops::MAIN_ID { "Opening the main shop" } else { "Opening another shop" });
+
+        let manager = Arc::clone(self);
+        thread::spawn(move || {
+            if let Some(previous) = previous {
+                stop_process(previous);
+            }
+            if let Err(error) = manager.start_process(generation) {
+                manager.fail(generation, error);
+            }
+        });
+        Ok(())
+    }
+
+    /// Make an empty folder for a new shop and open it; the first-run
+    /// "Create your shop" steps then set it up.
+    pub fn create_shop(self: &Arc<Self>) -> Result<String, String> {
+        let id = shops::create(&self.root_dir, || token::generate().map(|token| token[..32].to_string()))?;
+        desktop_log::info("New shop folder created");
+        self.open_shop(&id)?;
+        Ok(id)
     }
 
     pub fn recovery_backups(&self) -> Result<Vec<RecoveryBackup>, String> {
+        let data_dir = self.data_dir();
         let mut backups = Vec::new();
         for kind in ["daily", "manual", "pre-migration", "before-restore"] {
-            let directory = self.data_dir.join("backups").join(kind);
+            let directory = data_dir.join("backups").join(kind);
             let entries = match fs::read_dir(&directory) {
                 Ok(entries) => entries,
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
@@ -264,7 +334,7 @@ impl BackendManager {
         }
         let mut command = recovery_helper_command(&self.resource_dir, backup_id)?;
         let output = command
-            .env("PRINTFLOW_DATA_DIR", &self.data_dir)
+            .env("PRINTFLOW_DATA_DIR", self.data_dir())
             .env("PRINTFLOW_ENV", "production")
             .env("PYTHONIOENCODING", "utf-8")
             .stdin(Stdio::null())
@@ -335,8 +405,9 @@ impl BackendManager {
     /// backup. The old database files are preserved in a quarantine folder.
     pub fn restore_from_staged_backup(self: &Arc<Self>, restore_id: &str) -> Result<(), String> {
         self.shutdown();
-        if let Err(error) = install_staged_database(&self.data_dir, restore_id) {
-            if self.data_dir.join("data").join("printflow.db").is_file() {
+        let data_dir = self.data_dir();
+        if let Err(error) = install_staged_database(&data_dir, restore_id) {
+            if data_dir.join("data").join("printflow.db").is_file() {
                 self.launch();
             }
             return Err(error);
@@ -352,7 +423,7 @@ impl BackendManager {
 
         let mut command = backend_command(&self.resource_dir)?;
         command
-            .env("PRINTFLOW_DATA_DIR", &self.data_dir)
+            .env("PRINTFLOW_DATA_DIR", self.data_dir())
             .env("PRINTFLOW_ENV", if cfg!(debug_assertions) { "development" } else { "production" })
             .env("PYTHONIOENCODING", "utf-8")
             .stdin(Stdio::piped())
@@ -774,6 +845,37 @@ pub fn get_backend_info(manager: State<'_, Arc<BackendManager>>) -> BackendInfo 
 #[tauri::command]
 pub fn restart_backend(manager: State<'_, Arc<BackendManager>>) {
     manager.launch();
+}
+
+/// The shops on this PC (M1), and which one is open.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ShopList {
+    shops: Vec<shops::Shop>,
+    current: String,
+}
+
+#[tauri::command]
+pub fn list_shops(manager: State<'_, Arc<BackendManager>>) -> ShopList {
+    ShopList { shops: shops::list(manager.root_dir()), current: manager.shop_id() }
+}
+
+/// Close the open shop and open another. The page should sign out first.
+#[tauri::command]
+pub fn open_shop(shop_id: String, manager: State<'_, Arc<BackendManager>>) -> Result<(), String> {
+    manager.open_shop(&shop_id)
+}
+
+/// Make a new, empty shop and open it (its first run asks to create the shop).
+#[tauri::command]
+pub fn create_shop(manager: State<'_, Arc<BackendManager>>) -> Result<String, String> {
+    manager.create_shop()
+}
+
+/// Remember the open shop's name for the Choose your shop screen.
+#[tauri::command]
+pub fn remember_shop_name(name: String, manager: State<'_, Arc<BackendManager>>) -> Result<(), String> {
+    shops::remember_name(manager.root_dir(), &manager.shop_id(), &name)
 }
 
 /// Apply a restore request that the authenticated backend staged and verified.

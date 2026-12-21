@@ -3,6 +3,7 @@ mod desktop_log;
 mod office_files;
 mod print_monitor;
 mod printing;
+mod shops;
 // G1 spike, used by the app's own printing since R3 (printing.rs) and by
 // examples/print_spike.rs.
 #[cfg(windows)]
@@ -35,6 +36,8 @@ pub fn run() {
                 Err(e) => eprintln!("PrintFlow: could not open desktop log: {e}"),
             }
 
+            // M1: each shop has its own folder under data_dir (see shops.rs);
+            // the desktop log above stays shared by all shops.
             let manager = Arc::new(BackendManager::new(app.handle().clone(), data_dir, resource_dir));
             app.manage(Arc::clone(&manager));
             manager.launch();
@@ -46,6 +49,10 @@ pub fn run() {
             backend::restore_from_backup,
             backend::list_recovery_backups,
             backend::recover_from_backup,
+            backend::list_shops,
+            backend::open_shop,
+            backend::create_shop,
+            backend::remember_shop_name,
             print_monitor::start_print_monitor,
             print_monitor::finish_print_monitor,
             office_files::open_working_copy,
