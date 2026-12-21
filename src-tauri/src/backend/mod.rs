@@ -275,7 +275,8 @@ impl BackendManager {
     }
 
     /// M3: the open shop's copy was made; check it once more with the shop
-    /// closed, then remove the shop from this PC and open the main shop.
+    /// closed, then remove the shop from this PC and open another shop
+    /// (or the empty first slot when there is none).
     /// If the check fails, nothing is removed and the shop opens again.
     pub fn remove_shop_after_move(self: &Arc<Self>, copy_path: &str) -> Result<(), String> {
         let id = self.shop_id();
@@ -296,7 +297,7 @@ impl BackendManager {
             Ok(()) => desktop_log::info("Shop moved off this PC after its copy was checked"),
             Err(error) => desktop_log::error(&format!("Removing the moved shop did not finish: {error}")),
         }
-        self.open_shop(shops::MAIN_ID)?;
+        self.open_shop(&shops::next_after_removal(&self.root_dir, &id))?;
         removed
     }
 

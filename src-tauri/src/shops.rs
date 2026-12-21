@@ -108,6 +108,11 @@ pub fn list(root: &Path) -> Vec<Shop> {
         key(a).cmp(&key(b))
     });
     let main = Shop { id: MAIN_ID.into(), name: registry.names.get(MAIN_ID).cloned(), set_up: has_database(root) };
+    // An empty first slot (its shop was moved off) is only offered when there
+    // is no other shop; "Create a new shop" covers it otherwise.
+    if !main.set_up && !others.is_empty() {
+        return others;
+    }
     std::iter::once(main).chain(others).collect()
 }
 
@@ -192,6 +197,15 @@ pub fn remove(root: &Path, id: &str) -> Result<(), String> {
     write_registry(root, &registry).map_err(|error| format!("Could not save the list of shops: {error}"))
 }
 
+/// After removing shop `removed`: another shop that is set up, else the main slot.
+pub fn next_after_removal(root: &Path, removed: &str) -> String {
+    list(root)
+        .into_iter()
+        .find(|shop| shop.id != removed && shop.set_up)
+        .map(|shop| shop.id)
+        .unwrap_or_else(|| MAIN_ID.into())
+}
+
 /// Forget a folder that never became a shop (a failed bring-in).
 pub fn discard_new(root: &Path, id: &str) {
     if id == MAIN_ID {
@@ -253,6 +267,8 @@ mod tests {
     #[test]
     fn create_name_list_and_remember_the_last_opened() {
         let root = temp_root("create");
+        fs::create_dir_all(root.join("data")).unwrap();
+        fs::write(root.join("data").join("printflow.db"), b"x").unwrap();
         let id = create(&root, || Ok(A.to_string())).unwrap();
         assert!(root.join("shops").join(A).is_dir());
         assert!(create(&root, || Ok(A.to_string())).is_err(), "never reuses a folder");
@@ -316,8 +332,21 @@ mod tests {
     }
 
     #[test]
+    fn an_empty_first_slot_is_hidden_while_other_shops_exist() {
+        let root = temp_root("empty-main");
+        let other = create(&root, || Ok(A.to_string())).unwrap();
+        fs::create_dir_all(root.join("shops").join(&other).join("data")).unwrap();
+        fs::write(root.join("shops").join(&other).join("data").join("printflow.db"), b"x").unwrap();
+        assert_eq!(list(&root).into_iter().map(|s| s.id).collect::<Vec<_>>(), vec![A.to_string()]);
+        assert_eq!(next_after_removal(&root, "main"), A);
+        assert_eq!(next_after_removal(&root, A), "main");
+    }
+
+    #[test]
     fn a_damaged_list_loses_only_names() {
         let root = temp_root("damaged");
+        fs::create_dir_all(root.join("data")).unwrap();
+        fs::write(root.join("data").join("printflow.db"), b"x").unwrap();
         create(&root, || Ok(A.to_string())).unwrap();
         fs::write(root.join("shops.json"), b"{not json").unwrap();
         fs::write(root.join("shops").join("notes.txt"), b"stray file").unwrap();

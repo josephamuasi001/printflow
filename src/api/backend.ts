@@ -109,7 +109,7 @@ export function listShopCopies(): Promise<ShopCopy[]> {
   return invoke<ShopCopy[]>("list_shop_copies");
 }
 
-/** After the checked copy was made: check it again, remove the open shop, open the main shop. */
+/** After the checked copy was made: check it again, remove the open shop, open another shop. */
 export function removeShopAfterMove(copyPath: string): Promise<void> {
   return invoke<void>("remove_shop_after_move", { copyPath });
 }
