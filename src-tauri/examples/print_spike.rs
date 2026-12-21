@@ -378,6 +378,7 @@ mod spike {
                 output.as_deref(),
                 app_copies,
                 requested.sides == Sides::Double,
+                requested.colour == Colour::BlackWhite,
                 dpi,
             );
             drop(dc);

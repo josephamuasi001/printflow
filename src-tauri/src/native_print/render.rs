@@ -35,6 +35,16 @@ impl Bitmap {
         }
         Bitmap { width: self.height, height: self.width, bgra: out }
     }
+
+    /// Black and white: every pixel becomes its grey (Rec. 601 luma), so the
+    /// page prints in black ink only, whatever the printer's driver does.
+    pub fn make_greyscale(&mut self) {
+        for px in self.bgra.as_chunks_mut::<4>().0 {
+            let (b, g, r) = (px[0] as u32, px[1] as u32, px[2] as u32);
+            let grey = ((299 * r + 587 * g + 114 * b + 500) / 1000) as u8;
+            px[..3].fill(grey);
+        }
+    }
 }
 
 pub enum Document {
@@ -170,6 +180,13 @@ mod tests {
         // Clockwise: the left pixel ends on top.
         assert_eq!(turned.bgra[0], 1);
         assert_eq!(turned.bgra[4], 2);
+    }
+
+    #[test]
+    fn greyscale_keeps_brightness_and_white() {
+        let mut bitmap = Bitmap { width: 3, height: 1, bgra: vec![0, 0, 255, 255, 255, 255, 255, 255, 0, 0, 0, 255] };
+        bitmap.make_greyscale();
+        assert_eq!(bitmap.bgra, vec![76, 76, 76, 255, 255, 255, 255, 255, 0, 0, 0, 255]);
     }
 
     #[test]

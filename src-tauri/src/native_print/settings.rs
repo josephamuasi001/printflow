@@ -275,10 +275,11 @@ pub fn differences(
 
     let colour_ok = match (requested.colour, settings.colour) {
         (Colour::Colour, Some(DMCOLOR_COLOR)) => true,
-        (Colour::BlackWhite, Some(DMCOLOR_MONOCHROME)) => true,
-        // A printer that cannot print colour prints black and white whether
-        // or not its driver reports the colour field.
-        (Colour::BlackWhite, None) => !printer.colour,
+        // PrintFlow greys black-and-white pages itself before sending them
+        // (job::print_document), so they come out black and white whatever
+        // the driver keeps (several drivers, such as Microsoft Print to PDF,
+        // ignore the monochrome setting).
+        (Colour::BlackWhite, _) => true,
         _ => false,
     };
     if !colour_ok {
@@ -390,7 +391,14 @@ mod tests {
         let set = settings(None, None, None);
         assert!(differences(&req, &set, 1, CopyMaker::PrintFlow, &mono_simplex_printer()).is_empty());
         let diffs = differences(&req, &set, 1, CopyMaker::PrintFlow, &colour_duplex_printer());
-        assert_eq!(diffs.iter().map(|d| d.setting).collect::<Vec<_>>(), vec!["colour", "sides"]);
+        assert_eq!(diffs.iter().map(|d| d.setting).collect::<Vec<_>>(), vec!["sides"]);
+    }
+
+    #[test]
+    fn black_and_white_never_depends_on_the_driver() {
+        let req = request(Colour::BlackWhite, Sides::Single, 1);
+        let set = settings(Some(DMCOLOR_COLOR), Some(DMDUP_SIMPLEX), Some(1));
+        assert!(differences(&req, &set, 1, CopyMaker::PrintFlow, &colour_duplex_printer()).is_empty());
     }
 
     #[test]

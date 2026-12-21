@@ -244,6 +244,7 @@ pub fn print_document(
     output_file: Option<&Path>,
     app_copies: u32,
     two_sided: bool,
+    greyscale: bool,
     max_render_dpi: u32,
 ) -> Result<Submitted, PrintError> {
     let pages = document.page_count().map_err(|e| PrintError {
@@ -311,6 +312,9 @@ pub fn print_document(
             };
             if at.rotated {
                 bitmap = bitmap.rotate_clockwise();
+            }
+            if greyscale {
+                bitmap.make_greyscale();
             }
             render_ms += render_start.elapsed().as_millis();
             if unsafe { StartPage(dc) } <= 0 {
