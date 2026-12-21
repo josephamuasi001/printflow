@@ -13,10 +13,11 @@
                         order (A4, standard paper; see print_options.py).
 - ``portal_lamination_addon``   (Phase 12) the key of that service's
                         flat-fee extra used for lamination; empty: none.
-- ``portal_momo_number`` / ``portal_momo_name``   (Phase 12) the shop's
-                        Mobile Money number and account name shown to
-                        customers who choose to pay by MoMo; empty: MoMo is
-                        not offered on the customer's page.
+- The Mobile Money number and account name shown to customers who choose
+  MoMo come from the shop's details (S3, services/shop.py); both are
+  needed, otherwise MoMo is not offered on the customer's page. Before S3
+  they were kept here as ``portal_momo_number`` / ``portal_momo_name``;
+  shop.py reads those until the shop's details are saved, which moves them.
 
 Owner's decisions: same password-protected Wi-Fi as the PC (WPA2/WPA3, no
 guest isolation), plain HTTP accepted on that network.
@@ -28,7 +29,7 @@ import ipaddress
 import secrets
 import socket
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
@@ -40,6 +41,7 @@ from backend.app.db.session import Database
 from backend.app.models.app_metadata import AppMetadata
 from backend.app.services import audit
 from backend.app.services import orders as order_service
+from backend.app.services import shop as shop_service
 from backend.app.services.portal import PortalError
 
 ENABLED_KEY = "portal_enabled"
@@ -48,9 +50,6 @@ PORT_KEY = "portal_port"
 ACCESS_KEY_KEY = "portal_access_key"
 PRINT_SERVICE_KEY = "portal_print_service_id"
 LAMINATION_KEY = "portal_lamination_addon"
-MOMO_NUMBER_KEY = "portal_momo_number"
-MOMO_NAME_KEY = "portal_momo_name"
-MOMO_NAME_MAX_LENGTH = 60
 
 DEFAULT_PORT = 8380
 MIN_PORT = 1024
@@ -115,8 +114,8 @@ def read(session: Session) -> PortalSettings:
     except ValueError:
         service_id = None
     lamination = _get(session, LAMINATION_KEY) or None
-    momo_number = _get(session, MOMO_NUMBER_KEY) or None
-    momo_name = _get(session, MOMO_NAME_KEY) or None
+    shop = shop_service.read_profile(session)
+    momo_number, momo_name = shop.momo_number, shop.momo_name
     if momo_number is None or momo_name is None:
         momo_number = momo_name = None  # offered only with both
     return PortalSettings(
@@ -246,25 +245,33 @@ def update_payment_details(
     database: Database, actor: AuthContext, *, momo_number: str | None, momo_name: str | None
 ) -> PortalSettings:
     """The shop's Mobile Money number and account name shown to portal
-    customers who choose MoMo. Both empty: MoMo is not offered."""
-    from backend.app.services import customers
-
+    customers who choose MoMo. Both empty: MoMo is not offered. Saved in the
+    shop's details, the same values as Settings -> Shop details."""
     number = (momo_number or "").strip()
     name = " ".join((momo_name or "").split())
     if bool(number) != bool(name):
         raise PortalError("momo_details_incomplete", "Enter both the MoMo number and the account name, or neither.")
-    if number:
-        try:
-            number, _digits = customers.normalise_phone(number)
-        except customers.InvalidPhoneError as error:
-            raise PortalError("invalid_momo_number", str(error)) from error
-        if not 2 <= len(name) <= MOMO_NAME_MAX_LENGTH:
-            raise PortalError("invalid_momo_name", f"The account name must be 2-{MOMO_NAME_MAX_LENGTH} characters.")
     with database.transaction() as session:
         employee, _permissions = order_service._fresh_actor(session, actor, Permission.PORTAL_MANAGE)
-        _put(session, MOMO_NUMBER_KEY, number)
-        _put(session, MOMO_NAME_KEY, name)
+        previous = shop_service.read_profile(session)
+        try:
+            checked_number, checked_name = shop_service.clean_momo(number, name)
+        except shop_service.ShopInputError as error:
+            raise PortalError(error.code, error.message) from error
+        changed = shop_service.write_profile(
+            session, replace(previous, momo_number=checked_number, momo_name=checked_name), previous
+        )
         _audit(session, employee.id, "settings.portal_payment_details_changed", {"momo_offered": bool(number)})
+        if changed:
+            audit.record(
+                session,
+                action="settings.shop_profile_changed",
+                outcome="success",
+                actor_employee_id=employee.id,
+                target_type="setting",
+                target_id="shop",
+                details={"changed": ",".join(changed), "first_time": False},
+            )
         return read(session)
 
 

@@ -71,9 +71,25 @@ def _key(field: str) -> str:
     return KEY_PREFIX + field
 
 
+# Before S3 the customer portal kept its own copy of the MoMo details. The
+# shop's details are now the only place; an older install's portal values are
+# shown here until the shop's details are first saved, which moves them.
+LEGACY_MOMO_KEYS = {"momo_number": "portal_momo_number", "momo_name": "portal_momo_name"}
+
+
+def _legacy_momo(session: Session) -> dict[str, str]:
+    rows = session.scalars(select(AppMetadata).where(AppMetadata.key.in_(LEGACY_MOMO_KEYS.values()))).all()
+    by_key = {row.key: row.value for row in rows}
+    return {field: by_key[key] for field, key in LEGACY_MOMO_KEYS.items() if by_key.get(key)}
+
+
 def read_profile(session: Session) -> ShopProfile:
     rows = session.scalars(select(AppMetadata).where(AppMetadata.key.in_([_key(f) for f in FIELDS]))).all()
     stored = {row.key.removeprefix(KEY_PREFIX): row.value for row in rows}
+    if not stored.get("momo_number"):
+        legacy = _legacy_momo(session)
+        if legacy.get("momo_number"):
+            stored.update(legacy)
     return ShopProfile(**{f: (stored.get(f) or None) for f in FIELDS})
 
 
@@ -125,15 +141,21 @@ def clean_profile(
         name=_text(name, "name", "shop's name", NAME_MAX_LENGTH, required=True, min_length=NAME_MIN_LENGTH),
         phone=_phone(phone, "phone", "shop's phone number"),
         location=_text(location, "location", "location", LOCATION_MAX_LENGTH),
-        momo_number=_phone(momo_number, "momo_number", "Mobile Money number"),
-        momo_name=_text(momo_name, "momo_name", "Mobile Money account name", MOMO_NAME_MAX_LENGTH),
         receipt_footer=_text(receipt_footer, "receipt_footer", "receipt message", RECEIPT_FOOTER_MAX_LENGTH),
     )
-    if profile.momo_name and not profile.momo_number:
+    number, account = clean_momo(momo_number, momo_name)
+    return replace(profile, momo_number=number, momo_name=account)
+
+
+def clean_momo(momo_number: str | None, momo_name: str | None) -> tuple[str | None, str | None]:
+    """The Mobile Money number and account name, checked; a name needs a number."""
+    number = _phone(momo_number, "momo_number", "Mobile Money number")
+    name = _text(momo_name, "momo_name", "Mobile Money account name", MOMO_NAME_MAX_LENGTH, min_length=2)
+    if name and not number:
         raise ShopInputError(
             "momo_number_required", "Enter the Mobile Money number that goes with the account name.", "momo_number"
         )
-    return profile
+    return number, name
 
 
 # --- writing ---------------------------------------------------------------------------------
@@ -143,11 +165,19 @@ def write_profile(session: Session, profile: ShopProfile, previous: ShopProfile)
     """Store ``profile`` in the caller's transaction; returns the changed fields."""
     now = clock.utc_now()
     changed: list[str] = []
+    # Move an older install's portal MoMo details into the shop's details.
+    moved: set[str] = set()
+    for field, legacy_key in LEGACY_MOMO_KEYS.items():
+        row = session.get(AppMetadata, legacy_key)
+        if row is not None:
+            session.delete(row)
+            moved.add(field)
     for field in FIELDS:
         new, old = getattr(profile, field), getattr(previous, field)
-        if new == old:
+        if new == old and field not in moved:
             continue
-        changed.append(field)
+        if new != old:
+            changed.append(field)
         key = _key(field)
         if new is None:
             row = session.get(AppMetadata, key)
