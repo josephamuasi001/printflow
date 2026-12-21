@@ -17,7 +17,7 @@ from datetime import datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Request, Response
-from pydantic import BaseModel, Field, SecretStr
+from pydantic import BaseModel, ConfigDict, Field, SecretStr
 
 from backend.app.api.v1.service_errors import translate_service_errors
 from backend.app.auth import policy
@@ -27,6 +27,8 @@ from backend.app.auth.sessions import AuthContext
 from backend.app.core.errors import ApiError
 from backend.app.db.session import Database
 from backend.app.services import auth as auth_service
+from backend.app.services import order_numbers
+from backend.app.services import shop as shop_service
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -41,10 +43,27 @@ Password = Annotated[SecretStr, Field(min_length=1, max_length=policy.PASSWORD_M
 # --- Request and response models ------------------------------------------------
 
 
+class ShopSetupRequest(BaseModel):
+    """The "Create your shop" steps. The same limits as Settings -> Shop details."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: Annotated[str, Field(max_length=200)]
+    phone: Annotated[str | None, Field(max_length=200)] = None
+    location: Annotated[str | None, Field(max_length=400)] = None
+    momo_number: Annotated[str | None, Field(max_length=200)] = None
+    momo_name: Annotated[str | None, Field(max_length=200)] = None
+    order_code: Annotated[str, Field(max_length=20)]
+    starter_catalogue: bool = False
+
+
 class SetupRequest(BaseModel):
     username: Annotated[str, Field(min_length=1, max_length=_USERNAME_INPUT_MAX)]
     full_name: Annotated[str, Field(min_length=1, max_length=_NAME_INPUT_MAX)]
     password: Password
+    # Sent by the setup screen. Optional so an install can still be set up
+    # without it; the owner then adds the details in Settings.
+    shop: ShopSetupRequest | None = None
 
 
 class LoginRequest(BaseModel):
@@ -149,14 +168,32 @@ def setup_status(request: Request) -> SetupStatusResponse:
 
 @router.post("/setup", response_model=SetupResponse, dependencies=[public()])
 def setup(body: SetupRequest, request: Request, response: Response) -> SetupResponse:
-    """Create the first Owner/Admin. Only works while there are no employees."""
+    """Create the first Owner/Admin and, with ``shop``, the shop itself. Only works while there are no employees."""
     _no_store(response)
+    database = _database(request)
     with translate_service_errors():
+        shop = None
+        if body.shop is not None:
+            # Once set up, answer 409 before looking at the shop details at all.
+            if not auth_service.needs_setup(database):
+                raise auth_service.SetupAlreadyDoneError()
+            shop = auth_service.ShopSetup(
+                profile=shop_service.clean_profile(
+                    name=body.shop.name,
+                    phone=body.shop.phone,
+                    location=body.shop.location,
+                    momo_number=body.shop.momo_number,
+                    momo_name=body.shop.momo_name,
+                ),
+                order_code=order_numbers.validate_code(body.shop.order_code),
+                starter_catalogue=body.shop.starter_catalogue,
+            )
         result = auth_service.setup_owner(
-            _database(request),
+            database,
             username=body.username,
             full_name=body.full_name,
             password=body.password.get_secret_value(),
+            shop=shop,
         )
     context = result.signed_in.context
     return SetupResponse(

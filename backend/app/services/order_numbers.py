@@ -34,7 +34,10 @@ from backend.app.models.order import Order
 from backend.app.models.order_number_sequence import MAX_SEQUENCE, OrderNumberSequence
 
 ORDER_NUMBER_CODE_KEY = "order_number_code"
-DEFAULT_CODE = "FAYA"  # owner's decision (Phase 5)
+# Only for installs set up before the "Create your shop" steps, which never
+# stored a code: their order numbers stay as they were. New shops store their
+# own code at setup.
+DEFAULT_CODE = "FAYA"
 PREFIX = "PF"
 
 _CODE_PATTERN = re.compile(r"[A-Z]{4}")

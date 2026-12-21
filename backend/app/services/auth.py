@@ -25,6 +25,7 @@ import logging
 import re
 import uuid
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 from datetime import datetime
 
 from sqlalchemy import func, select
@@ -40,7 +41,10 @@ from backend.app.db.types import new_id
 from backend.app.models.app_metadata import AppMetadata
 from backend.app.models.employee import FULL_NAME_MAX_LENGTH, Employee
 from backend.app.models.employee_session import EmployeeSession
-from backend.app.services import audit
+from backend.app.services import audit, order_numbers
+
+if TYPE_CHECKING:
+    from backend.app.services.shop import ShopProfile
 
 logger = logging.getLogger(__name__)
 
@@ -126,8 +130,23 @@ def needs_setup(database: Database) -> bool:
         return not session.scalar(select(func.count()).select_from(Employee))
 
 
-def setup_owner(database: Database, *, username: str, full_name: str, password: str) -> SetupResult:
+@dataclass(frozen=True)
+class ShopSetup:
+    """The shop details from the "Create your shop" steps, already cleaned."""
+
+    profile: ShopProfile
+    order_code: str  # validated, four letters A-Z
+    starter_catalogue: bool
+
+
+def setup_owner(
+    database: Database, *, username: str, full_name: str, password: str, shop: ShopSetup | None = None
+) -> SetupResult:
     """Create the first Owner/Admin, sign them in, issue the recovery code.
+
+    With ``shop``, the same transaction also stores the shop's details, its
+    order-number code and, if asked, the price-free starter catalogue, so a
+    new shop is either fully created or not at all.
 
     Allowed only while there are no employees; the check is repeated inside
     a BEGIN IMMEDIATE transaction, so two simultaneous setup requests cannot
@@ -174,9 +193,41 @@ def setup_owner(database: Database, *, username: str, full_name: str, password: 
             target_id=employee.id,
             details={"role": Role.ADMIN.value, "session_started": True},
         )
+        if shop is not None:
+            _create_shop(session, employee.id, shop, now)
         context = context_for(employee, row)
     logger.info("First-run setup completed: owner account created")
     return SetupResult(SignedIn(token, context), code)
+
+
+def _create_shop(session: Session, owner_id: uuid.UUID, shop: ShopSetup, now: datetime) -> None:
+    # Imported here: the shop and pricing services import this module.
+    from backend.app.services import shop as shop_service
+    from backend.app.services.pricing import starter_seed
+
+    session.flush()  # the owner row exists before anything refers to it
+    changed = shop_service.write_profile(session, shop.profile, shop_service.ShopProfile())
+    audit.record(
+        session,
+        action="settings.shop_profile_changed",
+        outcome="success",
+        actor_employee_id=owner_id,
+        target_type="setting",
+        target_id="shop",
+        details={"changed": ",".join(changed), "first_time": True},
+    )
+    old, new = order_numbers.set_code(session, shop.order_code, now)
+    audit.record(
+        session,
+        action="settings.order_number_code_changed",
+        outcome="success",
+        actor_employee_id=owner_id,
+        target_type="setting",
+        target_id=order_numbers.ORDER_NUMBER_CODE_KEY,
+        details={"previous": old, "new": new},
+    )
+    if shop.starter_catalogue and not starter_seed.has_pricing(session):
+        starter_seed.add_starter_catalogue(session, owner_id)
 
 
 # --- Sign-in -------------------------------------------------------------------
