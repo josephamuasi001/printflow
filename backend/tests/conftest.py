@@ -16,6 +16,7 @@ from backend.app.db import clock
 from backend.app.db.session import Database
 from backend.app.db.startup import prepare_database
 from backend.app.main import create_app
+from backend.app.services.documents import office
 
 TEST_TOKEN = "0123456789abcdef" * 4  # 64 hex characters
 TEST_PORT = 50123
@@ -31,12 +32,20 @@ FAST_SCRYPT = passwords.ScryptParams(14, 8, 1)
 
 def pytest_configure(config: pytest.Config) -> None:
     config.addinivalue_line("markers", "real_scrypt: use production scrypt parameters")
+    config.addinivalue_line("markers", "office: let the preparation queue convert Office files (R2)")
 
 
 @pytest.fixture(autouse=True)
 def _fast_scrypt(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
     if request.node.get_closest_marker("real_scrypt") is None:
         monkeypatch.setattr(passwords, "CURRENT", FAST_SCRYPT)
+
+
+@pytest.fixture(autouse=True)
+def _no_office(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Tests never start Microsoft Office unless marked ``office`` (and those
+    replace the converter unless they need the real one)."""
+    monkeypatch.setattr(office, "ENABLED", request.node.get_closest_marker("office") is not None)
 
 
 @pytest.fixture
