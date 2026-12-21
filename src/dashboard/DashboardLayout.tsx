@@ -1,8 +1,9 @@
-import { ChevronRight, Printer } from "lucide-react";
+import { ChevronRight, Printer, Store } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import type { Employee, SessionInfo } from "../api/auth";
 import type { CustomerRecord } from "../api/customers";
+import { getShop, type ShopProfile } from "../api/shop";
 import { CustomersPage } from "../screens/dashboard/customers/CustomersPage";
 import { OrdersPage, type OrdersRequest } from "../screens/dashboard/orders/OrdersPage";
 import { EmployeesPage } from "../screens/dashboard/EmployeesPage";
@@ -16,6 +17,7 @@ import { PricingPage } from "../screens/dashboard/pricing/PricingPage";
 import { PrintQueuePage } from "../screens/dashboard/documents/PrintQueuePage";
 import { AuditPage } from "../screens/dashboard/AuditPage";
 import { BackupsPage } from "../screens/dashboard/BackupsPage";
+import { SettingsPage } from "../screens/dashboard/SettingsPage";
 import { PageActionsTarget } from "./PageActions";
 import { initials, TopBarTools } from "./TopBar";
 import { canSee, GROUP_LABELS, sectionById, visibleSections, type SectionGroup, type SectionId } from "./sections";
@@ -55,6 +57,23 @@ export function DashboardLayout({ employee, session, versionLabel, refreshMe, on
     setVisit((count) => count + 1);
   }
   const sections = visibleSections(employee);
+
+  // S1: an owner whose shop has no name yet in PrintFlow (a new
+  // installation, or one set up before shop details existed) is reminded on
+  // every page until they add it.
+  const canSetUpShop = employee.permissions.includes("settings.manage");
+  const [shop, setShop] = useState<ShopProfile | null>(null);
+  useEffect(() => {
+    if (!canSetUpShop) return undefined;
+    let active = true;
+    getShop()
+      .then((profile) => active && setShop(profile))
+      .catch(() => undefined); // the reminder is a convenience; pages show their own errors
+    return () => {
+      active = false;
+    };
+  }, [canSetUpShop]);
+  const remindShop = canSetUpShop && shop !== null && !shop.set_up && current !== "settings";
 
   // If the employee's permissions shrink while a section is open (an admin
   // changed their role), go back to the start page.
@@ -147,6 +166,8 @@ export function DashboardLayout({ employee, session, versionLabel, refreshMe, on
         return <AuditPage refreshMe={refreshMe} />;
       case "backups":
         return <BackupsPage refreshMe={refreshMe} />;
+      case "settings":
+        return <SettingsPage key={visit} refreshMe={refreshMe} onShopChanged={setShop} />;
       case "account":
         return <MyAccountPage employee={employee} session={session} refreshMe={refreshMe} />;
       default:
@@ -239,6 +260,18 @@ export function DashboardLayout({ employee, session, versionLabel, refreshMe, on
             </div>
             <div className="page-heading__actions" ref={setActionsTarget} />
           </div>
+          {remindShop && (
+            <div className="shop-reminder" role="status">
+              <Store aria-hidden="true" size={18} />
+              <p>
+                <strong>Set up your shop.</strong> Add your print shop's name and contacts so staff, receipts and customers see
+                them.
+              </p>
+              <button type="button" className="button button--small" onClick={() => open("settings")}>
+                Add shop details
+              </button>
+            </div>
+          )}
           <PageActionsTarget value={actionsTarget}>{renderPage()}</PageActionsTarget>
         </main>
       </div>

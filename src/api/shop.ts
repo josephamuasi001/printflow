@@ -1,0 +1,35 @@
+/**
+ * S1: the shop's own details (/api/v1/settings/shop). Each PrintFlow
+ * installation is one shop; its owner sets these on Settings → Shop details.
+ */
+import { apiRequest } from "./client";
+
+export interface ShopProfile {
+  name: string | null;
+  phone: string | null;
+  location: string | null;
+  momo_number: string | null;
+  momo_name: string | null;
+  receipt_footer: string | null;
+  /** False until the owner has given the shop's name. */
+  set_up: boolean;
+}
+
+export type ShopProfileInput = Omit<ShopProfile, "set_up" | "name"> & { name: string };
+
+export const SHOP_LIMITS = { name: 80, location: 120, momo_name: 80, receipt_footer: 200, phone: 30 };
+
+const URL = "/api/v1/settings/shop";
+
+export function getShop(): Promise<ShopProfile> {
+  return apiRequest(URL);
+}
+
+export function saveShop(profile: ShopProfileInput): Promise<ShopProfile> {
+  return apiRequest(URL, { method: "PUT", body: profile });
+}
+
+/** Before sign-in: only the shop's name (null on a new installation). */
+export async function getShopName(): Promise<string | null> {
+  return (await apiRequest<{ name: string | null }>(`${URL}-name`)).name;
+}

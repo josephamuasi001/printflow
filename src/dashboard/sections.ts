@@ -79,7 +79,7 @@ export const SECTIONS: readonly Section[] = [
   { id: "employees", label: "Employees", icon: UserCog, permission: "employees.manage", group: "admin", summary: "Staff accounts, roles and passwords.", ready: true },
   { id: "audit", label: "Audit log", icon: ScrollText, permission: "audit.view", group: "admin", summary: "A permanent record of important actions.", ready: true },
   { id: "backups", label: "Backups", icon: DatabaseBackup, permission: "backups.manage", group: "admin", summary: "Create and restore verified local database copies.", ready: true },
-  { id: "settings", label: "Settings", icon: Settings, permission: "settings.manage", group: "admin", summary: "Shop details and preferences.", ready: false },
+  { id: "settings", label: "Settings", icon: Settings, permission: "settings.manage", group: "admin", summary: "Your print shop's name, contacts and Mobile Money number.", ready: true },
   { id: "account", label: "My account", icon: CircleUser, permission: null, group: "personal", summary: "Your details, session and password.", ready: true },
 ];
 
