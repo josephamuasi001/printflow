@@ -5,7 +5,17 @@ from pathlib import Path
 from PyInstaller.utils.hooks import collect_all
 
 project_root = Path(SPECPATH).parent
-datas = [(str(project_root / "backend" / "migrations"), "backend/migrations")]
+# Every non-Python file the backend reads at run time must be listed here,
+# at the same relative path, or the installed app cannot find it:
+# - migrations: the database schema;
+# - portal/static: the customer's upload and tracking pages;
+# - auth/wordlists: the common-password list checked when passwords are set.
+# backend/tests/test_packaging.py fails if a new data folder is not listed.
+datas = [
+    (str(project_root / "backend" / "migrations"), "backend/migrations"),
+    (str(project_root / "backend" / "app" / "portal" / "static"), "backend/app/portal/static"),
+    (str(project_root / "backend" / "app" / "auth" / "wordlists"), "backend/app/auth/wordlists"),
+]
 binaries = []
 hiddenimports = []
 
