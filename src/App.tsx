@@ -2,7 +2,7 @@ import "./App.css";
 
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { createShop, listShops, openShop, rememberShopName, type ShopList } from "./api/backend";
+import { bringInShop, createShop, listShopCopies, listShops, openShop, rememberShopName, removeShopAfterMove, type ShopList } from "./api/backend";
 import { getShopName } from "./api/shop";
 
 import { useAuth, type Auth } from "./auth/useAuth";
@@ -74,6 +74,7 @@ function App() {
   // M2: the shops on this PC. With more than one, PrintFlow starts on Choose your shop.
   const [shopList, setShopList] = useState<ShopList | null>(null);
   const [choosing, setChoosing] = useState(false);
+  const [chooserNotice, setChooserNotice] = useState<string | null>(null);
   const askedAtStart = useRef(false);
   const refreshShops = useCallback(async () => {
     try {
@@ -107,8 +108,24 @@ function App() {
   }, [refreshShops]);
   const switchShop = useCallback(async () => {
     await auth.signOut();
+    setChooserNotice(null);
     await showChooser();
   }, [auth, showChooser]);
+  // M3: the copy is made and checked by the backend; the desktop app checks it
+  // again with the shop closed and only then removes the shop.
+  const movedOff = useCallback(
+    async (copyPath: string) => {
+      await auth.signOut();
+      try {
+        await removeShopAfterMove(copyPath);
+        setChooserNotice(`The shop was copied to ${copyPath} and removed from this PC.`);
+      } catch (error) {
+        setChooserNotice(`The shop was not removed: ${error instanceof Error ? error.message : String(error)}`);
+      }
+      await showChooser();
+    },
+    [auth, showChooser],
+  );
   const severalShops = (shopList?.shops.length ?? 1) > 1;
 
   const versionLabel = state.phase === "connected" ? `PrintFlow ${state.version} (${state.environment})` : "";
@@ -133,6 +150,13 @@ function App() {
             setChoosing(false);
           }}
           onCancel={connected ? () => setChoosing(false) : undefined}
+          notice={chooserNotice}
+          onListCopies={listShopCopies}
+          onBringIn={async (copyPath) => {
+            await bringInShop(copyPath);
+            setChooserNotice(null);
+            setChoosing(false);
+          }}
         />
       </main>
     );
@@ -148,6 +172,7 @@ function App() {
           refreshMe={auth.refreshMe}
           onSignOut={() => void auth.signOut()}
           onSwitchShop={() => void switchShop()}
+          onMovedOff={movedOff}
         />
         {idleWarning}
       </>

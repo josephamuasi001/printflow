@@ -52,3 +52,24 @@ export function getGettingStarted(): Promise<GettingStarted> {
 export function setGettingStartedHidden(hidden: boolean): Promise<GettingStarted> {
   return apiRequest("/api/v1/settings/getting-started", { method: "PUT", body: { hidden } });
 }
+
+/** M3: where a shop copy can go (the Desktop and USB drives plugged in now). */
+export interface MoveOffDestination {
+  id: string;
+  label: string;
+}
+
+export async function getMoveOffDestinations(): Promise<MoveOffDestination[]> {
+  return (await apiRequest<{ destinations: MoveOffDestination[] }>("/api/v1/settings/move-off/destinations")).destinations;
+}
+
+export interface MoveOffResult {
+  copy_path: string;
+  files: number;
+  bytes: number;
+}
+
+/** Make the checked copy (Owner/Admin, password and the shop's name again). */
+export function makeMoveOffCopy(body: { destination: string; password: string; confirm_name: string }): Promise<MoveOffResult> {
+  return apiRequest("/api/v1/settings/move-off", { method: "POST", body });
+}

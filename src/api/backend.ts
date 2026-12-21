@@ -96,3 +96,25 @@ export function onBackendStatusChange(
 ): Promise<UnlistenFn> {
   return listen<BackendStatus>(STATUS_EVENT, (event) => handler(event.payload));
 }
+
+/** M3: a shop copy found on the Desktop or a USB drive. */
+export interface ShopCopy {
+  path: string;
+  shopName: string;
+  createdAt: string;
+  bytes: number;
+}
+
+export function listShopCopies(): Promise<ShopCopy[]> {
+  return invoke<ShopCopy[]>("list_shop_copies");
+}
+
+/** After the checked copy was made: check it again, remove the open shop, open the main shop. */
+export function removeShopAfterMove(copyPath: string): Promise<void> {
+  return invoke<void>("remove_shop_after_move", { copyPath });
+}
+
+/** Bring a shop in from a copy (into a new folder) and open it. */
+export function bringInShop(copyPath: string): Promise<string> {
+  return invoke<string>("bring_in_shop", { copyPath });
+}

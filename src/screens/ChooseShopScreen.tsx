@@ -1,8 +1,9 @@
-import { Check, Plus, Store } from "lucide-react";
+import { Check, FolderInput, Plus, Store } from "lucide-react";
 import { useState } from "react";
 
-import type { LocalShop } from "../api/backend";
-import { AuthCard, FormError, type ErrorView } from "../components/Form";
+import type { LocalShop, ShopCopy } from "../api/backend";
+import { AuthCard, FormError, Notice, type ErrorView } from "../components/Form";
+import { formatDateTime } from "../utils/format";
 
 interface Props {
   shops: LocalShop[];
@@ -13,6 +14,14 @@ interface Props {
   onCreate: () => Promise<void>;
   /** Shown only when there is an open shop to go back to. */
   onCancel?: () => void;
+  /** M3: what happened to a shop that was moved off, if anything. */
+  notice?: string | null;
+  onListCopies: () => Promise<ShopCopy[]>;
+  onBringIn: (copyPath: string) => Promise<void>;
+}
+
+function megabytes(bytes: number): string {
+  return `${Math.max(0.1, bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
 function label(shop: LocalShop): string {
@@ -24,10 +33,18 @@ function label(shop: LocalShop): string {
  * documents; opening one closes the other. Names only: nothing else about a
  * shop is visible before signing in.
  */
-export function ChooseShopScreen({ shops, current, currentReady, onOpen, onCreate, onCancel }: Props) {
+export function ChooseShopScreen({ shops, current, currentReady, onOpen, onCreate, onCancel, notice, onListCopies, onBringIn }: Props) {
   const [busy, setBusy] = useState(false);
   const [confirmCreate, setConfirmCreate] = useState(false);
   const [error, setError] = useState<ErrorView | null>(null);
+  const [copies, setCopies] = useState<ShopCopy[] | null>(null);
+
+  function findCopies() {
+    void run(async () => {
+      setCopies(await onListCopies());
+      setBusy(false);
+    });
+  }
 
   async function run(action: () => Promise<void>) {
     setBusy(true);
@@ -42,6 +59,7 @@ export function ChooseShopScreen({ shops, current, currentReady, onOpen, onCreat
 
   return (
     <AuthCard title="Choose your shop">
+      {notice && <Notice>{notice}</Notice>}
       <p className="auth-card__intro">
         Each shop on this PC has its own staff, prices, orders and files. Nothing is shared between shops.
       </p>
@@ -88,6 +106,39 @@ export function ChooseShopScreen({ shops, current, currentReady, onOpen, onCreat
         <button type="button" className="button button--secondary button--full" disabled={busy} onClick={() => setConfirmCreate(true)}>
           <Plus size={16} aria-hidden="true" /> Create a new shop
         </button>
+      )}
+
+      {copies === null ? (
+        <button type="button" className="link-button" disabled={busy} onClick={findCopies}>
+          <FolderInput size={15} aria-hidden="true" /> Bring in a shop from a copy
+        </button>
+      ) : (
+        <div className="shop-copies" role="group" aria-label="Shop copies found">
+          <h3>Shop copies on the Desktop and USB drives</h3>
+          {copies.length === 0 ? (
+            <p className="muted">No shop copies found. Plug in the USB drive with the copy, then look again.</p>
+          ) : (
+            <ul>
+              {copies.map((copy) => (
+                <li key={copy.path} className="shop-copy">
+                  <span>
+                    <strong>{copy.shopName}</strong>
+                    <span className="muted">
+                      {" "}
+                      copied {copy.createdAt ? formatDateTime(copy.createdAt) : ""} · {megabytes(copy.bytes)}
+                    </span>
+                  </span>
+                  <button type="button" className="button button--small" disabled={busy} onClick={() => void run(() => onBringIn(copy.path))}>
+                    {busy ? "Checking and copying…" : "Bring in"}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+          <button type="button" className="button button--secondary button--small" disabled={busy} onClick={findCopies}>
+            Look again
+          </button>
+        </div>
       )}
 
       <FormError error={error} />

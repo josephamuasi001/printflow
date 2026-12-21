@@ -31,6 +31,8 @@ interface Props {
   onSignOut: () => void;
   /** M2: sign out and go to Choose your shop. */
   onSwitchShop: () => void;
+  /** M3: the shop's checked copy is made; the app removes the shop from this PC. */
+  onMovedOff: (copyPath: string) => Promise<void>;
 }
 
 const GROUP_ORDER: SectionGroup[] = ["work", "admin", "personal"];
@@ -44,7 +46,7 @@ const ENTRANCE_MS = 900;
  * Hiding a section is a convenience. The backend refuses the section's API
  * calls for anyone without the permission, whatever React shows.
  */
-export function DashboardLayout({ employee, session, versionLabel, refreshMe, onSignOut, onSwitchShop }: Props) {
+export function DashboardLayout({ employee, session, versionLabel, refreshMe, onSignOut, onSwitchShop, onMovedOff }: Props) {
   const [current, setCurrent] = useState<SectionId>("overview");
   // Opening a section (again) starts it fresh; another section can ask it to
   // start on a particular order or customer.
@@ -168,7 +170,7 @@ export function DashboardLayout({ employee, session, versionLabel, refreshMe, on
       case "backups":
         return <BackupsPage refreshMe={refreshMe} />;
       case "settings":
-        return <SettingsPage key={visit} refreshMe={refreshMe} onShopChanged={setShop} />;
+        return <SettingsPage key={visit} refreshMe={refreshMe} onShopChanged={setShop} onMovedOff={onMovedOff} />;
       case "account":
         return <MyAccountPage employee={employee} session={session} refreshMe={refreshMe} />;
       default:

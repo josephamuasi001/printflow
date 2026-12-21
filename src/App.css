@@ -3896,3 +3896,66 @@ button.topbar__user:hover {
 .shop-create-confirm p {
   margin: 0 0 12px;
 }
+
+/* --- M3: moving a shop off this PC, and bringing one in ----------------------- */
+.move-off {
+  margin-top: 24px;
+  padding-top: 16px;
+  border-top: 1px solid var(--color-border);
+}
+
+.move-off__form {
+  max-width: 520px;
+}
+
+.move-off__place {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.move-off__place select {
+  flex: 1;
+  min-height: 40px;
+  padding: 8px 12px;
+  font: inherit;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+}
+
+.move-off__warning {
+  margin: 0 0 12px;
+  font-weight: 600;
+  color: #b91c1c;
+}
+
+.shop-copies {
+  margin-top: 16px;
+  padding: 12px 14px;
+  background: var(--color-row-hover);
+  border-radius: var(--radius);
+}
+
+.shop-copies h3 {
+  margin: 0 0 8px;
+  font-size: 0.95rem;
+}
+
+.shop-copies ul {
+  display: grid;
+  gap: 8px;
+  margin: 0 0 12px;
+  padding: 0;
+  list-style: none;
+}
+
+.shop-copy {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.shop-copy .button {
+  flex: none;
+}

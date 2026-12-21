@@ -4,11 +4,14 @@ import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { ApiError } from "../../api/client";
 import { getGettingStarted, getShop, saveShop, setGettingStartedHidden, SHOP_LIMITS, type GettingStarted, type ShopProfile } from "../../api/shop";
 import { describeError, Field, FormError, Notice, type ErrorView } from "../../components/Form";
+import { MoveOffSection } from "./MoveOffSection";
 
 interface Props {
   refreshMe: () => Promise<void>;
   /** The shop's name changed: the app's name shows it. */
   onShopChanged: (profile: ShopProfile) => void;
+  /** M3: the checked copy is made; sign out, remove the shop, choose a shop. */
+  onMovedOff: (copyPath: string) => Promise<void>;
 }
 
 type Draft = Record<"name" | "phone" | "location" | "momo_number" | "momo_name" | "receipt_footer", string>;
@@ -29,7 +32,7 @@ function draftOf(profile: ShopProfile): Draft {
  * these are what the app, receipts and the customer pages show. Owner/Admin
  * only (settings.manage); changes are audited.
  */
-export function SettingsPage({ refreshMe, onShopChanged }: Props) {
+export function SettingsPage({ refreshMe, onShopChanged, onMovedOff }: Props) {
   const [saved, setSaved] = useState<ShopProfile | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [busy, setBusy] = useState(false);
@@ -149,6 +152,7 @@ export function SettingsPage({ refreshMe, onShopChanged }: Props) {
         </div>
       </form>
       <ShowGettingStarted />
+      <MoveOffSection shopName={saved?.name ?? null} onMovedOff={onMovedOff} />
     </section>
   );
 }
