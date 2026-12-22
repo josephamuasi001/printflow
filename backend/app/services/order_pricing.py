@@ -29,7 +29,7 @@ from __future__ import annotations
 
 import json
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from decimal import Decimal
 from typing import Any
 
@@ -42,7 +42,7 @@ from backend.app.models.order_adjustment import AMOUNT_DISCOUNT, PERCENT_DISCOUN
 from backend.app.models.order_line import OrderLine
 from backend.app.models.price_list import PUBLISHED, PriceListServiceTerms, PriceListTax, PriceListVersion, PriceRate
 from backend.app.models.service import COLOUR, PER_UNIT, PRINTING, Service
-from backend.app.services import money
+from backend.app.services import money, page_sets
 from backend.app.services.pricing import engine
 from backend.app.services.pricing.common import NotFoundError, PricingRuleError, definition, load_service
 from backend.app.services.pricing.price_lists import to_engine_rate
@@ -68,6 +68,13 @@ class LinePricingInput:
     height_mm: int | None = None
     quantity: Decimal | None = None
     addons: tuple[engine.AddonRequest, ...] = ()
+    # K1 some pages in colour: the colour pages in canonical form ("1,3,7-9"),
+    # with selections[colour] = "colour"; the other pages are black and white.
+    colour_pages: str | None = None
+
+    @property
+    def colour_page_numbers(self) -> tuple[int, ...] | None:
+        return None if self.colour_pages is None else page_sets.parse(self.colour_pages)
 
 
 @dataclass(frozen=True)
@@ -84,8 +91,12 @@ class PricedLine:
 
 
 def inputs_to_json(inputs: LinePricingInput) -> str:
+    # colour_pages is written only when set, so snapshots saved before K1
+    # read and write back exactly as they were.
+    extra = {} if inputs.colour_pages is None else {"colour_pages": inputs.colour_pages}
     return json.dumps(
         {
+            **extra,
             "service_id": str(inputs.service_id),
             "selections": dict(sorted(inputs.selections.items())),
             "pages": inputs.pages,
@@ -111,6 +122,7 @@ def inputs_from_json(text: str) -> LinePricingInput:
         height_mm=data["height_mm"],
         quantity=None if data["quantity"] is None else Decimal(data["quantity"]),
         addons=tuple(engine.AddonRequest(a["key"], Decimal(a["quantity"])) for a in data["addons"]),
+        colour_pages=data.get("colour_pages"),
     )
 
 
@@ -202,6 +214,10 @@ def price_line(
         if inputs.quantity is not None:
             raise PricingRuleError("quantity_not_used", f"For {service.name}, use the number of copies.")
         quantity = Decimal(copies)
+    colour_count = _colour_page_count(service, inputs)
+    if inputs.colour_pages is not None:
+        # Always saved in the same form, whatever was typed.
+        inputs = replace(inputs, colour_pages=page_sets.normalise(inputs.colour_pages))
     prices = engine.ServicePrices(
         rates=tuple(to_engine_rate(rate) for rate in rates),
         minimum_charge_pesewas=terms.minimum_charge_pesewas,
@@ -215,6 +231,7 @@ def price_line(
         width_mm=inputs.width_mm,
         height_mm=inputs.height_mm,
         addons=inputs.addons,
+        colour_pages=colour_count,
     )
     result = engine.calculate(definition(rows), prices, request, allow_archived=correction)
     colour = inputs.selections.get(COLOUR) if service.pricing_method == PRINTING else None
@@ -226,6 +243,25 @@ def price_line(
         subtotal_pesewas=result.total_pesewas,
         colour_mode=colour,
     )
+
+
+def _colour_page_count(service: Service, inputs: LinePricingInput) -> int | None:
+    """Check "some pages in colour" against the line's pages. Raises
+    PricingRuleError (422) with a message for people."""
+    if inputs.colour_pages is None:
+        return None
+    if service.pricing_method != PRINTING:
+        raise PricingRuleError("colour_pages_not_used", f"{service.name} is not printing: it has no colour pages.")
+    if inputs.selections.get(COLOUR) != engine.COLOUR_CHOICE:
+        raise PricingRuleError("colour_pages_not_used", "Colour pages apply only when colour is chosen.")
+    if inputs.pages is None:
+        raise PricingRuleError("pages_required", "Enter the number of pages first.")
+    try:
+        pages = page_sets.parse(inputs.colour_pages)
+        page_sets.check_against(pages, inputs.pages)
+    except page_sets.PageSetError as error:
+        raise PricingRuleError(error.code, error.message) from None
+    return len(pages)
 
 
 def apply_price(line: OrderLine, priced: PricedLine) -> None:

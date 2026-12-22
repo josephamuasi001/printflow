@@ -54,7 +54,7 @@ from backend.app.auth.roles import Permission
 from backend.app.auth.sessions import AuthContext
 from backend.app.core.errors import ApiError
 from backend.app.db.session import Database
-from backend.app.services import money
+from backend.app.services import money, page_sets
 from backend.app.services.pricing import catalogue, engine, price_lists, starter_seed
 from backend.app.services.pricing.common import ServiceRows, components_of
 
@@ -196,6 +196,8 @@ class CalculateRequest(_Request):
     width_m: NumberText | None = None
     height_m: NumberText | None = None
     addons: Annotated[list[AddonChoiceIn], Field(max_length=20)] = []
+    # Some pages in colour (printing, colour chosen): e.g. "1, 3, 7-9".
+    colour_pages: Annotated[str, Field(max_length=page_sets.TEXT_MAX_LENGTH)] | None = None
 
 
 # --- responses -------------------------------------------------------------------------------
@@ -532,6 +534,12 @@ def _price_request(body: CalculateRequest) -> engine.PriceRequest:
         )
         for addon in body.addons
     )
+    colour_count = None
+    if body.colour_pages is not None:
+        colour_pages = page_sets.parse(body.colour_pages)
+        if body.pages is not None:
+            page_sets.check_against(colour_pages, body.pages)
+        colour_count = len(colour_pages)
     return engine.PriceRequest(
         selections=dict(body.selections),
         quantity=quantity,
@@ -540,6 +548,7 @@ def _price_request(body: CalculateRequest) -> engine.PriceRequest:
         width_mm=_metres_to_mm(body.width_m, "width"),
         height_mm=_metres_to_mm(body.height_m, "height"),
         addons=addons,
+        colour_pages=colour_count,
     )
 
 

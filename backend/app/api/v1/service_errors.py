@@ -16,6 +16,7 @@ from backend.app.services import auth as auth_service
 from backend.app.services import customers as customer_service
 from backend.app.services import employees as employee_service
 from backend.app.services import order_numbers
+from backend.app.services import page_sets
 from backend.app.services import orders as order_service
 from backend.app.services.documents import detect as document_detect
 from backend.app.services.documents import records as document_records
@@ -167,6 +168,8 @@ def translate_service_errors() -> Iterator[None]:
         details = [{"code": p.code, "message": p.message} for p in error.problems]
         raise ApiError(422, error.message, code=error.code, details=details) from None
     except pricing_engine.PricingInputError as error:
+        raise ApiError(422, error.message, code=error.code) from None
+    except page_sets.PageSetError as error:
         raise ApiError(422, error.message, code=error.code) from None
     except pricing_engine.NotOfferedError as error:
         raise ApiError(422, error.message, code="not_offered") from None

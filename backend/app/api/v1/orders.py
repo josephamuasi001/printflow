@@ -76,7 +76,7 @@ from backend.app.models.order import STATUS_LABELS, Order
 from backend.app.models.order_adjustment import KIND_LABELS, PERCENT_DISCOUNT, OrderAdjustment
 from backend.app.models.order_line import COLOUR_MODE_LABELS, OrderLine
 from backend.app.services import adjustments as adjustment_service
-from backend.app.services import money, order_pricing
+from backend.app.services import money, order_pricing, page_sets
 from backend.app.services import orders as order_service
 from backend.app.services.pricing import engine
 
@@ -124,6 +124,8 @@ class LinePricingIn(_Request):
     width_m: NumberText | None = None
     height_m: NumberText | None = None
     addons: Annotated[list[AddonChoiceIn], Field(max_length=20)] = []
+    # Some pages in colour (printing, colour chosen): e.g. "1, 3, 7-9".
+    colour_pages: Annotated[str, Field(max_length=page_sets.TEXT_MAX_LENGTH)] | None = None
 
 
 class LineIn(_Request):
@@ -238,6 +240,7 @@ class LinePricingOut(BaseModel):
     width_m: str | None
     height_m: str | None
     addons: list[dict[str, str]]
+    colour_pages: str | None = None
 
 
 class LinePriceOut(BaseModel):
@@ -263,6 +266,10 @@ class OrderLineOut(BaseModel):
     copies: int
     colour_mode: str | None
     colour_mode_label: str | None
+    # Some pages in colour: the colour pages ("1, 3, 7–9") and how many pages
+    # the file has (shown to everyone: operators print them).
+    colour_pages: str | None = None
+    page_count: int | None = None
     notes: str | None
     removed_at: datetime | None
     # Only for viewers with pricing.view (absent otherwise); null = not priced yet.
@@ -533,6 +540,7 @@ def _line_price_out(line: OrderLine) -> LinePriceOut | None:
             width_m=_mm_to_metres(inputs.width_mm),
             height_m=_mm_to_metres(inputs.height_mm),
             addons=[{"key": a.key, "quantity": _plain(a.quantity)} for a in inputs.addons],
+            colour_pages=inputs.colour_pages,
         ),
         charges=[
             ChargeOut(
@@ -558,13 +566,21 @@ def _line_price_out(line: OrderLine) -> LinePriceOut | None:
 
 
 def _line_out(line: OrderLine, permissions: Collection[Permission]) -> OrderLineOut:
+    inputs = order_pricing.inputs_from_json(line.pricing_inputs) if line.pricing_inputs else None
+    colour_pages = inputs.colour_page_numbers if inputs else None
     out = OrderLineOut(
         id=line.id,
         line_no=line.line_no,
         description=line.description,
         copies=line.copies,
         colour_mode=line.colour_mode,
-        colour_mode_label=COLOUR_MODE_LABELS[line.colour_mode] if line.colour_mode else None,
+        colour_mode_label=(
+            "Some pages in colour"
+            if colour_pages
+            else COLOUR_MODE_LABELS[line.colour_mode] if line.colour_mode else None
+        ),
+        colour_pages=page_sets.label(colour_pages) if colour_pages else None,
+        page_count=inputs.pages if inputs else None,
         notes=line.notes,
         removed_at=line.removed_at,
     )
@@ -801,6 +817,7 @@ def _line_pricing(body: LinePricingIn | None) -> order_pricing.LinePricingInput 
         height_mm=_metres_to_mm(body.height_m, "height"),
         quantity=quantity,
         addons=addons,
+        colour_pages=body.colour_pages,
     )
 
 

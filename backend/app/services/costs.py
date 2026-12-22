@@ -429,6 +429,7 @@ def calculate_snapshot(
         width_mm=inputs.width_mm,
         height_mm=inputs.height_mm,
         addons=inputs.addons,
+        colour_pages=None if inputs.colour_pages is None else len(inputs.colour_page_numbers or ()),
     )
     try:
         result = engine.calculate(service, _service_prices(terms, rates), request, allow_archived=True)

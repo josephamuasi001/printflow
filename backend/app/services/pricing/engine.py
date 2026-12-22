@@ -22,6 +22,9 @@ printing   (system options: paper_size, colour, paper_stock)
   pages / 2 rounded up (double-sided), x copies. So 5 pages double-sided are
   5 printed sides on 3 sheets, and double-sided costs twice a single side
   per sheet (owner's decisions).
+  Some pages in colour (K1): ``colour_pages`` of the pages are charged at
+  the colour side rate and the rest at the black-and-white side rate (the
+  colour option's ``black_white`` choice); sheets are unchanged.
 per_unit   unit_rate  {every option}  x quantity (may have decimals, e.g. hours)
 tiered     tier_rate  {every option} + page range (tier_min..tier_max)
            per document x quantity (binding by method and page count)
@@ -72,6 +75,9 @@ TIER_RATE = "tier_rate"
 AREA_RATE_M2 = "area_rate_m2"
 PACKAGE_PRICE = "package_price"
 ADDON = "addon"
+
+BLACK_WHITE_CHOICE = "black_white"
+COLOUR_CHOICE = "colour"
 
 ALL_OPTIONS = "*"  # the selector must name every active option of the service
 
@@ -269,6 +275,9 @@ class PriceRequest:
     width_mm: int | None = None
     height_mm: int | None = None
     addons: tuple[AddonRequest, ...] = ()
+    # Printing only: how many of the pages are in colour (the rest black and
+    # white). None: every page has the chosen colour.
+    colour_pages: int | None = None
 
 
 ChargeKind = Literal["base", "paper_stock_surcharge", "addon", "minimum_charge"]
@@ -358,7 +367,11 @@ def _labels(chosen: Mapping[str, Choice], keys: Sequence[str]) -> str:
 
 
 def _price_printing(
-    service: ServiceDefinition, prices: ServicePrices, request: PriceRequest, chosen: dict[str, Choice]
+    service: ServiceDefinition,
+    prices: ServicePrices,
+    request: PriceRequest,
+    chosen: dict[str, Choice],
+    allow_archived: bool = False,
 ) -> tuple[list[Charge], dict[str, int]]:
     if request.pages is None or not 1 <= request.pages <= MAX_PAGES:
         raise PricingInputError("pages_required", f"Enter the number of pages (1 to {MAX_PAGES:,}).")
@@ -373,27 +386,64 @@ def _price_printing(
     facts = {"printed_sides": printed_sides, "sheets": sheets}
 
     if size.is_custom_size:
-        area = size.area_mm2
-        facts["area_mm2"] = area
-        rate = _find(prices, CUSTOM_SIDE_RATE_M2, {COLOUR: colour.key})
-        side_price = None if rate is None else _per_area(rate.amount_pesewas, area)
-    else:
-        rate = _find(prices, SIDE_RATE, {PAPER_SIZE: size.key, COLOUR: colour.key})
-        side_price = None if rate is None else rate.amount_pesewas
-    if side_price is None:
-        raise NotOfferedError(f"No price is set for {size.label} {colour.label.lower()} printing.")
+        facts["area_mm2"] = size.area_mm2
+
+    def side_price(choice: Choice) -> int:
+        if size.is_custom_size:
+            rate = _find(prices, CUSTOM_SIDE_RATE_M2, {COLOUR: choice.key})
+            price = None if rate is None else _per_area(rate.amount_pesewas, size.area_mm2)
+        else:
+            rate = _find(prices, SIDE_RATE, {PAPER_SIZE: size.key, COLOUR: choice.key})
+            price = None if rate is None else rate.amount_pesewas
+        if price is None:
+            raise NotOfferedError(f"No price is set for {size.label} {choice.label.lower()} printing.")
+        return price
 
     sides_label = "double-sided" if request.sides == DOUBLE else "single-sided"
-    charges = [
-        Charge(
-            kind="base",
-            label=f"{service.name}: {size.label}, {colour.label}, {sides_label}",
-            quantity=Decimal(printed_sides),
-            unit="side",
-            unit_price_pesewas=side_price,
-            amount_pesewas=side_price * printed_sides,
-        )
-    ]
+    if request.colour_pages is None:
+        price = side_price(colour)
+        charges = [
+            Charge(
+                kind="base",
+                label=f"{service.name}: {size.label}, {colour.label}, {sides_label}",
+                quantity=Decimal(printed_sides),
+                unit="side",
+                unit_price_pesewas=price,
+                amount_pesewas=price * printed_sides,
+            )
+        ]
+    else:
+        if colour.key != COLOUR_CHOICE:
+            raise PricingInputError("colour_pages_not_used", "Colour pages apply only when colour is chosen.")
+        if not 1 <= request.colour_pages < request.pages:
+            raise PricingInputError(
+                "invalid_colour_pages", "Some pages in colour needs at least one colour page and one black-and-white page."
+            )
+        option = service.option(COLOUR)
+        black_white = option.choice(BLACK_WHITE_CHOICE) if option else None
+        if black_white is None or (black_white.archived and not allow_archived):
+            raise NotOfferedError(f"{service.name} has no black and white choice, so pages cannot be mixed.")
+        colour_sides = request.colour_pages * copies
+        plain_sides = printed_sides - colour_sides
+        colour_price, plain_price = side_price(colour), side_price(black_white)
+        charges = [
+            Charge(
+                kind="base",
+                label=f"{service.name}: {size.label}, {colour.label} pages, {sides_label}",
+                quantity=Decimal(colour_sides),
+                unit="side",
+                unit_price_pesewas=colour_price,
+                amount_pesewas=colour_price * colour_sides,
+            ),
+            Charge(
+                kind="base",
+                label=f"{service.name}: {size.label}, {black_white.label} pages, {sides_label}",
+                quantity=Decimal(plain_sides),
+                unit="side",
+                unit_price_pesewas=plain_price,
+                amount_pesewas=plain_price * plain_sides,
+            ),
+        ]
 
     if not stock.is_standard:
         if size.is_custom_size:
@@ -557,8 +607,10 @@ def calculate(
             "size_not_used", f"{service.name} is not priced by a typed size (custom paper sizes are set up in advance)."
         )
     if service.method == PRINTING:
-        charges, facts = _price_printing(service, prices, request, chosen)
+        charges, facts = _price_printing(service, prices, request, chosen, allow_archived)
     else:
+        if request.colour_pages is not None:
+            raise PricingInputError("colour_pages_not_used", "Colour pages apply to printing only.")
         if request.sides is not None:
             raise PricingInputError("sides_not_used", "Single- or double-sided applies to printing only.")
         if service.method != TIERED and request.pages is not None:

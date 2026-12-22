@@ -1161,6 +1161,10 @@ def update_line(
             if not unchanged:
                 # Flags only: amounts never go into the order history.
                 details["priced" if not line.is_priced else "price_changed"] = True
+                before = order_pricing.inputs_from_json(line.pricing_inputs).colour_pages if line.pricing_inputs else None
+                after = order_pricing.inputs_from_json(priced.inputs_json).colour_pages
+                if before != after:
+                    details["colour_pages"] = _change(before, after)
                 previous_service_id = line.service_id
                 previous_cost_version_id = line.cost_list_version_id
                 order_pricing.apply_price(line, priced)
