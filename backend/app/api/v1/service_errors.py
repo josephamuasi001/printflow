@@ -136,6 +136,8 @@ def translate_service_errors() -> Iterator[None]:
         ) from None
     except adjustment_service.OwnerAdminRequiredError as error:
         raise ApiError(403, error.message, code="owner_admin_required") from None
+    except order_service.OrderHasPaymentsError:
+        raise ApiError(409, "This order has a payment, so it cannot be deleted.", code="order_has_payments") from None
     except order_numbers.InvalidOrderNumberCodeError as error:
         raise ApiError(422, str(error), code="invalid_order_number_code") from None
     except order_numbers.OrderNumberCodeLockedError:

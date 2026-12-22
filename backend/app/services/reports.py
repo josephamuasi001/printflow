@@ -84,6 +84,7 @@ def order_report(database: Database, actor: AuthContext, *, date_from: date, dat
         orders = list(
             session.scalars(
                 select(Order)
+                .where(Order.deleted_at.is_(None))  # C2: deleted orders are left out of reports
                 .where(func.substr(Order.created_at, 1, 10) >= date_from.isoformat())
                 .where(func.substr(Order.created_at, 1, 10) <= date_to.isoformat())
                 .order_by(Order.created_at, Order.order_number)
@@ -332,7 +333,7 @@ def summary_report(
         counts = {status: 0 for status in ORDER_STATUSES}
         for status, count in session.execute(
             select(Order.status, func.count(Order.id))
-            .where(Order.created_at >= start, Order.created_at < end)
+            .where(Order.created_at >= start, Order.created_at < end, Order.deleted_at.is_(None))
             .group_by(Order.status)
         ):
             counts[status] = int(count)
@@ -340,7 +341,10 @@ def summary_report(
         collected = int(
             session.scalar(
                 select(func.count(Order.id)).where(
-                    Order.status == COLLECTED, Order.collected_at >= start, Order.collected_at < end
+                    Order.status == COLLECTED,
+                    Order.collected_at >= start,
+                    Order.collected_at < end,
+                    Order.deleted_at.is_(None),
                 )
             )
             or 0

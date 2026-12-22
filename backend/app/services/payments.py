@@ -147,7 +147,12 @@ def list_orders_due(
         .where(Payment.order_id == Order.id)
         .scalar_subquery()
     )
-    conditions = [Order.status != CANCELLED, Order.total_pesewas.is_not(None), Order.total_pesewas > paid]
+    conditions = [
+        Order.status != CANCELLED,
+        Order.deleted_at.is_(None),
+        Order.total_pesewas.is_not(None),
+        Order.total_pesewas > paid,
+    ]
     if text:
         conditions.append(
             or_(
@@ -214,6 +219,8 @@ def record_payment(
                     "This payment request key was already used with different details. Reload the order before retrying.",
                 )
             return _payment_history(session, order)
+        if order.deleted_at is not None:
+            raise PaymentError("order_deleted", "Payments cannot be recorded on a deleted order.")
         if order.status == CANCELLED:
             raise PaymentError("order_cancelled", "Payments cannot be recorded on a cancelled order.")
         if order.total_pesewas is None:

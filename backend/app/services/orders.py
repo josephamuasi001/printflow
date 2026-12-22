@@ -89,6 +89,7 @@ from backend.app.models.price_list import PriceListVersion
 from backend.app.models.service import PRINTING
 from backend.app.services import audit, order_numbers, order_pricing, order_progress
 from backend.app.services import costs as cost_service
+from backend.app.services import customers as customer_service
 from backend.app.services.order_pricing import LinePricingInput, PricedLine
 
 MAX_ACTIVE_LINES = 100
@@ -506,6 +507,8 @@ class OrderDetail:
     portal_request: PortalSubmission | None = None  # portal orders: name, phone, reference
     progress: order_progress.Progress | None = None  # guided workflow stage (worked out, not stored)
     notification: Notification | None = None  # G5: "SMS sent" since the order became ready
+    has_payments: bool = False  # C2: an order with any payment is never deleted
+    deleted_by: Employee | None = None  # C2
 
 
 @dataclass(frozen=True)
@@ -564,6 +567,7 @@ def list_orders(
     customer_id: uuid.UUID | None = None,
     source: str | None = None,
     awaiting_acceptance: bool | None = None,
+    include_deleted: bool = False,
     sort: str = "newest",
     limit: int = DEFAULT_PAGE_SIZE,
     offset: int = 0,
@@ -580,6 +584,9 @@ def list_orders(
     if not allowed:
         return OrderPage(orders=[], total=0)
     conditions.append(Order.status.in_(sorted(allowed)))
+    # C2: deleted orders are hidden; only the Owner/Admin may ask to see them.
+    if not (include_deleted and Permission.SETTINGS_MANAGE in permissions):
+        conditions.append(Order.deleted_at.is_(None))
     if urgent is not None:
         conditions.append(Order.is_urgent.is_(urgent))
     if due_before is not None:
@@ -668,7 +675,18 @@ def _detail(session: Session, order: Order) -> OrderDetail:
         portal_request=portal_request,
         progress=order_progress.progress_of(session, order),
         notification=_notification(session, order),
+        has_payments=_has_payments(session, order.id),
+        deleted_by=session.get(Employee, order.deleted_by_employee_id) if order.deleted_by_employee_id else None,
     )
+
+
+def _has_payments(session: Session, order_id: uuid.UUID) -> bool:
+    return session.scalar(select(Payment.id).where(Payment.order_id == order_id).limit(1)) is not None
+
+
+def may_delete(detail: OrderDetail, permissions: Collection[Permission]) -> bool:
+    """C2: the Owner and cashiers (orders.cancel) may delete an order that never took a payment."""
+    return detail.order.deleted_at is None and not detail.has_payments and Permission.ORDERS_CANCEL in permissions
 
 
 NOTIFIED_ACTION = "orders.customer_notified"
@@ -781,6 +799,8 @@ class NewOrder:
     lines: list[LineInput]
     customer_id: uuid.UUID | None
     walk_in_name: str | None
+    # A walk-in with a phone becomes (or is matched to) a customer: (as typed, digits).
+    walk_in_phone: tuple[str, str] | None
     customer_notes: str | None
     due_date: date | None
     is_urgent: bool
@@ -792,6 +812,7 @@ def prepare_order(
     lines: list[LineInput],
     customer_id: uuid.UUID | None = None,
     walk_in_name: str | None = None,
+    walk_in_phone: str | None = None,
     customer_notes: str | None = None,
     due_date: date | None = None,
     is_urgent: bool = False,
@@ -807,10 +828,21 @@ def prepare_order(
         raise OrderInputError(
             "walk_in_name_with_customer", "A walk-in name is only for orders without a customer record."
         )
+    phone = None
+    if walk_in_phone is not None and walk_in_phone.strip():
+        if customer_id is not None:
+            raise OrderInputError("walk_in_phone_with_customer", "A walk-in phone is only for orders without a customer record.")
+        if walk_in is None:
+            raise OrderInputError("walk_in_name_required", "Enter the customer's name with their phone number.")
+        try:
+            walk_in = customer_service.validate_full_name(walk_in)
+            phone = customer_service.normalise_phone(walk_in_phone)
+        except (customer_service.InvalidPhoneError, ValueError) as error:
+            raise OrderInputError("invalid_walk_in_phone", str(error)) from error
     notes = _clean_customer_notes(customer_notes)
     now = clock.utc_now()
     due = _clean_due_date(due_date, now.date())
-    return NewOrder(clean_lines, customer_id, walk_in, notes, due, is_urgent, now)
+    return NewOrder(clean_lines, customer_id, walk_in, phone, notes, due, is_urgent, now)
 
 
 def insert_order(
@@ -830,8 +862,12 @@ def insert_order(
         raise ValueError("a desk order needs a staff member; a portal order has none")
     if acting is not None and any(line.pricing is not None for line in new.lines):
         _require_pricing(permissions)
+    customer_id, walk_in_name, customer_added = new.customer_id, new.walk_in_name, None
     if new.customer_id is not None:
         _active_customer(session, new.customer_id)
+    elif new.walk_in_phone is not None and acting is not None and walk_in_name is not None:
+        customer, customer_added = customer_service.find_or_add_from_order(session, acting, walk_in_name, *new.walk_in_phone)
+        customer_id, walk_in_name = customer.id, None
     versions = _Versions(session)
     prices = [_price_new(session, versions, line) for line in new.lines]
     year, code, seq, number = order_numbers.next_number(session, new.now)
@@ -840,8 +876,8 @@ def insert_order(
         number_year=year,
         number_code=code,
         number_seq=seq,
-        customer_id=new.customer_id,
-        walk_in_name=new.walk_in_name,
+        customer_id=customer_id,
+        walk_in_name=walk_in_name,
         status=RECEIVED,
         status_changed_at=new.now,
         is_urgent=new.is_urgent,
@@ -879,7 +915,8 @@ def insert_order(
         details={
             "lines": len(new.lines),
             "priced_lines": sum(1 for priced, _colour in prices if priced is not None),
-            "walk_in": new.customer_id is None,
+            "walk_in": customer_id is None,
+            **({"customer_added": customer_added} if customer_added is not None else {}),
             "is_urgent": new.is_urgent,
             "due_date": _iso(new.due_date),
             **({"source": PORTAL} if source == PORTAL else {}),
@@ -896,6 +933,7 @@ def create_order(
     lines: list[LineInput],
     customer_id: uuid.UUID | None = None,
     walk_in_name: str | None = None,
+    walk_in_phone: str | None = None,
     customer_notes: str | None = None,
     due_date: date | None = None,
     is_urgent: bool = False,
@@ -904,6 +942,7 @@ def create_order(
         lines=lines,
         customer_id=customer_id,
         walk_in_name=walk_in_name,
+        walk_in_phone=walk_in_phone,
         customer_notes=customer_notes,
         due_date=due_date,
         is_urgent=is_urgent,
@@ -1243,8 +1282,10 @@ def accept_order(database: Database, actor: AuthContext, order_id: uuid.UUID, *,
         _check_version(order, version)
         order.accepted_at = now
         order.accepted_by_employee_id = acting.id
+        # The customer who sent it becomes (or is matched to) a customer record.
+        customer_added = _customer_from_portal(session, acting, order)
         _bump(order)
-        _event(session, order, acting, "accepted", now)
+        _event(session, order, acting, "accepted", now, details=None if customer_added is None else {"customer_added": customer_added})
         session.flush()
         audit.record(
             session,
@@ -1255,6 +1296,26 @@ def accept_order(database: Database, actor: AuthContext, order_id: uuid.UUID, *,
             target_id=order.id,
         )
         return _detail(session, order)
+
+
+def _customer_from_portal(session: Session, acting: Employee, order: Order) -> bool | None:
+    """Accepting a phone order: find or add the customer from the name and
+    phone they typed. Returns True (added), False (already a customer) or
+    None (nothing to do: no request, no name, or a phone that is not valid)."""
+    if order.customer_id is not None or not order.walk_in_name:
+        return None
+    submission = session.scalar(select(PortalSubmission).where(PortalSubmission.order_id == order.id))
+    if submission is None:
+        return None
+    try:
+        name = customer_service.validate_full_name(order.walk_in_name)
+        phone = customer_service.normalise_phone(submission.phone)
+    except (customer_service.InvalidPhoneError, ValueError):
+        return None
+    customer, added = customer_service.find_or_add_from_order(session, acting, name, *phone)
+    order.customer_id = customer.id
+    order.walk_in_name = None
+    return added
 
 
 def cancel_order(
@@ -1276,6 +1337,52 @@ def cancel_order(
         _bump(order)
         _event(session, order, acting, "cancelled", now, from_status=from_status, to_status=CANCELLED, reason=clean_reason)
         session.flush()
+        return _detail(session, order)
+
+
+class OrderHasPaymentsError(Exception):
+    """An order that took money is never deleted (C2, owner's decision)."""
+
+
+def delete_order(
+    database: Database, actor: AuthContext, order_id: uuid.UUID, *, version: int, reason: str | None
+) -> OrderDetail:
+    """C2: delete an unwanted, unpaid order by marking it. It leaves every list,
+    the dashboard and the reports; nothing is erased (history, lines and files
+    stay). An open order is cancelled first with the same reason, so printing
+    and preparation leave it alone. The audit log records who, when, the
+    order number and the reason. The database refuses it once a payment exists."""
+    clean_reason = _clean_reason(reason, required=True)
+    now = clock.utc_now()
+    with database.transaction() as session:
+        acting, permissions = _fresh_actor(session, actor, Permission.ORDERS_CANCEL)
+        order = _visible_order(session, order_id, permissions)
+        if order.deleted_at is not None:
+            raise InvalidTransitionError("This order has already been deleted.")
+        _check_version(order, version)
+        if _has_payments(session, order.id):
+            raise OrderHasPaymentsError()
+        was_status = order.status
+        if order.is_open:
+            order.status = CANCELLED
+            order.status_changed_at = now
+            order.cancelled_at = now
+            order.cancel_reason = clean_reason
+            _event(session, order, acting, "cancelled", now, from_status=was_status, to_status=CANCELLED, reason=clean_reason)
+        order.deleted_at = now
+        order.deleted_by_employee_id = acting.id
+        order.delete_reason = clean_reason
+        _bump(order)
+        session.flush()
+        audit.record(
+            session,
+            action="orders.order_deleted",
+            outcome="success",
+            actor_employee_id=acting.id,
+            target_type="order",
+            target_id=order.id,
+            details={"order_number": order.order_number, "status_before": was_status, "reason": clean_reason or ""},
+        )
         return _detail(session, order)
 
 

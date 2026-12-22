@@ -62,8 +62,8 @@ def test_every_route_has_exactly_one_access_marker(settings: Settings) -> None:
     for methods, path, dependant in routes:
         rules = _rules(dependant)
         assert len(rules) == 1, f"{sorted(methods)} {path} has {len(rules)} access markers"
-    # Existing routes, Phase 9/10, Phase 11 audit/backup routes, G5 customer-notified, U2 dashboard/today, U3 reports/summary Portal P3 working-copy/prepared-pdf, R2 price-from-choices, S1 shop details, S4 getting-started and M3 move-off.
-    assert len(routes) == 126
+    # Existing routes, Phase 9/10, Phase 11 audit/backup routes, G5 customer-notified, U2 dashboard/today, U3 reports/summary Portal P3 working-copy/prepared-pdf, R2 price-from-choices, S1 shop details, S4 getting-started, M3 move-off and C2 order delete.
+    assert len(routes) == 127
 
 
 def test_marker_check_detects_unmarked_and_double_marked_routes(settings: Settings) -> None:
@@ -159,6 +159,7 @@ def test_route_access_table(settings: Settings) -> None:
         ("POST", "/api/v1/orders/{order_id}/accept"): orders_status,
         ("POST", "/api/v1/orders/{order_id}/customer-notified"): orders_status,
         ("POST", "/api/v1/orders/{order_id}/cancel"): orders_cancel,
+        ("POST", "/api/v1/orders/{order_id}/delete"): orders_cancel,
         ("GET", "/api/v1/orders/{order_id}/history"): orders_view,
         ("POST", "/api/v1/orders/{order_id}/adjustments"): orders_adjust,
         ("POST", "/api/v1/orders/{order_id}/adjustments/{adjustment_id}/void"): orders_adjust,

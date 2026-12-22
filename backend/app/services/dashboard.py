@@ -27,7 +27,7 @@ from collections.abc import Collection
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
 
-from sqlalchemy import ColumnElement, func, select
+from sqlalchemy import and_, ColumnElement, func, select
 
 from backend.app.auth.roles import Permission
 from backend.app.auth.sessions import AuthContext
@@ -96,7 +96,8 @@ class TodayOverview:
 
 def _visible(permissions: Collection[Permission]) -> ColumnElement[bool]:
     allowed = ORDER_STATUSES if Permission.ORDERS_VIEW_ALL in permissions else OPEN_STATUSES
-    return Order.status.in_(allowed)
+    # C2: deleted orders never count on the dashboard.
+    return and_(Order.status.in_(allowed), Order.deleted_at.is_(None))
 
 
 def today_overview(database: Database, actor: AuthContext, *, now: datetime | None = None) -> TodayOverview:
@@ -122,7 +123,10 @@ def today_overview(database: Database, actor: AuthContext, *, now: datetime | No
             collected_today = int(
                 session.scalar(
                     select(func.count(Order.id)).where(
-                        Order.status == COLLECTED, Order.collected_at >= start, Order.collected_at < end
+                        Order.status == COLLECTED,
+                        Order.collected_at >= start,
+                        Order.collected_at < end,
+                        Order.deleted_at.is_(None),
                     )
                 )
                 or 0

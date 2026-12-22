@@ -138,6 +138,8 @@ class LineIn(_Request):
 class CreateOrderRequest(_Request):
     customer_id: uuid.UUID | None = None
     walk_in_name: ShortText | None = None
+    # With the walk-in's name: they become (or are matched to) a customer.
+    walk_in_phone: Annotated[str, Field(max_length=40)] | None = None
     customer_notes: LongText | None = None
     due_date: StrictDate | None = None
     is_urgent: StrictBool = False
@@ -279,6 +281,7 @@ class AllowedOut(BaseModel):
     cancel: bool
     statuses: list[StatusOptionOut]
     accept: bool  # a customer portal order this viewer may accept now
+    delete: bool = False  # C2: never paid, and this viewer may delete it
 
 
 class NextFileOut(BaseModel):
@@ -330,6 +333,7 @@ class OrderSummaryOut(BaseModel):
     walk_in_name: str | None
     source: str  # "desk" or "portal"
     awaiting_acceptance: bool  # a portal order nobody has accepted yet
+    deleted: bool = False  # C2: only listed when the Owner asks to see deleted orders
     line_count: int
     total_copies: int
     version: int
@@ -388,6 +392,12 @@ class NotificationOut(BaseModel):
     sent_by: str | None
 
 
+class DeletedOut(BaseModel):
+    deleted_at: datetime
+    deleted_by: EmployeeRef | None
+    reason: str
+
+
 class OrderOut(BaseModel):
     id: uuid.UUID
     order_number: str
@@ -418,6 +428,8 @@ class OrderOut(BaseModel):
     progress: OrderProgressOut
     # G5: staff confirmed they told the customer it is ready (null until then).
     notification: NotificationOut | None
+    # C2: a deleted order (only the Owner/Admin can still open it from the list).
+    deleted: DeletedOut | None = None
     # Only for viewers with pricing.view (absent otherwise).
     pricing: OrderPricingOut | None = None
 
@@ -643,6 +655,7 @@ def summary_out(item: order_service.OrderSummary, permissions: Collection[Permis
         walk_in_name=order.walk_in_name,
         source=order.source,
         awaiting_acceptance=order.awaiting_acceptance,
+        deleted=order.deleted_at is not None,
         line_count=item.line_count,
         total_copies=item.total_copies,
         version=order.version,
@@ -732,6 +745,7 @@ def _order_out(detail: order_service.OrderDetail, permissions: Collection[Permis
                 for o in allowed.statuses
             ],
             accept=allowed.accept,
+            delete=order_service.may_delete(detail, permissions),
         ),
         progress=_progress_out(detail, permissions),
         notification=(
@@ -744,6 +758,10 @@ def _order_out(detail: order_service.OrderDetail, permissions: Collection[Permis
             else None
         ),
     )
+    if order.deleted_at is not None:
+        out.deleted = DeletedOut(
+            deleted_at=order.deleted_at, deleted_by=_employee_ref(detail.deleted_by), reason=order.delete_reason or ""
+        )
     if _shows_prices(permissions):
         out.pricing = _pricing_out(detail, permissions)
     return out
@@ -825,6 +843,7 @@ def list_orders(
     customer_id: uuid.UUID | None = None,
     source: Literal["desk", "portal"] | None = None,
     awaiting_acceptance: bool | None = None,
+    include_deleted: bool = False,
     sort: Literal["newest", "due"] = "newest",
     limit: Annotated[int, Query(ge=1, le=order_service.MAX_PAGE_SIZE)] = order_service.DEFAULT_PAGE_SIZE,
     offset: Annotated[int, Query(ge=0, le=1_000_000)] = 0,
@@ -842,6 +861,7 @@ def list_orders(
             customer_id=customer_id,
             source=source,
             awaiting_acceptance=awaiting_acceptance,
+            include_deleted=include_deleted,
             sort=sort,
             limit=limit,
             offset=offset,
@@ -860,6 +880,7 @@ def create_order(
             auth,
             customer_id=body.customer_id,
             walk_in_name=body.walk_in_name,
+            walk_in_phone=body.walk_in_phone,
             customer_notes=body.customer_notes,
             due_date=body.due_date,
             is_urgent=body.is_urgent,
@@ -1031,6 +1052,21 @@ def cancel_order(
         detail = order_service.cancel_order(
             _database(request), auth, order_id, version=body.version, reason=body.reason
         )
+    return _order_out(detail, auth.permissions)
+
+
+@router.post("/{order_id}/delete", response_model=OrderOut, response_model_exclude_unset=True)
+def delete_order(
+    order_id: uuid.UUID,
+    body: CancelRequest,
+    request: Request,
+    response: Response,
+    auth: AuthContext = require(Permission.ORDERS_CANCEL),
+) -> OrderOut:
+    """C2: delete an unwanted, unpaid order (hidden with a reason; nothing erased)."""
+    _no_store(response)
+    with translate_service_errors():
+        detail = order_service.delete_order(_database(request), auth, order_id, version=body.version, reason=body.reason)
     return _order_out(detail, auth.permissions)
 
 

@@ -65,6 +65,7 @@ def test_create_order_with_two_document_lines(client: TestClient, database: Data
         "cancel": True,
         "statuses": [{"status": "in_progress", "label": "In progress", "reason_required": False}],
         "accept": False,
+        "delete": True,  # C2: no payment yet, and cashiers may delete
     }
     (created,) = events(database, order["id"])
     assert (created.event_type, created.to_status, created.employee_id) == ("created", "received", staff.cashier.id)
@@ -99,7 +100,15 @@ def test_received_to_collected(client: TestClient, database: Database, staff: St
     order = moved(client, staff.cashier, order, "collected")
     assert (order["status"], order["version"]) == ("collected", 4)
     assert order["collected_at"] is not None
-    assert order["allowed"] == {"edit": False, "edit_requires_reason": False, "cancel": False, "statuses": [], "accept": False}
+    # C2: this test order was never priced or paid, so it can still be deleted.
+    assert order["allowed"] == {
+        "edit": False,
+        "edit_requires_reason": False,
+        "cancel": False,
+        "statuses": [],
+        "accept": False,
+        "delete": True,
+    }
 
     steps = [(e.event_type, e.from_status, e.to_status) for e in events(database, order["id"])]
     assert steps == [
@@ -215,6 +224,7 @@ def test_cancel_requires_a_reason(client: TestClient, database: Database, staff:
         "cancel": False,
         "statuses": [],
         "accept": False,
+        "delete": True,  # C2: a cancelled, unpaid order can be deleted
     }
     last = events(database, order["id"])[-1]
     assert (last.event_type, last.from_status, last.to_status, last.reason) == (

@@ -217,6 +217,34 @@ def insert_customer(session: Session, acting: Employee, name: str, phone_text: s
     return customer
 
 
+def name_key(name: str) -> str:
+    """How two names are compared: spaces and capital letters do not matter."""
+    return " ".join(name.split()).casefold()
+
+
+def find_or_add_from_order(
+    session: Session, acting: Employee, name: str, phone_text: str, digits: str
+) -> tuple[Customer, bool]:
+    """The customer for an order that came with a name and phone (a counter
+    walk-in, or a phone order being accepted). An active customer with the
+    same phone (last 9 digits, so +233 and 0 forms match) AND the same name
+    (spaces and capitals ignored) is used as it is, never changed; otherwise a
+    new customer is added. Phones may be shared (owner's Phase 5 rule), so the
+    same phone with another name is another customer. Returns (customer, added).
+    Runs inside the caller's write transaction, so two orders cannot both add
+    the same person."""
+    wanted = name_key(name)
+    for candidate in _same_phone(session, digits, None):
+        # _same_phone already matched the last 9 digits, so "+233 20 ..." and "020 ..." are one phone.
+        if name_key(candidate.full_name) == wanted:
+            return candidate, False
+    customer = Customer(full_name=name, phone=phone_text, phone_digits=digits, created_by_employee_id=acting.id)
+    session.add(customer)
+    session.flush()
+    _record(session, acting, "customer.created", customer, from_order=True)
+    return customer, True
+
+
 def check_actor(session: Session, actor: AuthContext) -> Employee:
     """The acting employee, reloaded, if they may manage customers."""
     return _check_actor(session, actor)
