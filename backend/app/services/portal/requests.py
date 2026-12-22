@@ -71,7 +71,7 @@ from backend.app.services.auth import validate_full_name
 from backend.app.services.customers import normalise_phone
 from backend.app.services.documents import records, storage
 from backend.app.services.documents.records import STATUS_FOR_TYPE, FileRefusedError, Received
-from backend.app.services.portal import PortalError, print_options
+from backend.app.services.portal import PortalError, counting, print_options
 from backend.app.services.pricing import engine
 from backend.app.services.pricing.common import NotFoundError, PricingRuleError
 
@@ -135,11 +135,12 @@ class Estimate:
     unpriced_items: int  # files that cannot be ordered as chosen
     version_no: int | None
     counter_items: int = 0  # Office and text files: priced by the shop later
+    counting_items: int = 0  # P5: Office files whose pages the shop PC is counting now
 
     @property
     def complete(self) -> bool:
         """Every file is either priced or priced by the shop: it can be sent."""
-        return self.unpriced_items == 0 and self.priced_items + self.counter_items > 0
+        return self.unpriced_items == 0 and self.counting_items == 0 and self.priced_items + self.counter_items > 0
 
 
 @dataclass(frozen=True)
@@ -180,6 +181,8 @@ class TrackView:
     payment: PaymentView | None = None  # orders sent from the portal, not cancelled
     # Received → Accepted → Printing → Paid → Ready (orders only; empty if cancelled).
     progress: tuple[order_progress.Step, ...] = ()
+    # P7: the shop edited a file and updated its price: (before, after) in pesewas.
+    price_update: tuple[int, int] | None = None
 
 
 # Payment as the customer sees it (Phase 12). Staff record every payment
@@ -319,8 +322,9 @@ def price_item(
     session: Session, item: PortalSubmissionItem, version: PriceListVersion | None
 ) -> tuple[int | None, str | None]:
     """The item's price (pesewas) with its stored choices, or why it has none."""
-    if item.detected_type in COUNTER_TYPES:
-        return None, COUNTER_PRICED
+    if item.detected_type in COUNTER_TYPES and item.page_count is None:
+        # P5: still being counted, or priced by the shop (not countable here).
+        return None, counting.COUNTING if item.unpriced_reason == counting.COUNTING else COUNTER_PRICED
     if item.service_id is None or item.pricing_inputs is None:
         return None, "no_service"
     service = session.get(Service, item.service_id)
@@ -343,17 +347,19 @@ def price_item(
 
 
 def _estimate(session: Session, items: Sequence[PortalSubmissionItem], version: PriceListVersion | None) -> Estimate:
-    total = priced = unpriced = counter = 0
+    total = priced = unpriced = counter = counting_now = 0
     for item in items:
         amount, reason = price_item(session, item, version)
-        if reason == COUNTER_PRICED:
+        if reason == counting.COUNTING:
+            counting_now += 1
+        elif reason == COUNTER_PRICED:
             counter += 1
         elif amount is None:
             unpriced += 1
         else:
             priced += 1
             total += amount
-    return Estimate(total, priced, unpriced, version.version_no if version else None, counter)
+    return Estimate(total, priced, unpriced, version.version_no if version else None, counter, counting_now)
 
 
 def _view(session: Session, submission: PortalSubmission) -> DraftView:
@@ -377,14 +383,15 @@ def _apply_choices(
     another); without a published price list the file stays unpriced.
     Office and text files keep the choices (pages unknown) for staff, and
     are priced by the shop."""
-    if item.detected_type in COUNTER_TYPES:
+    if item.detected_type in COUNTER_TYPES and item.page_count is None:
         item.service_id = setup.service_id
         item.pricing_inputs = order_pricing.inputs_to_json(
             setup.inputs(pages=None, colour=colour, sides=sides, laminate=laminate)
         )
         item.copies = copies
         item.customer_pages = None
-        item.estimate_pesewas, item.unpriced_reason = None, COUNTER_PRICED
+        still_counting = item.unpriced_reason == counting.COUNTING
+        item.estimate_pesewas, item.unpriced_reason = None, counting.COUNTING if still_counting else COUNTER_PRICED
         return
     if item.page_count is None:
         raise PortalError("pages_unknown", "The number of pages in this file could not be read.", 422)
@@ -560,11 +567,54 @@ def record_file(
                 )
             except PortalError:
                 item.unpriced_reason = "not_offered"  # the customer picks another choice
+            if counting.countable(detected) and _counted_or_counting(session, submission.id) < counting.COUNT_LIMIT:
+                # P5: the shop PC counts its pages now, so the price is known before sending.
+                item.estimate_pesewas, item.unpriced_reason = None, counting.COUNTING
             session.flush()
             return _view(session, submission)
     except BaseException:
         storage.discard(target)
         raise
+
+
+def _counted_or_counting(session: Session, submission_id: uuid.UUID) -> int:
+    """Office files of this request the shop PC has counted or is counting (P5)."""
+    return sum(
+        1
+        for item in _items(session, submission_id)
+        if item.detected_type in COUNTER_TYPES and (item.page_count is not None or item.unpriced_reason == counting.COUNTING)
+    )
+
+
+def finish_counting(database: Database, item_id: uuid.UUID, pages: int | None) -> None:
+    """P5: the shop PC counted a draft file's pages (or could not). Price it
+    with the customer's choices; if it could not, the shop prices it (P2)."""
+    with database.transaction() as session:
+        item = session.get(PortalSubmissionItem, item_id)
+        if item is None or item.unpriced_reason != counting.COUNTING or item.page_count is not None:
+            return
+        submission = session.get(PortalSubmission, item.submission_id)
+        if submission is None or submission.status != model.DRAFT:
+            return
+        if pages is None:
+            item.estimate_pesewas, item.unpriced_reason = None, COUNTER_PRICED
+            return
+        item.page_count = pages
+        setup = print_options.current(session)
+        chosen = print_options.choices_of(order_pricing.inputs_from_json(item.pricing_inputs)) if item.pricing_inputs else None
+        try:
+            _apply_choices(
+                session,
+                item,
+                setup,
+                _current_version(session),
+                colour=chosen.colour if chosen else next((c.key for c in setup.colours if c.key == "black_white"), setup.colours[0].key),
+                sides=chosen.sides if chosen else engine.SINGLE,
+                copies=item.copies,
+                laminate=chosen.laminate if chosen else False,
+            )
+        except PortalError:
+            item.estimate_pesewas, item.unpriced_reason = None, "not_offered"
 
 
 def _draft_item(session: Session, submission: PortalSubmission, item_id: uuid.UUID) -> PortalSubmissionItem:
@@ -675,7 +725,11 @@ def submit(
             total = 0
             counter = 0
             for item in items:
-                if item.detected_type in COUNTER_TYPES:
+                if item.detected_type in COUNTER_TYPES and item.page_count is None and item.unpriced_reason == counting.COUNTING:
+                    raise PortalError(
+                        "still_counting", "Wait a moment: the shop's computer is still counting the pages of a file.", 409
+                    )
+                if item.detected_type in COUNTER_TYPES and item.page_count is None:
                     if item.pricing_inputs is None:
                         raise PortalError("choices_missing", "Choose how each file is printed before sending.", 409)
                     counter += 1
@@ -905,10 +959,15 @@ def track(database: Database, token: str | None) -> TrackView:
         counter_files = 0
         if status == model.ORDERED and order is not None and order.total_pesewas is None and order.status != order_model.CANCELLED:
             counter_files = submission.unpriced_items or 0
+        price_update = None
         if status == model.ORDERED and order is not None:
             payment = _payment_view(session, order)
             progress = tuple(order_progress.customer_steps(order_progress.progress_of(session, order), order.status))
+            from backend.app.services.documents import editing  # documents import portal models
+
+            price_update = editing.latest_price_update(session, order.id)
         return TrackView(
+            price_update=price_update,
             payment=payment,
             progress=progress,
             reference=submission.reference,

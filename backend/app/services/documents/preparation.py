@@ -263,7 +263,12 @@ class PreparationWorker:
     def _loop(self) -> None:
         while not self._stop.is_set():
             try:
-                done = prepare_next(self._database, self._documents_dir)
+                # P5: a customer waiting for a price comes first.
+                from backend.app.services.portal import counting
+
+                done = counting.count_next(self._database, self._documents_dir) or prepare_next(
+                    self._database, self._documents_dir
+                )
             except Exception:
                 logger.exception("Document preparation failed unexpectedly")
                 done = None  # e.g. the database is busy: wait before trying again

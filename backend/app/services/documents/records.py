@@ -609,8 +609,12 @@ class WorkingCopy:
     made: bool  # False: the copy made earlier (with any edits) is kept
 
 
-def _editable(session: Session, document: Document, permissions: Collection[Permission]) -> Order:
-    """A document staff may prepare by hand now; returns its (open) order."""
+def _editable(
+    session: Session, document: Document, permissions: Collection[Permission], *, allow_prepared: bool = False
+) -> Order:
+    """A document staff may prepare by hand now; returns its (open) order.
+    ``allow_prepared``: P7, editing in Word is also allowed after the file was
+    converted (attaching a PDF by hand is not: a file's PDF is set once)."""
     if document.is_removed:
         raise DocumentRemovedError()
     if document.order_id is None:
@@ -621,7 +625,7 @@ def _editable(session: Session, document: Document, permissions: Collection[Perm
         raise DocumentInputError(
             "not_editable", "Only Word, Excel, PowerPoint and RTF files are prepared this way.", 409
         )
-    if document.prepared_key is not None:
+    if document.prepared_key is not None and not allow_prepared:
         raise DocumentInputError("already_prepared", "This file already has its print-ready PDF.", 409)
     return _open_order(session, document.order_id, permissions)
 
@@ -641,7 +645,7 @@ def open_working_copy(
     with database.read() as session:
         _acting, permissions = order_service._fresh_actor(session, actor, Permission.DOCUMENTS_MANAGE)
         document = _visible_document(session, document_id, permissions)
-        order = _editable(session, document, permissions)
+        order = _editable(session, document, permissions, allow_prepared=True)  # P7: edit after converting too
         line = session.get(OrderLine, document.order_line_id) if document.order_line_id else None
         name = working_copy_name(order, line, document.detected_type)
 

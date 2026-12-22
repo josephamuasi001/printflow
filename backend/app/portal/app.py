@@ -231,6 +231,7 @@ class QuoteOut(BaseModel):
     priced_files: int
     unpriced_files: int  # cannot be ordered as chosen
     counter_files: int  # Office and text files: priced by the shop after checking them
+    counting_files: int  # P5: Office files whose pages the shop PC is counting now (wait to send)
     complete: bool  # every file priced or priced by the shop: the request can be sent
     # Send back with the request: if the price list changed meanwhile, the
     # customer sees the new price before anything is created.
@@ -284,6 +285,11 @@ class StepOut(BaseModel):
     detail: str | None
 
 
+class PriceUpdateOut(BaseModel):
+    before: str
+    after: str
+
+
 class TrackOut(BaseModel):
     reference: str
     status: str
@@ -300,6 +306,8 @@ class TrackOut(BaseModel):
     payment: PaymentOut | None  # portal orders (not cancelled) only
     # The order's five steps (orders only; empty for requests and cancelled orders).
     progress: list[StepOut]
+    # P7: the shop edited a file and updated its price ("GHS 1.50" -> "GHS 2.00").
+    price_update: PriceUpdateOut | None = None
 
 
 def _ghs(pesewas: int | None) -> str | None:
@@ -340,6 +348,7 @@ def _draft_out(view: portal_requests.DraftView) -> dict[str, Any]:
             priced_files=view.estimate.priced_items,
             unpriced_files=view.estimate.unpriced_items,
             counter_files=view.estimate.counter_items,
+            counting_files=view.estimate.counting_items,
             complete=view.estimate.complete,
             price_list_version=view.estimate.version_no,
         ),
@@ -364,6 +373,11 @@ def _track_out(view: portal_requests.TrackView) -> TrackOut:
             StepOut(key=step.key, label=step.label, state=step.state, detail=step.detail)  # type: ignore[arg-type]
             for step in view.progress
         ],
+        price_update=(
+            PriceUpdateOut(before=_ghs(view.price_update[0]) or "", after=_ghs(view.price_update[1]) or "")
+            if view.price_update
+            else None
+        ),
     )
 
 
@@ -487,6 +501,9 @@ def create_portal_app(
                 )
         finally:
             await anyio.to_thread.run_sync(storage.discard, incoming)
+        # P5: an Office file waits for its pages to be counted by the worker.
+        if wake_preparation is not None and view.estimate.counting_items:
+            wake_preparation()
         return DraftOut(**_draft_out(view))
 
     @keyed.put("/request/files/{item_id}", response_model=DraftOut)

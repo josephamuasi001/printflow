@@ -80,7 +80,7 @@ from backend.app.core.errors import ApiError
 from backend.app.db.session import Database
 from backend.app.models import document as doc
 from backend.app.services import print_settings
-from backend.app.services.documents import detect, isolation, records, storage
+from backend.app.services.documents import detect, editing, isolation, records, storage
 
 router = APIRouter(prefix="/documents", tags=["documents"])
 
@@ -599,3 +599,77 @@ def price_from_choices(
     return PricedFromChoicesOut(
         pricing=pricing, line_no=line_no, message=_pricing_message(pricing, line_no, view.document.page_count)
     )
+
+
+# --- P7: edit a customer's Office file in Word, then update the price ------------------------------
+
+
+class PriceCheckOut(BaseModel):
+    needed: bool
+    line_no: int | None = None
+    pages_before: int | None = None
+    pages_after: int | None = None
+    subtotal_before_pesewas: int | None = None
+    subtotal_after_pesewas: int | None = None
+    locked: bool = False  # the order has a payment: its prices cannot change
+    problem: str | None = None
+
+
+class UpdatePriceRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    version: Annotated[int, Field(ge=1)]
+
+
+class PriceUpdatedOut(BaseModel):
+    order_id: uuid.UUID
+    version: int
+
+
+@router.post("/{document_id}/use-edited-copy", response_model=DocumentOut, status_code=201)
+def use_edited_copy(
+    document_id: uuid.UUID, request: Request, response: Response, auth: AuthContext = require(Permission.DOCUMENTS_MANAGE)
+) -> DocumentOut:
+    """P7 "Done editing": the saved working copy becomes the line's new file
+    (checked like any upload); the old file is removed with a reason and kept."""
+    _no_store(response)
+    with translate_service_errors():
+        view = editing.use_edited_copy(_database(request), auth, _documents_dir(request), document_id)
+    _wake_preparation(request)
+    return _out(view)
+
+
+@router.get("/{document_id}/price-check", response_model=PriceCheckOut)
+def price_check(
+    document_id: uuid.UUID, request: Request, response: Response, auth: AuthContext = require(Permission.PRICING_VIEW)
+) -> PriceCheckOut:
+    """P7: does the file's page count still match its line's price? If not, the new price."""
+    _no_store(response)
+    with translate_service_errors():
+        check = editing.price_check(_database(request), auth, document_id)
+    return PriceCheckOut(
+        needed=check.needed,
+        line_no=check.line_no,
+        pages_before=check.pages_before,
+        pages_after=check.pages_after,
+        subtotal_before_pesewas=check.subtotal_before,
+        subtotal_after_pesewas=check.subtotal_after,
+        locked=check.locked,
+        problem=check.problem,
+    )
+
+
+@router.post("/{document_id}/update-price", response_model=PriceUpdatedOut)
+def update_price(
+    document_id: uuid.UUID,
+    body: UpdatePriceRequest,
+    request: Request,
+    response: Response,
+    auth: AuthContext = require(Permission.ORDERS_MANAGE),
+) -> PriceUpdatedOut:
+    """P7 "Update price": reprice the file's line for its new page count; the
+    customer's tracking page shows the change."""
+    _no_store(response)
+    with translate_service_errors():
+        detail = editing.update_price(_database(request), auth, document_id, version=body.version)
+    return PriceUpdatedOut(order_id=detail.order.id, version=detail.order.version)

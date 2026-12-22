@@ -62,8 +62,8 @@ def test_every_route_has_exactly_one_access_marker(settings: Settings) -> None:
     for methods, path, dependant in routes:
         rules = _rules(dependant)
         assert len(rules) == 1, f"{sorted(methods)} {path} has {len(rules)} access markers"
-    # Existing routes, Phase 9/10, Phase 11 audit/backup routes, G5 customer-notified, U2 dashboard/today, U3 reports/summary Portal P3 working-copy/prepared-pdf, R2 price-from-choices, S1 shop details, S4 getting-started, M3 move-off and C2 order delete.
-    assert len(routes) == 127
+    # Existing routes, Phase 9/10, Phase 11 audit/backup routes, G5 customer-notified, U2 dashboard/today, U3 reports/summary Portal P3 working-copy/prepared-pdf, R2 price-from-choices, S1 shop details, S4 getting-started, M3 move-off, C2 order delete and P7 edit in Word.
+    assert len(routes) == 130
 
 
 def test_marker_check_detects_unmarked_and_double_marked_routes(settings: Settings) -> None:
@@ -240,6 +240,9 @@ def test_route_access_table(settings: Settings) -> None:
         ("POST", "/api/v1/documents/{document_id}/prepared-pdf"): documents_manage,
         # R2: a converted portal file's line priced from the customer's choices
         ("POST", "/api/v1/documents/{document_id}/price-from-choices"): orders_manage,
+        ("POST", "/api/v1/documents/{document_id}/use-edited-copy"): documents_manage,
+        ("GET", "/api/v1/documents/{document_id}/price-check"): pricing_view,
+        ("POST", "/api/v1/documents/{document_id}/update-price"): orders_manage,
         # Phase 8: printing is separate from document management.
         ("GET", "/api/v1/print-jobs"): printing_run,
         ("POST", "/api/v1/print-jobs"): printing_run,

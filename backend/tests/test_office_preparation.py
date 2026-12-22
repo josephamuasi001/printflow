@@ -24,6 +24,7 @@ from backend.tests import document_helpers as h
 from backend.tests.auth_helpers import audit_rows, details_of
 from backend.tests.order_helpers import ORDERS, Person, Staff, staff  # noqa: F401
 from backend.tests.portal_helpers import (  # noqa: F401
+    draft,  # noqa: F401
     choose,
     key,
     portal,
@@ -46,6 +47,16 @@ def office_order(
     the tracking token, the staff view of the order and of the document."""
     token = start(portal, key)["token"]
     body = ok(upload(portal, key, token, "Ama Mensah CV.docx", h.ooxml_bytes()), 201)
+    if body["files"][0]["unpriced_reason"] == "counting_pages":
+        # These tests are about converting AFTER sending (R2): as when the count
+        # before sending (P5) did not work, the file is left for the shop.
+        import uuid
+
+        from backend.app.services.portal import counting as _counting  # noqa: F401
+        from backend.app.services.portal import requests as portal_requests
+
+        portal_requests.finish_counting(client.app.state.database, uuid.UUID(body["files"][0]["id"]), None)
+        body = draft(portal, key, token)
     if copies != 1:
         body = ok(choose(portal, key, token, body["files"][0]["id"], colour="black_white", sides="single", copies=copies))
     ok(send(portal, key, token, body["quote"], None))
@@ -134,10 +145,12 @@ def test_attaching_the_saved_pdf_makes_the_file_ready_and_prices_its_line(
     # The background queue leaves it alone (it would try to convert the Office original).
     assert preparation.prepare_next(database, settings.documents_dir) is None
 
-    # Once only: no second PDF, and no more working copies.
+    # Once only: no second PDF.
     second = attach(client, staff.owner, document, h.pdf_bytes(1))
     assert (second.status_code, second.json()["error"]["code"]) == (409, "already_prepared")
-    assert working_copy(client, staff.owner, document).status_code == 409
+    # P7: editing in Word is allowed after the PDF exists (Done editing then
+    # adds the edited copy as a new file); attaching a second PDF is not.
+    assert working_copy(client, staff.owner, document).status_code == 200
 
     [row] = audit_rows(database, "document.prepared_by_staff")
     assert details_of(row)["page_count"] == 3 and "Mensah" not in (row.details or "")
