@@ -16,6 +16,9 @@
   var saving = {}; // file id -> {timer, inFlight, again, busy, gone}
   var invalid = {}; // file id -> true while a choice on the page cannot be saved
   var sending = false;
+  var screen = "start";
+  var thumbs = {}; // file id -> picture address (blob:), fetched once with the token
+  var payMethod = "cash"; // D3: chosen before sending
 
   var TYPING_DELAY_MS = 600;
   var UNPRICED = {
@@ -35,11 +38,17 @@
   var COUNTING_TEXT = "Counting the pages on the shop's computer…";
   var countingTimer = null;
 
+  var TITLES = { start: "Your details", draft: "Your files", review: "Review and pay", closed: "Send your files" };
+
   function show(section) {
-    ["start", "draft", "closed"].forEach(function (id) {
+    screen = section;
+    ["start", "draft", "review", "closed"].forEach(function (id) {
       P.byId(id).hidden = id !== section;
     });
-    journey(section === "start" ? 0 : section === "draft" ? 1 : -1);
+    P.byId("screen-title").textContent = TITLES[section];
+    P.byId("back").hidden = section !== "review";
+    journey(section === "start" ? 0 : section === "draft" ? 1 : section === "review" ? 2 : -1);
+    window.scrollTo(0, 0);
   }
 
   /* The three steps at the top: details, files, price and send. Only marks
@@ -83,9 +92,44 @@
   }
 
   function facts(file) {
-    var parts = [file.type_label, P.megabytes(file.size_bytes)];
+    var parts = [file.type_label];
     if (file.page_count) parts.push(file.page_count + (file.page_count === 1 ? " page" : " pages"));
-    return "(" + parts.join(", ") + ")";
+    parts.push(P.megabytes(file.size_bytes));
+    return parts.join(" · ");
+  }
+
+  /* D1: the first page as a small picture, fetched with the private token in a
+     header (never in an address) and shown from a blob: address. */
+  function loadThumb(item, file) {
+    if (thumbs[file.id]) {
+      showThumb(item, thumbs[file.id]);
+      return;
+    }
+    if (!file.has_thumbnail) return;
+    thumbs[file.id] = "loading";
+    fetch(base + "/request/files/" + file.id + "/thumbnail", {
+      headers: { "X-Portal-Token": token },
+      cache: "no-store",
+      credentials: "omit",
+    }).then(function (response) {
+      if (!response.ok) throw new Error("no picture");
+      return response.blob();
+    }).then(function (blob) {
+      thumbs[file.id] = URL.createObjectURL(blob);
+      if (nodes[file.id]) showThumb(nodes[file.id], thumbs[file.id]);
+      if (screen === "review") renderReview();
+    }, function () {
+      delete thumbs[file.id];
+    });
+  }
+
+  function showThumb(item, url) {
+    if (url === "loading") return;
+    var img = item.querySelector(".file-thumb-img");
+    if (img.src !== url) img.src = url;
+    img.hidden = false;
+    item.querySelector(".file-thumb-icon").hidden = true;
+    item.querySelector(".file-thumb").className = "file-thumb has-picture";
   }
 
   /* Put the server's choices for this file into its controls. */
@@ -109,7 +153,7 @@
       line.textContent = "Updating the price…";
       line.className = "file-price pending";
     } else if (file.price) {
-      line.textContent = "Price: " + file.price;
+      line.textContent = file.price;
       line.className = "file-price";
     } else if (file.unpriced_reason === COUNTING) {
       line.textContent = COUNTING_TEXT;
@@ -266,7 +310,7 @@
       });
     });
     item.querySelector(".remove").addEventListener("click", function (event) {
-      removeFile(file.id, event.target);
+      removeFile(file.id, event.currentTarget);
     });
     return item;
   }
@@ -277,7 +321,7 @@
      controls to the server's choices (not while the customer is editing). */
   function render(updated, resync) {
     draft = updated;
-    show("draft");
+    if (screen !== "draft" && screen !== "review") show("draft");
     P.byId("reference").textContent = draft.reference;
     P.byId("expires").textContent = "send by " + P.time(draft.expires_at);
     var list = P.byId("files");
@@ -291,10 +335,14 @@
         delete invalid[file.id];
         sync(nodes[file.id], file);
       }
+      nodes[file.id].querySelector(".file-facts").textContent = facts(file);
+      loadThumb(nodes[file.id], file);
     });
     Object.keys(nodes).forEach(function (id) {
       if (!seen[id]) {
         nodes[id].remove();
+        if (thumbs[id] && thumbs[id] !== "loading") URL.revokeObjectURL(thumbs[id]);
+        delete thumbs[id];
         delete nodes[id];
         delete saving[id];
         delete invalid[id];
@@ -326,6 +374,11 @@
     if (quote.counter_files) bar = quote.priced_files ? quote.total + " +" : "By the shop";
     if (quote.counting_files) bar = "…";
     P.byId("bar-total").textContent = !draft.files.length ? "—" : busy ? "…" : bar;
+    P.byId("review-total").textContent = P.byId("bar-total").textContent;
+    P.byId("empty-files").hidden = draft.files.length > 0;
+    var count = P.byId("file-count");
+    count.hidden = !draft.files.length;
+    count.textContent = draft.files.length ? "(" + draft.files.length + ")" : "";
 
     var hint = "";
     if (!draft.files.length) hint = "Add at least one file.";
@@ -334,8 +387,10 @@
     else if (quote.counting_files) hint = "Wait a moment: the pages are being counted.";
     else if (!quote.complete) hint = "Remove the files that cannot be priced, or ask at the counter.";
     P.byId("send-hint").textContent = hint;
+    P.byId("continue").disabled = Boolean(hint);
+    P.byId("review-hint").textContent = hint;
     P.byId("send").disabled = sending || Boolean(hint);
-    journey(hint ? 1 : 2);
+    if (screen === "review") renderReview();
     watchCounting(quote.counting_files > 0);
   }
 
@@ -349,6 +404,53 @@
         render(current, true);
       }, function () {});
     }, 2000);
+  }
+
+  // --- D3: review and pay ----------------------------------------------------------------------
+
+  function renderReview() {
+    if (!draft) return;
+    var pictures = P.byId("summary-thumbs");
+    pictures.textContent = "";
+    draft.files.slice(0, 3).forEach(function (file) {
+      var url = thumbs[file.id];
+      var box = document.createElement("span");
+      box.className = "summary-thumb";
+      if (url && url !== "loading") {
+        var img = document.createElement("img");
+        img.src = url;
+        img.alt = "";
+        box.appendChild(img);
+      }
+      pictures.appendChild(box);
+    });
+    var copies = draft.files.reduce(function (sum, file) { return sum + file.copies; }, 0);
+    P.byId("summary-files").textContent =
+      draft.files.length + (draft.files.length === 1 ? " file" : " files") + " · " + copies + (copies === 1 ? " copy" : " copies");
+    var shop = P.shop || {};
+    P.byId("collect-where").textContent = [shop.location, shop.phone].filter(Boolean).join(" · ") || "At the shop's counter";
+
+    // Only a full price can be paid now; files priced by the shop are paid later.
+    var later = draft.quote.counter_files > 0;
+    P.byId("pay-later").hidden = !later;
+    P.byId("choose-cash").hidden = later;
+    var momoOffered = Boolean(options && options.momo_number) && !later;
+    P.byId("choose-momo").hidden = !momoOffered;
+    if (!momoOffered && payMethod === "mobile_money") payMethod = "cash";
+    P.byId("choose-cash").setAttribute("aria-checked", String(payMethod === "cash"));
+    P.byId("choose-momo").setAttribute("aria-checked", String(payMethod === "mobile_money"));
+    var momo = momoOffered && payMethod === "mobile_money";
+    P.byId("momo-preview").hidden = !momo;
+    if (momo) {
+      P.byId("momo-preview-number").textContent = options.momo_number;
+      P.byId("momo-preview-name").textContent = options.momo_name || "";
+      P.byId("momo-preview-reference").textContent = draft.reference;
+    }
+  }
+
+  function choosePay(method) {
+    payMethod = method;
+    renderReview();
   }
 
   function hidePriceChanged() {
@@ -367,6 +469,7 @@
       ? "The shop updated its prices. Your total is still " + updated.quote.total + "."
       : "It was " + before + ", it is now " + updated.quote.total + ".";
     P.byId("price-changed-text").textContent = text;
+    if (screen !== "review") show("review");
     P.byId("price-changed").hidden = false;
     P.byId("price-changed").scrollIntoView({ block: "nearest" });
   }
@@ -443,9 +546,8 @@
 
   function setUp() {
     P.byId("limits").textContent =
-      "PDF, photos (JPG, PNG), Word, Excel, PowerPoint, RTF or text files, printed on " + (options.paper || "A4") +
-      " paper. Word, Excel, PowerPoint, RTF and text files are priced by the shop after checking them. Up to " +
-      options.max_files + " files, " + options.max_file_mb + " MB each, " + options.max_request_mb + " MB in total.";
+      "Printed on " + (options.paper || "A4") + " paper. Up to " + options.max_files + " files, " +
+      options.max_file_mb + " MB each, " + options.max_request_mb + " MB in total.";
     P.byId("file-input").accept = options.accepted_extensions.join(",");
   }
 
@@ -479,6 +581,21 @@
     });
   });
 
+  P.byId("continue").addEventListener("click", function () {
+    if (P.byId("continue").disabled) return;
+    show("review");
+    renderReview();
+  });
+  P.byId("back").addEventListener("click", function () {
+    show("draft");
+  });
+  P.byId("choose-cash").addEventListener("click", function () {
+    choosePay("cash");
+  });
+  P.byId("choose-momo").addEventListener("click", function () {
+    choosePay("mobile_money");
+  });
+
   P.byId("send").addEventListener("click", function () {
     if (!draft || anySaving()) return;
     var message = P.byId("send-message").value.trim();
@@ -491,9 +608,16 @@
     hidePriceChanged();
     P.showMessage("");
     refresh();
+    var payable = draft.quote.counter_files === 0;
     P.api(base + "/request/submit", { method: "POST", body: body, token: token }).then(
       function () {
-        location.replace("/t/?sent#" + token);
+        // D3: tell the shop how the customer will pay (they can change it later).
+        var told = payable
+          ? P.api("/api/track/payment", { method: "POST", body: { method: payMethod }, token: token }).catch(function () {})
+          : Promise.resolve();
+        return told.then(function () {
+          location.replace("/t/?sent#" + token);
+        });
       },
       function (error) {
         sending = false;

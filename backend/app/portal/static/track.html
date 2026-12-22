@@ -3,34 +3,49 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#dc2626">
+  <meta name="theme-color" content="#ffffff">
   <meta name="referrer" content="no-referrer">
   <title>Your order</title>
   <link rel="stylesheet" href="/static/portal.css">
   <script src="/static/common.js" defer></script>
   <script src="/static/track.js" defer></script>
 </head>
-<body>
-  <header class="hero hero-small">
-    <div class="hero-text">
-      <h1 class="wordmark shop-name">PrintFlow</h1>
-      <p>Your print order</p>
+<body class="app">
+  <header class="appbar">
+    <div class="appbar-text">
+      <h1 class="appbar-title">Your order</h1>
+      <p class="appbar-shop"><span class="shop-name wordmark">PrintFlow</span></p>
     </div>
   </header>
 
   <main>
     <p id="message" class="message" role="alert" hidden></p>
     <section id="request" hidden>
-      <!-- Shown once, straight after sending (the "?sent" address). -->
-      <div id="sent-note" class="popup" hidden>
-        <div class="popup-card" role="dialog" aria-modal="true" aria-labelledby="sent-title" aria-describedby="sent-text">
-          <span class="popup-tick" aria-hidden="true">
-            <svg viewBox="0 0 24 24" width="34" height="34" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 5 5 9-10"/></svg>
-          </span>
-          <p id="sent-title" class="popup-title">Success!</p>
-          <p id="sent-text" class="popup-text">Thank you, your order was sent to the shop. This page shows its progress.</p>
-          <button id="sent-close" type="button" class="wide">View my order</button>
+      <!-- D3: shown once, straight after sending (the "?sent" address). -->
+      <div id="sent-note" class="success-screen" role="dialog" aria-modal="true" aria-labelledby="sent-title" hidden>
+        <div class="confetti" aria-hidden="true">
+          <span></span><span></span><span></span><span></span><span></span><span></span>
+          <span></span><span></span><span></span><span></span><span></span><span></span>
+          <span></span><span></span><span></span><span></span><span></span><span></span>
         </div>
+        <div class="success-glow" aria-hidden="true">
+          <span class="success-dot">
+            <svg viewBox="0 0 24 24" width="30" height="30" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 5 5 9-10"/></svg>
+          </span>
+        </div>
+        <p id="sent-title" class="success-title">Order sent</p>
+        <p id="sent-text" class="success-text">Thank you! The shop has your files.</p>
+        <dl class="success-facts">
+          <dt>Order number</dt><dd id="sent-order"></dd>
+          <dt>Files</dt><dd id="sent-files"></dd>
+          <dt>Total</dt><dd id="sent-total"></dd>
+          <dt>You pay</dt><dd id="sent-pay"></dd>
+          <dt>Status</dt><dd class="success-status">✓ Received</dd>
+        </dl>
+        <button id="sent-close" type="button" class="accent round-go wide-go">
+          Track my order
+          <span class="go-arrow" aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="M13 6l6 6-6 6"/></svg></span>
+        </button>
       </div>
 
       <!-- P7: the shop edited a file and updated its price. -->
@@ -46,9 +61,15 @@
 
           <div id="pay-choose" hidden>
             <h2>How will you pay?</h2>
-            <div class="pay-buttons">
-              <button id="pay-momo" type="button" class="pay-option">Mobile Money (MoMo)</button>
-              <button id="pay-cash" type="button" class="pay-option dark">Cash at the counter</button>
+            <div class="pay-choices">
+              <button id="pay-cash" type="button" class="pay-choice">
+                <span class="pay-choice-title">Cash</span>
+                <span class="pay-choice-text">At the counter</span>
+              </button>
+              <button id="pay-momo" type="button" class="pay-choice">
+                <span class="pay-choice-title">Mobile Money</span>
+                <span class="pay-choice-text">From your phone</span>
+              </button>
             </div>
           </div>
 
@@ -75,7 +96,7 @@
 
       <div class="card">
         <div class="card-head">
-          <h2>Your order</h2>
+          <h2>Progress</h2>
           <span class="chip">Request <strong id="reference"></strong></span>
         </div>
         <p class="status" id="status"></p>

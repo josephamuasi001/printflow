@@ -4,41 +4,35 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="referrer" content="no-referrer">
-  <meta name="theme-color" content="#dc2626">
+  <meta name="theme-color" content="#ffffff">
   <title>Send your files</title>
   <link rel="stylesheet" href="/static/portal.css">
   <script src="/static/common.js" defer></script>
   <script src="/static/portal.js" defer></script>
 </head>
-<body class="with-bar">
-  <header class="hero">
-    <div class="hero-text">
-      <h1 class="wordmark shop-name">PrintFlow</h1>
-      <p>Send your files for printing</p>
+<body class="with-bar app">
+  <!-- D2: an app-style top bar: back, the screen's title, the shop's name. -->
+  <header class="appbar">
+    <button id="back" type="button" class="appbar-back" aria-label="Back to your files" hidden>
+      <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>
+    </button>
+    <div class="appbar-text">
+      <h1 id="screen-title" class="appbar-title">Send your files</h1>
+      <p class="appbar-shop"><span class="shop-name wordmark">PrintFlow</span></p>
     </div>
-    <svg class="hero-art" viewBox="0 0 120 100" width="120" height="100" aria-hidden="true">
-      <rect x="30" y="8" width="56" height="70" rx="6" fill="#fff" opacity="0.35" transform="rotate(-10 58 43)"/>
-      <rect x="34" y="12" width="56" height="70" rx="6" fill="#fff" opacity="0.6" transform="rotate(6 62 47)"/>
-      <rect x="32" y="10" width="56" height="70" rx="6" fill="#fff"/>
-      <rect x="40" y="22" width="34" height="5" rx="2.5" fill="#fca5a5"/>
-      <rect x="40" y="33" width="40" height="4" rx="2" fill="#e5e7eb"/>
-      <rect x="40" y="42" width="36" height="4" rx="2" fill="#e5e7eb"/>
-      <rect x="40" y="51" width="40" height="4" rx="2" fill="#e5e7eb"/>
-      <rect x="40" y="60" width="24" height="4" rx="2" fill="#e5e7eb"/>
-      <circle cx="88" cy="74" r="16" fill="#1f1f24"/>
-      <path d="M81 74l5 5 9-10" fill="none" stroke="#fff" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>
-    </svg>
+    <span id="file-count" class="appbar-count" hidden></span>
   </header>
 
   <main>
     <ol id="journey" class="journey" aria-label="Your progress">
-      <li class="journey-step"><span class="journey-dot">1</span><span class="journey-label">Your details</span></li>
+      <li class="journey-step"><span class="journey-dot">1</span><span class="journey-label">Details</span></li>
       <li class="journey-step"><span class="journey-dot">2</span><span class="journey-label">Files</span></li>
-      <li class="journey-step"><span class="journey-dot">3</span><span class="journey-label">Price &amp; send</span></li>
+      <li class="journey-step"><span class="journey-dot">3</span><span class="journey-label">Review &amp; pay</span></li>
     </ol>
 
     <p id="message" class="message" role="alert" hidden></p>
 
+    <!-- Step 1: who is ordering. -->
     <section id="start" class="card" hidden>
       <h2>Your details</h2>
       <p class="hint">Staff use these to find your order at the counter.</p>
@@ -47,48 +41,98 @@
         <input id="full-name" name="full_name" autocomplete="name" maxlength="100" required placeholder="e.g. Ama Owusu">
         <label for="phone">Phone number</label>
         <input id="phone" name="phone" type="tel" autocomplete="tel" maxlength="30" required placeholder="e.g. 024 123 4567">
-        <button type="submit" class="dark wide">Continue</button>
+        <button type="submit" class="accent wide">Continue</button>
       </form>
     </section>
 
+    <!-- Step 2: the files ("cart"). -->
     <section id="draft" hidden>
-      <div class="card">
-        <div class="card-head">
-          <h2>Your files</h2>
-          <span class="chip">Request <strong id="reference"></strong></span>
-        </div>
-        <p class="hint"><span id="expires"></span>. <span id="limits"></span></p>
-        <label class="file-pick" for="file-input">
-          <span class="file-pick-icon" aria-hidden="true">
-            <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14"/><path d="M5 12h14"/></svg>
-          </span>
-          <span class="file-pick-body">
-            <span class="file-pick-title">Add files</span>
-            <span class="file-pick-text">Tap to choose from your phone</span>
-          </span>
-        </label>
-        <input id="file-input" type="file" multiple hidden>
-        <p id="progress" class="progress" hidden></p>
-        <ol id="files" class="files"></ol>
+      <div class="request-row">
+        <span class="chip">Request <strong id="reference"></strong></span>
+        <span class="hint-small"><span id="expires"></span></span>
       </div>
-
-      <div class="card">
-        <h2>Order summary</h2>
-        <div id="price-changed" class="price-changed" role="alert" hidden>
-          <p><strong>The price has changed.</strong> <span id="price-changed-text"></span></p>
-          <p>Please check your files above, then press Send again to confirm.</p>
-        </div>
-        <p id="total" class="total"></p>
-        <p class="hint">You pay at the counter when you collect your printing.</p>
-        <label for="send-message">Message for the shop (optional)</label>
-        <textarea id="send-message" maxlength="500" rows="3" placeholder="Anything the shop should know"></textarea>
-      </div>
+      <label class="file-pick" for="file-input">
+        <span class="file-pick-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14"/><path d="M5 12h14"/></svg>
+        </span>
+        <span class="file-pick-body">
+          <span class="file-pick-title">Add files</span>
+          <span class="file-pick-text">PDF, photos, Word, Excel or PowerPoint</span>
+        </span>
+      </label>
+      <input id="file-input" type="file" multiple hidden>
+      <p id="progress" class="progress" hidden></p>
+      <ol id="files" class="files"></ol>
+      <p id="empty-files" class="empty-files">Your files will appear here, with a picture of the first page.</p>
+      <p id="limits" class="hint-small limits"></p>
 
       <div class="action-bar">
         <p id="send-hint" class="bar-hint"></p>
         <div class="bar-row">
           <p class="price-tile"><span class="price-tile-label">Total</span><strong id="bar-total">—</strong></p>
-          <button id="send" type="button" class="dark" disabled>Send my order</button>
+          <button id="continue" type="button" class="accent round-go" disabled>
+            Continue
+            <span class="go-arrow" aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="M13 6l6 6-6 6"/></svg></span>
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Step 3: review and pay. -->
+    <section id="review" hidden>
+      <div class="card summary-card">
+        <div class="summary-thumbs" id="summary-thumbs" aria-hidden="true"></div>
+        <div class="summary-text">
+          <p id="summary-files" class="summary-files"></p>
+          <p id="total" class="summary-total"></p>
+        </div>
+      </div>
+
+      <div id="price-changed" class="price-changed" role="alert" hidden>
+        <p><strong>The price has changed.</strong> <span id="price-changed-text"></span></p>
+        <p>Please check, then press Send again to confirm.</p>
+      </div>
+
+      <h2 class="section-title">Collect at</h2>
+      <div class="card collect-card">
+        <span class="collect-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10l9-6 9 6v10a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg></span>
+        <div>
+          <p class="collect-name shop-name">PrintFlow</p>
+          <p id="collect-where" class="hint-small"></p>
+        </div>
+      </div>
+
+      <h2 class="section-title">How will you pay?</h2>
+      <div class="pay-choices" role="radiogroup" aria-label="How will you pay?">
+        <button id="choose-cash" type="button" class="pay-choice" role="radio" aria-checked="true">
+          <span class="pay-choice-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="6" width="20" height="12" rx="2"/><circle cx="12" cy="12" r="2.5"/></svg></span>
+          <span class="pay-choice-title">Cash</span>
+          <span class="pay-choice-text">Pay at the counter when you collect</span>
+        </button>
+        <button id="choose-momo" type="button" class="pay-choice" role="radio" aria-checked="false" hidden>
+          <span class="pay-choice-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="2" width="12" height="20" rx="2"/><path d="M11 18h2"/></svg></span>
+          <span class="pay-choice-title">Mobile Money</span>
+          <span class="pay-choice-text">Send it from your phone</span>
+        </button>
+      </div>
+      <dl id="momo-preview" class="momo card" hidden>
+        <dt>MoMo number</dt><dd id="momo-preview-number"></dd>
+        <dt>Name</dt><dd id="momo-preview-name"></dd>
+        <dt>Reference</dt><dd id="momo-preview-reference"></dd>
+      </dl>
+      <p id="pay-later" class="hint-small" hidden>The shop prices some of your files after checking them; you choose how to pay on your order page once the price is known.</p>
+
+      <label for="send-message" class="section-title">Message for the shop (optional)</label>
+      <textarea id="send-message" maxlength="500" rows="3" placeholder="Anything the shop should know"></textarea>
+
+      <div class="action-bar">
+        <p id="review-hint" class="bar-hint"></p>
+        <div class="bar-row">
+          <p class="price-tile"><span class="price-tile-label">Total</span><strong id="review-total">—</strong></p>
+          <button id="send" type="button" class="accent round-go" disabled>
+            Send my order
+            <span class="go-arrow" aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="M13 6l6 6-6 6"/></svg></span>
+          </button>
         </div>
       </div>
     </section>
@@ -104,18 +148,26 @@
     <span class="foot-contact" id="shop-contact" hidden></span>
   </footer>
 
+  <!-- One file, like an item in a shopping cart. -->
   <template id="file-template">
     <li class="file">
-      <div class="file-head">
-        <span class="file-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6"/><path d="M8 13h8M8 17h5"/></svg></span>
-        <span class="file-title"><strong class="file-name"></strong><span class="file-facts"></span></span>
+      <div class="file-main">
+        <span class="file-thumb">
+          <img class="file-thumb-img" alt="" hidden>
+          <span class="file-thumb-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6"/><path d="M8 13h8M8 17h5"/></svg></span>
+        </span>
+        <span class="file-body">
+          <strong class="file-name"></strong>
+          <span class="file-facts"></span>
+          <span class="file-price"></span>
+        </span>
+        <button type="button" class="remove icon-button" aria-label="Remove this file">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+        </button>
       </div>
-      <div class="choice-row">
-        <label>Colour<select class="colour"></select></label>
-        <label class="sides-field">Sides<select class="sides"></select></label>
-      </div>
-      <div class="copies-row">
-        <span class="copies-label" aria-hidden="true">Copies</span>
+      <div class="file-options">
+        <label class="pill-select"><span class="visually-hidden">Colour</span><select class="colour"></select></label>
+        <label class="pill-select sides-field"><span class="visually-hidden">Sides</span><select class="sides"></select></label>
         <div class="stepper">
           <button type="button" class="step-down" aria-label="One copy fewer">−</button>
           <input class="copies" type="number" min="1" inputmode="numeric" aria-label="Copies">
@@ -123,11 +175,10 @@
         </div>
       </div>
       <label class="laminate-field check" hidden><input class="laminate" type="checkbox"> <span class="laminate-label"></span></label>
-      <label>Note about this file (optional)<input class="note" maxlength="500"></label>
-      <div class="file-foot">
-        <p class="file-price"></p>
-        <div class="file-actions"><button type="button" class="remove ghost">Remove</button></div>
-      </div>
+      <details class="file-note">
+        <summary>Add a note about this file</summary>
+        <input class="note" maxlength="500" aria-label="Note about this file">
+      </details>
     </li>
   </template>
 </body>

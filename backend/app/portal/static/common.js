@@ -95,6 +95,7 @@ var Portal = (function () {
   }
 
   function megabytes(bytes) {
+    if (bytes < 1024 * 1024) return Math.max(1, Math.round(bytes / 1024)) + " KB";
     return (bytes / (1024 * 1024)).toFixed(1) + " MB";
   }
 
@@ -102,7 +103,17 @@ var Portal = (function () {
      page works the same if this fails; it then just says PrintFlow. */
   function showShop() {
     api("/api/shop").then(function (shop) {
-      if (!shop || !shop.name) return;
+      if (!shop) return;
+      result.shop = shop;
+      // D2: the shop's own colour (checked by the server: "#RRGGBB", dark
+      // enough for white writing). Set through the CSS object model, which
+      // the page's security policy allows (no inline style in the markup).
+      if (/^#[0-9A-Fa-f]{6}$/.test(shop.colour || "")) {
+        document.documentElement.style.setProperty("--brand", shop.colour);
+        var meta = document.querySelector('meta[name="theme-color"]');
+        if (meta) meta.setAttribute("content", shop.colour);
+      }
+      if (!shop.name) return;
       Array.prototype.forEach.call(document.querySelectorAll(".shop-name"), function (node) {
         node.textContent = shop.name;
       });
@@ -116,9 +127,7 @@ var Portal = (function () {
     }, function () {});
   }
 
-  showShop();
-
-  return {
+  var result = {
     byId: byId,
     element: element,
     showMessage: showMessage,
@@ -126,5 +135,8 @@ var Portal = (function () {
     upload: upload,
     time: time,
     megabytes: megabytes,
+    shop: null, // D3: the shop's name, phone, location and colour once loaded
   };
+  showShop();
+  return result;
 })();

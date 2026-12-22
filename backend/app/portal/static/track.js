@@ -123,7 +123,18 @@
     shop.textContent = track.message ? "Message from the shop: " + track.message : "";
     var note = P.byId("sent-note");
     note.hidden = !(justSent && ordered) || noteShown;
-    if (!note.hidden) P.byId("sent-close").focus();
+    if (!note.hidden) {
+      // D3: the order's details on the "Order sent" screen.
+      set("sent-order", track.order_number || "");
+      set("sent-files", String(track.files));
+      set("sent-total", track.counter_files ? (track.total_pesewas ? track.total + " so far" : "Priced by the shop") : track.total || "");
+      var payment = track.payment;
+      set(
+        "sent-pay",
+        payment && payment.choice === "mobile_money" ? "Mobile Money" : payment && payment.choice === "cash" ? "Cash at the counter" : "Choose on this page"
+      );
+      P.byId("sent-close").focus();
+    }
     var update = P.byId("price-update");
     update.hidden = !track.price_update;
     update.textContent = track.price_update
@@ -183,10 +194,10 @@
     if (event.key === "Escape" && !P.byId("sent-note").hidden) closeNote();
   });
   P.byId("pay-momo").addEventListener("click", function (event) {
-    choose("mobile_money", event.target);
+    choose("mobile_money", event.currentTarget);
   });
   P.byId("pay-cash").addEventListener("click", function (event) {
-    choose("cash", event.target);
+    choose("cash", event.currentTarget);
   });
   P.byId("pay-change").addEventListener("click", function () {
     changing = true;
