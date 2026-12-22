@@ -65,7 +65,7 @@ from backend.app.models.order_line import DESCRIPTION_MAX_LENGTH, OrderLine
 from backend.app.models.portal import PortalSubmission, PortalSubmissionItem
 from backend.app.models.price_list import PriceListVersion
 from backend.app.models.service import Service
-from backend.app.services import audit, order_pricing, order_progress
+from backend.app.services import audit, order_pricing, order_progress, page_sets
 from backend.app.services import orders as order_service
 from backend.app.services.auth import validate_full_name
 from backend.app.services.customers import normalise_phone
@@ -100,6 +100,8 @@ TYPE_REFUSED = (
 )
 # Why an Office or text file has no price yet (shown to the customer).
 COUNTER_PRICED = "priced_by_shop"
+# K2: the colour pages do not fit the file once its pages were counted.
+COLOUR_PAGES_UNFIT = "colour_pages_unfit"
 
 # Reference codes: no 0/O, 1/I/L, 2/Z, 5/S, 6/G, 8/B (easy to read aloud).
 REFERENCE_ALPHABET = "ACDEFHJKMNPQRTUVWXY3479"
@@ -126,6 +128,7 @@ class Choices:
     copies: int = 1
     laminate: bool = False
     note: str | None = None
+    colour_pages: str | None = None  # K2: e.g. "1, 3, 7-9" (with colour = "colour")
 
 
 @dataclass(frozen=True)
@@ -377,6 +380,7 @@ def _apply_choices(
     sides: str,
     copies: int,
     laminate: bool,
+    colour_pages: str | None = None,
 ) -> None:
     """Store the choices as the engine's input and price them now. A
     combination the price list does not offer is refused (the customer picks
@@ -386,7 +390,7 @@ def _apply_choices(
     if item.detected_type in COUNTER_TYPES and item.page_count is None:
         item.service_id = setup.service_id
         item.pricing_inputs = order_pricing.inputs_to_json(
-            setup.inputs(pages=None, colour=colour, sides=sides, laminate=laminate)
+            setup.inputs(pages=None, colour=colour, sides=sides, laminate=laminate, colour_pages=colour_pages)
         )
         item.copies = copies
         item.customer_pages = None
@@ -395,7 +399,9 @@ def _apply_choices(
         return
     if item.page_count is None:
         raise PortalError("pages_unknown", "The number of pages in this file could not be read.", 422)
-    inputs = setup.inputs(pages=item.page_count, colour=colour, sides=sides, laminate=laminate)
+    inputs = setup.inputs(
+        pages=item.page_count, colour=colour, sides=sides, laminate=laminate, colour_pages=colour_pages
+    )
     if version is not None:
         try:
             order_pricing.price_line(session, inputs, copies, version=version, correction=False)
@@ -617,9 +623,13 @@ def finish_counting(database: Database, item_id: uuid.UUID, pages: int | None) -
                 sides=chosen.sides if chosen else engine.SINGLE,
                 copies=item.copies,
                 laminate=chosen.laminate if chosen else False,
+                colour_pages=chosen.colour_pages if chosen else None,
             )
-        except PortalError:
-            item.estimate_pesewas, item.unpriced_reason = None, "not_offered"
+        except PortalError as error:
+            # K2: colour pages that do not fit the counted file are the
+            # customer's to fix (never changed for them).
+            reason = COLOUR_PAGES_UNFIT if error.code.startswith("colour_pages") else "not_offered"
+            item.estimate_pesewas, item.unpriced_reason = None, reason
 
 
 def _draft_item(session: Session, submission: PortalSubmission, item_id: uuid.UUID) -> PortalSubmissionItem:
@@ -661,6 +671,7 @@ def set_choices(database: Database, token: str | None, item_id: uuid.UUID, choic
             sides=choices.sides,
             copies=choices.copies,
             laminate=choices.laminate,
+            colour_pages=choices.colour_pages,
         )
         item.note = note
         session.flush()
@@ -685,6 +696,8 @@ def _counter_line(item: PortalSubmissionItem, setup: print_options.PrintSetup) -
         colour_mode = chosen.colour
     else:
         colour_mode = order_line_model.BLACK_WHITE if "black" in label.lower() else order_line_model.COLOUR
+    if chosen.colour_pages:
+        label = f"Some pages in colour (pages {page_sets.label(page_sets.parse(chosen.colour_pages))}, the rest black and white)"
     parts = [label, print_options.SIDE_LABELS.get(chosen.sides, chosen.sides).lower()]
     if chosen.laminate:
         parts.append(setup.lamination_label.lower() if setup.lamination_label else "lamination")
@@ -754,6 +767,7 @@ def submit(
                         sides=chosen.sides,
                         copies=item.copies,
                         laminate=chosen.laminate,
+                        colour_pages=chosen.colour_pages,
                     )
                 except PortalError:
                     item.estimate_pesewas, item.unpriced_reason = None, "not_offered"

@@ -24,7 +24,13 @@
   var UNPRICED = {
     not_offered: "This choice is not available right now. Choose another, or remove the file and ask at the counter.",
     pages_unknown: "The pages of this file could not be counted. Remove it and ask at the counter.",
+    colour_pages_unfit: "Check the colour pages: they do not fit this file's pages.",
   };
+  // K2: "Some pages in colour" is a choice of the colour list on this page
+  // only; it is sent as colour "colour" plus the typed page list.
+  var SOME = "some_pages";
+  var SOME_LABEL = "Some pages in colour";
+  var PAGES_EXAMPLE = "for example 1, 3, 7-9";
   var DEFAULT_UNPRICED = "Prices are not available right now. Please ask at the counter.";
   var TYPE_REFUSED =
     "This kind of file cannot be sent here. Send PDF, photos (JPG, PNG), Word, Excel, PowerPoint, RTF or text files, or ask at the counter.";
@@ -132,11 +138,33 @@
     item.querySelector(".file-thumb").className = "file-thumb has-picture";
   }
 
+  /* K2: offer "Some pages in colour" only for files that may have more
+     than one page (Office files are still uncounted). */
+  function fillColours(item, file) {
+    var select = item.querySelector(".colour");
+    var entries = options.colours.slice();
+    if (options.mixed_colour && file.page_count !== 1) entries.push({ key: SOME, label: SOME_LABEL });
+    var current = select.value;
+    if (select.options.length === entries.length) return;
+    fillSelect(select, entries);
+    if (current) select.value = current;
+  }
+
+  function showColourPages(item) {
+    var mixed = item.querySelector(".colour").value === SOME;
+    item.querySelector(".colour-pages-field").hidden = !mixed;
+    // The longer label gets a row of its own on narrow phones.
+    item.classList.toggle("file--mixed", mixed);
+  }
+
   /* Put the server's choices for this file into its controls. */
   function sync(item, file) {
+    fillColours(item, file);
     var colour = item.querySelector(".colour");
-    colour.value = file.colour || options.colours[0].key;
+    colour.value = file.colour_pages ? SOME : file.colour || options.colours[0].key;
     if (colour.selectedIndex < 0) colour.selectedIndex = 0;
+    item.querySelector(".colour-pages").value = file.colour_pages || "";
+    showColourPages(item);
     item.querySelector(".sides").value = file.sides || "single";
     item.querySelector(".copies").value = String(file.copies);
     item.querySelector(".laminate").checked = Boolean(file.laminate);
@@ -174,12 +202,21 @@
       throw new Error("Enter a number of copies from 1 to " + options.max_copies + ".");
     }
     var note = item.querySelector(".note").value.trim();
+    var colour = item.querySelector(".colour").value;
+    var colourPages = null;
+    if (colour === SOME) {
+      // The shop checks the pages against the file; this only catches an empty box.
+      colourPages = item.querySelector(".colour-pages").value.trim();
+      if (!colourPages) throw new Error("Type the pages to print in colour, " + PAGES_EXAMPLE + ".");
+      colour = "colour";
+    }
     return {
-      colour: item.querySelector(".colour").value,
+      colour: colour,
       sides: item.querySelector(".sides").value,
       copies: copies,
       laminate: Boolean(options.lamination) && item.querySelector(".laminate").checked,
       note: note || null,
+      colour_pages: colourPages,
     };
   }
 
@@ -242,6 +279,16 @@
       },
       function (error) {
         if (!settle(id, state)) return;
+        if (error.status === 422 && /pages/.test(error.code || "")) {
+          // K2: a page list the shop cannot use. Keep what was typed and say
+          // why next to the file, until it is fixed.
+          invalid[id] = true;
+          var line = item.querySelector(".file-price");
+          line.textContent = error.message;
+          line.className = "file-price unpriced";
+          refresh();
+          return;
+        }
         var file = fileById(id);
         if (file) sync(item, file); // back to what the shop has
         handle(error);
@@ -277,7 +324,6 @@
     var item = P.byId("file-template").content.firstElementChild.cloneNode(true);
     item.querySelector(".file-name").textContent = file.name;
     item.querySelector(".file-facts").textContent = facts(file);
-    fillSelect(item.querySelector(".colour"), options.colours);
     fillSelect(item.querySelector(".sides"), options.sides);
     item.querySelector(".copies").max = String(options.max_copies);
     if (options.lamination) {
@@ -287,12 +333,21 @@
     }
     sync(item, file);
 
-    [".colour", ".sides", ".laminate"].forEach(function (selector) {
+    item.querySelector(".colour").addEventListener("change", function () {
+      showColourPages(item);
+      var pages = item.querySelector(".colour-pages");
+      if (item.querySelector(".colour").value === SOME && !pages.value.trim()) {
+        pages.focus(); // saved once the pages are typed
+        return;
+      }
+      schedule(file.id, 0);
+    });
+    [".sides", ".laminate"].forEach(function (selector) {
       item.querySelector(selector).addEventListener("change", function () {
         schedule(file.id, 0);
       });
     });
-    [".copies", ".note"].forEach(function (selector) {
+    [".copies", ".note", ".colour-pages"].forEach(function (selector) {
       item.querySelector(selector).addEventListener("input", function () {
         schedule(file.id, TYPING_DELAY_MS);
       });
@@ -383,7 +438,7 @@
     var hint = "";
     if (!draft.files.length) hint = "Add at least one file.";
     else if (busy) hint = "Updating the price…";
-    else if (hasInvalid) hint = "Check the copies of each file.";
+    else if (hasInvalid) hint = "Check the copies and colour pages of each file.";
     else if (quote.counting_files) hint = "Wait a moment: the pages are being counted.";
     else if (!quote.complete) hint = "Remove the files that cannot be priced, or ask at the counter.";
     P.byId("send-hint").textContent = hint;

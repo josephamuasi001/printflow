@@ -70,7 +70,7 @@ from backend.app.core.errors import ApiError, error_response, register_error_han
 from backend.app.db.session import Database
 from backend.app.models import document as doc
 from backend.app.models import portal as portal_model
-from backend.app.services import money, order_pricing
+from backend.app.services import money, order_pricing, page_sets
 from backend.app.services import shop as shop_service
 from backend.app.services.documents import isolation, storage
 from backend.app.services.portal import print_options
@@ -172,6 +172,8 @@ class ChoicesIn(_Body):
     copies: StrictInt = 1
     laminate: StrictBool = False
     note: Annotated[str, Field(max_length=1000)] | None = None
+    # K2 some pages in colour (with colour "colour"): e.g. "1, 3, 7-9".
+    colour_pages: Annotated[str, Field(max_length=300)] | None = None
 
 
 class SubmitRequest(_Body):
@@ -204,6 +206,8 @@ class OptionsOut(BaseModel):
     colours: list[ColourOut]
     sides: list[SidesOut]
     lamination: LaminationOut | None  # None: not offered now
+    # K2: "Some pages in colour" can be chosen (the service has both colours).
+    mixed_colour: bool = False
     max_files: int
     max_file_mb: int
     max_request_mb: int
@@ -223,6 +227,7 @@ class FileOut(BaseModel):
     colour: str | None
     sides: str | None
     laminate: bool
+    colour_pages: str | None = None  # K2: "1, 3, 7–9" when some pages are in colour
     copies: int
     note: str | None
     price_pesewas: int | None
@@ -335,6 +340,9 @@ def _file_out(item: Any, documents_dir: Path | None = None) -> FileOut:
         colour=chosen.colour if chosen else None,
         sides=chosen.sides if chosen else None,
         laminate=chosen.laminate if chosen else False,
+        colour_pages=(
+            page_sets.label(page_sets.parse(chosen.colour_pages)) if chosen and chosen.colour_pages else None
+        ),
         copies=item.copies,
         note=item.note,
         price_pesewas=item.estimate_pesewas,
@@ -460,6 +468,7 @@ def create_portal_app(
             colours=[ColourOut(key=c.key, label=c.label) for c in setup.colours] if setup else [],
             sides=[SidesOut(key=k, label=print_options.SIDE_LABELS[k]) for k in print_options.SIDES] if setup else [],
             lamination=lamination,
+            mixed_colour=bool(setup and setup.mixed_offered),
             max_files=portal_requests.MAX_FILES,
             max_file_mb=doc.MAX_FILE_BYTES // (1024 * 1024),
             max_request_mb=portal_requests.MAX_REQUEST_BYTES // (1024 * 1024),
@@ -532,7 +541,12 @@ def create_portal_app(
     @keyed.put("/request/files/{item_id}", response_model=DraftOut)
     def set_choices(item_id: uuid.UUID, body: ChoicesIn, token: Token) -> DraftOut:
         choices = portal_requests.Choices(
-            colour=body.colour, sides=body.sides, copies=body.copies, laminate=body.laminate, note=body.note
+            colour=body.colour,
+            sides=body.sides,
+            copies=body.copies,
+            laminate=body.laminate,
+            note=body.note,
+            colour_pages=body.colour_pages,
         )
         with translate_service_errors():
             return DraftOut(**_draft_out(portal_requests.set_choices(database, token, item_id, choices), documents_dir))

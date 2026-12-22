@@ -3,7 +3,10 @@
 The portal offers one thing: printing on A4 standard paper, with four
 choices per uploaded file:
 
-- colour       black and white, or colour (the service's colour choices)
+- colour       black and white, or colour (the service's colour choices),
+               or some pages in colour (K2: colour chosen plus a page list
+               such as "1, 3, 7-9"; offered when the service has both the
+               black_white and colour choices)
 - sides        single-sided or double-sided
 - copies       1 to 10,000
 - lamination   yes or no: one flat-fee extra, charged ONCE per file whatever
@@ -27,7 +30,7 @@ from decimal import Decimal
 from sqlalchemy.orm import Session
 
 from backend.app.models.service import ADDON_FLAT, COLOUR, PAPER_SIZE, PAPER_STOCK, PRINTING
-from backend.app.services import order_pricing
+from backend.app.services import order_pricing, page_sets
 from backend.app.services.portal import PortalError
 from backend.app.services.pricing import engine
 from backend.app.services.pricing.common import NotFoundError, ServiceRows, load_service
@@ -58,10 +61,30 @@ class PrintSetup:
     lamination_key: str | None
     lamination_label: str | None
 
-    def inputs(self, *, pages: int | None, colour: str, sides: str, laminate: bool) -> order_pricing.LinePricingInput:
-        """The engine's input for one file (the line's copies are separate)."""
+    @property
+    def mixed_offered(self) -> bool:
+        """Some pages in colour needs both a colour and a black-and-white choice."""
+        keys = {c.key for c in self.colours}
+        return engine.COLOUR_CHOICE in keys and engine.BLACK_WHITE_CHOICE in keys
+
+    def inputs(
+        self, *, pages: int | None, colour: str, sides: str, laminate: bool, colour_pages: str | None = None
+    ) -> order_pricing.LinePricingInput:
+        """The engine's input for one file (the line's copies are separate).
+        ``colour_pages`` is checked against ``pages`` when they are known
+        (Office files are checked again once the shop PC has counted them)."""
         if colour not in {c.key for c in self.colours}:
             raise PortalError("invalid_colour", "Choose black and white or colour.")
+        if colour_pages is not None:
+            if not self.mixed_offered or colour != engine.COLOUR_CHOICE:
+                raise PortalError("colour_pages_not_offered", "Some pages in colour is not available right now.")
+            try:
+                numbers = page_sets.parse(colour_pages)
+                if pages is not None:
+                    page_sets.check_against(numbers, pages)
+            except page_sets.PageSetError as error:
+                raise PortalError(error.code, error.message) from None
+            colour_pages = page_sets.canonical(numbers)
         if sides not in SIDES:
             raise PortalError("invalid_sides", "Choose single-sided or double-sided.")
         if laminate and self.lamination_key is None:
@@ -73,6 +96,7 @@ class PrintSetup:
             pages=pages,
             sides=sides,
             addons=addons,  # type: ignore[arg-type]
+            colour_pages=colour_pages,
         )
 
 
@@ -83,6 +107,7 @@ class CustomerChoices:
     colour: str
     sides: str
     laminate: bool
+    colour_pages: str | None = None  # canonical ("1,3,7-9"): some pages in colour
 
 
 def choices_of(inputs: order_pricing.LinePricingInput) -> CustomerChoices:
@@ -90,6 +115,7 @@ def choices_of(inputs: order_pricing.LinePricingInput) -> CustomerChoices:
         colour=inputs.selections.get(COLOUR, ""),
         sides=inputs.sides or engine.SINGLE,
         laminate=bool(inputs.addons),
+        colour_pages=inputs.colour_pages,
     )
 
 
