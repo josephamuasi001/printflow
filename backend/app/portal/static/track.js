@@ -124,6 +124,11 @@
     var note = P.byId("sent-note");
     note.hidden = !(justSent && ordered) || noteShown;
     if (!note.hidden) P.byId("sent-close").focus();
+    var update = P.byId("price-update");
+    update.hidden = !track.price_update;
+    update.textContent = track.price_update
+      ? "The shop edited your file and updated its price from " + track.price_update.before + " to " + track.price_update.after + "."
+      : "";
     renderPayment(track);
     schedule();
   }

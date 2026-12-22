@@ -29,6 +29,11 @@
   // after checking the file, then prices it (the order waits until then).
   var COUNTER = "priced_by_shop";
   var COUNTER_TEXT = "Price confirmed by the shop after checking your file.";
+  // P5: the shop's computer is counting the pages of a Word, Excel or
+  // PowerPoint file right now; the price follows in a few seconds.
+  var COUNTING = "counting_pages";
+  var COUNTING_TEXT = "Counting the pages on the shop's computer…";
+  var countingTimer = null;
 
   function show(section) {
     ["start", "draft", "closed"].forEach(function (id) {
@@ -94,7 +99,7 @@
     item.querySelector(".note").value = file.note || "";
     // One page prints on one side whichever is chosen. Pages of Office
     // files are not known yet, so both choices stay open.
-    item.querySelector(".sides-field").hidden = !(file.page_count > 1 || file.unpriced_reason === COUNTER);
+    item.querySelector(".sides-field").hidden = !(file.page_count > 1 || file.unpriced_reason === COUNTER || file.unpriced_reason === COUNTING);
   }
 
   function showPrice(item, file) {
@@ -106,6 +111,9 @@
     } else if (file.price) {
       line.textContent = "Price: " + file.price;
       line.className = "file-price";
+    } else if (file.unpriced_reason === COUNTING) {
+      line.textContent = COUNTING_TEXT;
+      line.className = "file-price pending";
     } else if (file.unpriced_reason === COUNTER) {
       line.textContent = COUNTER_TEXT;
       line.className = "file-price counter";
@@ -307,6 +315,7 @@
     var total;
     if (!draft.files.length) total = "Add a file to see the price.";
     else if (busy) total = "Updating the price…";
+    else if (quote.counting_files) total = "Counting the pages of your " + (quote.counting_files === 1 ? "file" : "files") + "… the price follows in a moment.";
     else if (!quote.complete) total = quote.total + " so far. " + quote.unpriced_files + " file(s) cannot be ordered here.";
     else if (!quote.counter_files) total = "Total: " + quote.total;
     else if (!quote.priced_files) total = "The shop confirms your price after checking your files.";
@@ -315,16 +324,31 @@
     P.byId("total").textContent = total;
     var bar = quote.total;
     if (quote.counter_files) bar = quote.priced_files ? quote.total + " +" : "By the shop";
+    if (quote.counting_files) bar = "…";
     P.byId("bar-total").textContent = !draft.files.length ? "—" : busy ? "…" : bar;
 
     var hint = "";
     if (!draft.files.length) hint = "Add at least one file.";
     else if (busy) hint = "Updating the price…";
     else if (hasInvalid) hint = "Check the copies of each file.";
+    else if (quote.counting_files) hint = "Wait a moment: the pages are being counted.";
     else if (!quote.complete) hint = "Remove the files that cannot be priced, or ask at the counter.";
     P.byId("send-hint").textContent = hint;
     P.byId("send").disabled = sending || Boolean(hint);
     journey(hint ? 1 : 2);
+    watchCounting(quote.counting_files > 0);
+  }
+
+  /* While a file's pages are being counted, ask for the request again every
+     2 seconds until every count is in (then the price shows). */
+  function watchCounting(active) {
+    if (!active || countingTimer || !token) return;
+    countingTimer = setTimeout(function () {
+      countingTimer = null;
+      P.api(base + "/request", { token: token }).then(function (current) {
+        render(current, true);
+      }, function () {});
+    }, 2000);
   }
 
   function hidePriceChanged() {
@@ -370,6 +394,8 @@
   }
 
   function extensionAllowed(name) {
+    // Before the page's settings arrive, let the server decide (it checks every file anyway).
+    if (!options) return true;
     var dot = name.lastIndexOf(".");
     var extension = dot >= 0 ? name.slice(dot).toLowerCase() : "";
     return options.accepted_extensions.indexOf(extension) >= 0;

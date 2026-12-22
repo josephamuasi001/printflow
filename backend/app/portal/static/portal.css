@@ -655,3 +655,15 @@ button:disabled {
 /* P2: Office and text files are priced by the shop after checking them. */
 .file-price.counter { flex-basis: 100%; font-size: 0.95rem; font-weight: 700; color: var(--ink); }
 .file-price.counter::before { content: "ⓘ "; color: var(--brand); }
+
+/* P7: the shop edited a file and updated its price */
+.price-update {
+  max-width: 620px;
+  margin: 12px auto;
+  padding: 12px 14px;
+  font-weight: 600;
+  color: #92400e;
+  background: #fffbeb;
+  border: 1px solid #fcd34d;
+  border-radius: 14px;
+}
