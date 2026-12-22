@@ -18,11 +18,14 @@ import {
   type ColourChoice,
   type ConfirmedSettings,
   type PrintAttempt,
+  type PrintPart,
+  type PrintPartKey,
   type RequestedSettings,
   type SidesChoice,
 } from "../../../api/documents";
 import { getOrder, type OrderLine } from "../../../api/orders";
 import { FormError, Notice, type ErrorView } from "../../../components/Form";
+import { countPages } from "../../../utils/colourPages";
 import { formatDateTime } from "../../../utils/format";
 
 interface Props {
@@ -56,7 +59,11 @@ interface PrinterList {
 }
 
 /** Answers that mean the request changed: look at the settings again. */
-const RECHECK_CODES = new Set(["settings_changed", "line_removed", "line_required"]);
+const RECHECK_CODES = new Set(["settings_changed", "line_removed", "line_required", "pages_mismatch", "part_required"]);
+
+function pagesText(count: number): string {
+  return `${count} ${count === 1 ? "page" : "pages"}`;
+}
 
 function desktopError(caught: unknown): ErrorView {
   return {
@@ -91,6 +98,9 @@ export function PrintDocumentDialog({ documentId, name, orderId, orderNumber, ca
   const [error, setError] = useState<ErrorView | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [blocked, setBlocked] = useState<{ printer: string; problems: string[] } | null>(null);
+  /** K4: the job being printed now, and the jobs recorded as printed in this window. */
+  const [partKey, setPartKey] = useState<PrintPartKey | null>(null);
+  const [donePart, setDonePart] = useState<PrintPartKey[]>([]);
   /** The verified print file of the current attempt, kept for a retry. */
   const fileRef = useRef<Uint8Array | null>(null);
 
@@ -124,14 +134,21 @@ export function PrintDocumentDialog({ documentId, name, orderId, orderNumber, ca
   }, []);
 
   const settings = requested?.state === "ready" ? requested.settings : null;
+  const parts = settings ? (requested?.parts ?? []) : [];
+  const part: PrintPart | null = parts.find((candidate) => candidate.key === partKey) ?? null;
   const values = {
     paper: settings?.paper ?? paper.trim(),
-    colour: settings?.colour ?? colour,
+    // K4: each job of a mixed file has its own colour.
+    colour: part ? part.colour : (settings?.colour ?? colour),
     sides: settings?.sides ?? sides,
     copies: settings?.copies ?? 1,
   };
   const complete =
-    Boolean(values.paper) && values.paper.length <= PAPER_MAX_LENGTH && Boolean(values.colour) && Boolean(values.sides);
+    Boolean(values.paper) &&
+    values.paper.length <= PAPER_MAX_LENGTH &&
+    Boolean(values.colour) &&
+    Boolean(values.sides) &&
+    (parts.length === 0 || part !== null);
 
   // Can the chosen printer print it as asked? Checked again on every change.
   useEffect(() => {
@@ -164,6 +181,7 @@ export function PrintDocumentDialog({ documentId, name, orderId, orderNumber, ca
       sides: values.sides as SidesChoice,
       copies: values.copies,
       chosen_by_staff: requested?.missing ?? [],
+      part: part ? part.key : null,
     };
     try {
       const created = await createPrintAttempt(documentId, confirmed);
@@ -179,7 +197,7 @@ export function PrintDocumentDialog({ documentId, name, orderId, orderNumber, ca
   }
 
   function headers(current: PrintAttempt, target: string): Record<string, string> {
-    return {
+    const sent: Record<string, string> = {
       "x-printer": encodeURIComponent(target),
       "x-paper": encodeURIComponent(values.paper),
       "x-colour": values.colour,
@@ -187,6 +205,11 @@ export function PrintDocumentDialog({ documentId, name, orderId, orderNumber, ca
       "x-copies": String(values.copies),
       "x-job-name": `PrintFlow-${current.id}`,
     };
+    // K4: only this job's pages, exactly as the backend recorded them on the attempt.
+    const saved = current.settings;
+    if (saved?.pages) sent["x-pages"] = saved.pages;
+    if (saved?.grey_pages) sent["x-grey-pages"] = saved.grey_pages;
+    return sent;
   }
 
   async function recordSent(current: PrintAttempt, printed: Printed) {
@@ -233,8 +256,12 @@ export function PrintDocumentDialog({ documentId, name, orderId, orderNumber, ca
       const updated = await confirmPrintOutcome(attempt.id, outcome, outcome === "failed" ? failureReason : undefined);
       setAttempt(updated);
       const extras = updated.settings?.extras ?? [];
+      const printedPart = updated.settings?.part ?? null;
+      const allDone =
+        parts.length === 0 || (printedPart !== null && parts.every((p) => p.key === printedPart || donePart.includes(p.key)));
+      if (outcome === "printed" && printedPart) setDonePart((done) => (done.includes(printedPart) ? done : [...done, printedPart]));
       setMessage(
-        outcome === "printed" && extras.length > 0
+        outcome === "printed" && extras.length > 0 && allDone
           ? `Recorded as printed. Now do the manual job for this file: ${extras.join(", ")}.`
           : `Recorded as ${outcome}.`,
       );
@@ -282,7 +309,14 @@ export function PrintDocumentDialog({ documentId, name, orderId, orderNumber, ca
         {message && <Notice>{message}</Notice>}
 
         {loading && <p className="muted">Reading the order line…</p>}
-        {!loading && requested && requested.state !== "ready" && (
+        {!loading && requested?.state === "pages_mismatch" && (
+          <p className="print-settings__extra" role="alert">
+            <AlertTriangle aria-hidden="true" size={16} /> This file does not have the{" "}
+            {requested.settings?.page_count ?? "same number of"} pages its order line was priced for, so its colour pages
+            ({requested.settings?.colour_pages}) cannot be printed safely. Correct the order line&apos;s pages and colour pages first.
+          </p>
+        )}
+        {!loading && requested && requested.state !== "ready" && requested.state !== "pages_mismatch" && (
           <LinkLineStep
             key={`${requested.state}-${requested.line?.id ?? "none"}`}
             documentId={documentId}
@@ -303,7 +337,17 @@ export function PrintDocumentDialog({ documentId, name, orderId, orderNumber, ca
             <dl className="step-facts">
               <dt>Prints</dt>
               <dd>
-                <strong>{describeSettings({ ...values, paper: values.paper || null, colour: values.colour || null, sides: values.sides || null })}</strong>
+                <strong>
+                  {describeSettings({
+                    ...values,
+                    paper: values.paper || null,
+                    colour: values.colour || null,
+                    sides: values.sides || null,
+                    colour_pages: part ? null : settings.colour_pages,
+                    part: part?.key ?? null,
+                    pages: part?.pages ?? null,
+                  })}
+                </strong>
                 <span className="muted">
                   {requested?.source === "order_line" && requested.line
                     ? ` (order line ${requested.line.line_no}: ${requested.line.description})`
@@ -317,6 +361,43 @@ export function PrintDocumentDialog({ documentId, name, orderId, orderNumber, ca
                 </>
               )}
             </dl>
+
+            {parts.length > 0 && (
+              <fieldset className="print-parts" disabled={locked}>
+                <legend>
+                  Some pages in colour ({settings.colour_pages}). Print each part separately, on the right printer:
+                </legend>
+                {parts.map((candidate) => (
+                  <label key={candidate.key} className={`print-parts__option${partKey === candidate.key ? " print-parts__option--chosen" : ""}`}>
+                    <input
+                      type="radio"
+                      name="print-part"
+                      value={candidate.key}
+                      checked={partKey === candidate.key}
+                      onChange={() => setPartKey(candidate.key)}
+                    />
+                    <span>
+                      <strong>
+                        {candidate.label}
+                        {donePart.includes(candidate.key) ? " (printed)" : ""}
+                      </strong>
+                      <span className="muted">
+                        {" "}
+                        Pages {candidate.pages_label} ({pagesText(candidate.page_total)} per copy), {COLOUR_LABELS[candidate.colour].toLowerCase()}
+                      </span>
+                      {candidate.grey_pages_label && (
+                        <span className="print-parts__note">
+                          {countPages(candidate.grey_pages_label) === 1
+                            ? `Double-sided: page ${candidate.grey_pages_label} shares a sheet with a colour page, so it comes out here in greys.`
+                            : `Double-sided: pages ${candidate.grey_pages_label} share sheets with colour pages, so they come out here in greys.`}{" "}
+                          Put these sheets back in their place in the black and white stack.
+                        </span>
+                      )}
+                    </span>
+                  </label>
+                ))}
+              </fieldset>
+            )}
 
             {(settings.paper === null || settings.colour === null || settings.sides === null) && (
               <div className="print-plan__choose">
@@ -445,6 +526,33 @@ export function PrintDocumentDialog({ documentId, name, orderId, orderNumber, ca
         )}
         {attempt && ["printed", "cancelled", "failed"].includes(attempt.outcome) && (
           <p className="muted">Outcome recorded: {attempt.outcome}. {attempt.reason}</p>
+        )}
+        {attempt && ["printed", "cancelled", "failed"].includes(attempt.outcome) && parts.length > 0 && (
+          <div className="button-row">
+            {parts
+              .filter((candidate) => !donePart.includes(candidate.key))
+              .map((candidate) => (
+                <button
+                  key={candidate.key}
+                  type="button"
+                  className="button button--icon"
+                  onClick={() => {
+                    // A new attempt for the next part (or a retry); nothing prints until Print is pressed.
+                    setAttempt(null);
+                    fileRef.current = null;
+                    setPartKey(candidate.key);
+                    setMessage(null);
+                    setError(null);
+                    setBlocked(null);
+                    setReporting(false);
+                    setFailureReason("");
+                  }}
+                >
+                  <Printer aria-hidden="true" size={16} />
+                  Print the {candidate.label.toLowerCase()} next
+                </button>
+              ))}
+          </div>
         )}
       </div>
     </div>,

@@ -312,7 +312,11 @@ function QueueLine({ document }: { document: DocumentRecord }) {
   return (
     <span className="document-line document-line--warn">
       <AlertTriangle aria-hidden="true" size={14} />
-      {requested.state === "line_removed" ? "Its order line was removed: choose another line" : "Not linked to an order line"}
+      {requested.state === "line_removed"
+        ? "Its order line was removed: choose another line"
+        : requested.state === "pages_mismatch"
+          ? "Its pages differ from the order line's pages: correct the line first"
+          : "Not linked to an order line"}
     </span>
   );
 }

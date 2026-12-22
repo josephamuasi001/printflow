@@ -45,6 +45,10 @@ class ConfirmedSettingsOut(BaseModel):
     copies: int
     extras: list[str]
     chosen_by_staff: list[str]
+    # K4: which job of a file with some pages in colour, and its pages.
+    part: str | None = None
+    pages: str | None = None
+    grey_pages: str | None = None
 
 
 class PrintAttemptOut(BaseModel):
@@ -85,6 +89,8 @@ class ConfirmedSettingsBody(BaseModel):
     sides: Literal["single", "double"]
     copies: Annotated[StrictInt, Field(ge=1, le=10_000)]
     chosen_by_staff: Annotated[list[Literal["paper", "colour", "sides", "copies"]], Field(max_length=4)] = []
+    # K4: required for a file with some pages in colour (each job is printed separately).
+    part: Literal["colour", "black_white"] | None = None
 
 
 class CreateAttemptBody(BaseModel):
@@ -138,6 +144,9 @@ def _settings_out(attempt: PrintAttempt) -> ConfirmedSettingsOut | None:
         copies=saved["copies"],
         extras=list(saved.get("extras", [])),
         chosen_by_staff=list(saved.get("chosen_by_staff", [])),
+        part=saved.get("part"),
+        pages=saved.get("pages"),
+        grey_pages=saved.get("grey_pages"),
     )
 
 
@@ -184,6 +193,7 @@ def create_print_attempt(
                 sides=body.confirmed.sides,
                 copies=body.confirmed.copies,
                 chosen_by_staff=list(body.confirmed.chosen_by_staff),
+                part=body.confirmed.part,
             ),
         )
     return _attempt_out(attempt)

@@ -79,7 +79,7 @@ from backend.app.core.config import Settings
 from backend.app.core.errors import ApiError
 from backend.app.db.session import Database
 from backend.app.models import document as doc
-from backend.app.services import print_settings
+from backend.app.services import page_sets, print_settings
 from backend.app.services.documents import detect, editing, isolation, records, storage
 
 router = APIRouter(prefix="/documents", tags=["documents"])
@@ -134,14 +134,31 @@ class PrintSettingsOut(BaseModel):
     sides: str | None
     copies: int
     extras: list[str]  # manual jobs such as lamination, never printer settings
+    # K4 some pages in colour: the colour pages ("1, 3, 7–9") and pages per copy.
+    colour_pages: str | None = None
+    page_count: int | None = None
+
+
+class PrintPartOut(BaseModel):
+    """K4: one of the two print jobs of a file with some pages in colour."""
+
+    key: str  # "colour" or "black_white"
+    label: str
+    colour: str  # the printer's colour setting for this job
+    pages: str  # stored form for the printer, e.g. "1,3,7-9"
+    pages_label: str  # "1, 3, 7–9"
+    page_total: int  # pages per copy in this job
+    grey_pages: str | None  # colour job, double-sided: black-and-white backs drawn in greys
+    grey_pages_label: str | None
 
 
 class RequestedSettingsOut(BaseModel):
-    state: str  # "ready", "line_required" or "line_removed"
+    state: str  # "ready", "line_required", "line_removed" or "pages_mismatch"
     source: str | None  # "order_line", "portal_request" or None
     line: LineRefOut | None
     settings: PrintSettingsOut | None
     missing: list[str]
+    parts: list[PrintPartOut] = []  # K4: two jobs, each printed separately; empty for ordinary files
 
 
 class DocumentOut(BaseModel):
@@ -187,10 +204,25 @@ def requested_out(requested: print_settings.Requested | None) -> RequestedSettin
             sides=settings.sides,
             copies=settings.copies,
             extras=list(settings.extras),
+            colour_pages=page_sets.label(settings.colour_pages) if settings.colour_pages else None,
+            page_count=settings.page_count,
         )
         if settings
         else None,
         missing=requested.missing,
+        parts=[
+            PrintPartOut(
+                key=part.key,
+                label=part.label,
+                colour=part.colour,
+                pages=page_sets.canonical(part.pages),
+                pages_label=page_sets.label(part.pages),
+                page_total=len(part.pages),
+                grey_pages=page_sets.canonical(part.grey_pages) if part.grey_pages else None,
+                grey_pages_label=page_sets.label(part.grey_pages) if part.grey_pages else None,
+            )
+            for part in requested.parts
+        ],
     )
 
 

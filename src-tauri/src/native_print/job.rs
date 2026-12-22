@@ -230,7 +230,18 @@ fn draw(dc: HDC, bitmap: &Bitmap, at: &Placement) -> bool {
     }
 }
 
-/// Prints every page `app_copies` times as one job named `job_name`.
+/// Which pages of the file one job prints (K4: some pages in colour).
+/// Page indexes start at 0. `pages: None` prints every page; `grey` pages
+/// are drawn in greys even in a colour job (the black-and-white back of a
+/// colour page on a two-sided sheet).
+#[derive(Debug, Default, Clone)]
+pub struct PageSelection {
+    pub pages: Option<Vec<u32>>,
+    pub grey: Vec<u32>,
+}
+
+/// Prints the selected pages (every page by default) `app_copies` times as
+/// one job named `job_name`.
 ///
 /// When PrintFlow makes the copies itself on a two-sided job with an odd
 /// number of pages, a blank page is added after each copy but the last, so
@@ -245,13 +256,26 @@ pub fn print_document(
     app_copies: u32,
     two_sided: bool,
     greyscale: bool,
+    selection: &PageSelection,
     max_render_dpi: u32,
 ) -> Result<Submitted, PrintError> {
-    let pages = document.page_count().map_err(|e| PrintError {
+    let file_pages = document.page_count().map_err(|e| PrintError {
         stage: "open_file",
         detail: describe(&e),
         job_id: None,
     })?;
+    let chosen: Vec<u32> = match &selection.pages {
+        Some(list) => list.clone(),
+        None => (0..file_pages).collect(),
+    };
+    if chosen.is_empty() || chosen.iter().chain(selection.grey.iter()).any(|&index| index >= file_pages) {
+        return Err(PrintError {
+            stage: "page_range",
+            detail: format!("the file has {file_pages} page(s)"),
+            job_id: None,
+        });
+    }
+    let pages = chosen.len() as u32;
     let metrics = page_metrics(dc);
     let render_dpi = (metrics.dpi_x.min(metrics.dpi_y).max(72) as u32).min(max_render_dpi);
 
@@ -282,7 +306,7 @@ pub fn print_document(
     let mut render_ms = 0u128;
     let copies = app_copies.max(1);
     for copy in 0..copies {
-        for index in 0..pages {
+        for &index in &chosen {
             let render_start = Instant::now();
             let (content, physical) = match document.page_inches(index) {
                 Ok(Some(inches)) => (inches, true),
@@ -313,7 +337,7 @@ pub fn print_document(
             if at.rotated {
                 bitmap = bitmap.rotate_clockwise();
             }
-            if greyscale {
+            if greyscale || selection.grey.contains(&index) {
                 bitmap.make_greyscale();
             }
             render_ms += render_start.elapsed().as_millis();

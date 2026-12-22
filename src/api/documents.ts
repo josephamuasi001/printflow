@@ -44,14 +44,36 @@ export interface PrintSettings {
   copies: number;
   /** Manual jobs such as lamination; never printer settings. */
   extras: string[];
+  /** K4 some pages in colour: "1, 3, 7–9", and the pages per copy. */
+  colour_pages?: string | null;
+  page_count?: number | null;
+}
+
+export type PrintPartKey = "colour" | "black_white";
+
+/** K4: one of the two jobs of a file with some pages in colour (each printed separately). */
+export interface PrintPart {
+  key: PrintPartKey;
+  label: string;
+  colour: ColourChoice;
+  /** For the printer, e.g. "1,3,7-9". */
+  pages: string;
+  pages_label: string;
+  page_total: number;
+  /** Colour job, double-sided: black-and-white backs of colour pages, drawn in greys. */
+  grey_pages: string | null;
+  grey_pages_label: string | null;
 }
 
 export interface RequestedSettings {
-  state: "ready" | "line_required" | "line_removed";
+  /** pages_mismatch: the file's pages differ from the line's, so its colour pages cannot be printed. */
+  state: "ready" | "line_required" | "line_removed" | "pages_mismatch";
   source: "order_line" | "portal_request" | null;
   line: LineRef | null;
   settings: PrintSettings | null;
   missing: SettingName[];
+  /** K4: empty for ordinary files. */
+  parts?: PrintPart[];
 }
 
 export interface ConfirmedSettings {
@@ -60,12 +82,16 @@ export interface ConfirmedSettings {
   sides: SidesChoice;
   copies: number;
   chosen_by_staff: SettingName[];
+  /** K4: which job of a file with some pages in colour. */
+  part?: PrintPartKey | null;
 }
 
 export interface SavedSettings extends ConfirmedSettings {
   source: "order_line" | "portal_request" | null;
   line_no: number | null;
   extras: string[];
+  pages?: string | null;
+  grey_pages?: string | null;
 }
 
 export interface DocumentRecord {
@@ -324,11 +350,30 @@ export function isPreparing(document: DocumentRecord): boolean {
 export const COLOUR_LABELS: Record<ColourChoice, string> = { black_white: "Black and white", colour: "Colour" };
 export const SIDES_LABELS: Record<SidesChoice, string> = { single: "Single-sided", double: "Double-sided" };
 
-/** "A4 · Bond · Colour · Double-sided · 2 copies" (unknown settings left out). */
-export function describeSettings(settings: Pick<PrintSettings, "paper" | "colour" | "sides" | "copies">): string {
+const PART_LABELS: Record<PrintPartKey, string> = { colour: "Colour pages", black_white: "Black and white pages" };
+
+/**
+ * "A4 · Bond · Colour · Double-sided · 2 copies" (unknown settings left out).
+ * K4: a file with some pages in colour says which ("Colour on pages 3, 7–9");
+ * a print attempt of one of its parts names the part and its pages.
+ */
+export function describeSettings(
+  settings: Pick<PrintSettings, "paper" | "colour" | "sides" | "copies"> & {
+    colour_pages?: string | null;
+    part?: PrintPartKey | null;
+    pages?: string | null;
+  },
+): string {
+  const colour = settings.part
+    ? `${PART_LABELS[settings.part]}${settings.pages ? ` (pages ${settings.pages.split(",").join(", ")})` : ""}`
+    : settings.colour_pages
+      ? `Colour on pages ${settings.colour_pages}, the rest black and white`
+      : settings.colour
+        ? COLOUR_LABELS[settings.colour]
+        : null;
   const parts = [
     settings.paper,
-    settings.colour ? COLOUR_LABELS[settings.colour] : null,
+    colour,
     settings.sides ? SIDES_LABELS[settings.sides] : null,
     `${settings.copies} ${settings.copies === 1 ? "copy" : "copies"}`,
   ];

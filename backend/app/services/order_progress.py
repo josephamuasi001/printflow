@@ -19,7 +19,9 @@ A *required file* is a file on the order that has not been removed and is
 either linked to a line that still exists or not linked to a line at all
 (files still waiting for staff preparation count). A file linked to a
 removed line is not required. A file is *printed* once it has a print
-attempt whose outcome is ``printed`` (staff confirmed it).
+attempt whose outcome is ``printed`` (staff confirmed it). K4: a file with
+some pages in colour is printed in parts (colour pages, black and white
+pages); it is printed once every part it had has a printed attempt.
 
 An order with no required files skips printing ("Nothing to print", owner's
 decision). An order that is not fully priced cannot be paid through
@@ -30,6 +32,7 @@ from __future__ import annotations
 
 import uuid
 from dataclasses import dataclass
+from typing import Any
 from datetime import datetime
 
 from sqlalchemy import exists, func, or_, select
@@ -42,6 +45,7 @@ from backend.app.models.order import Order
 from backend.app.models.order_line import OrderLine
 from backend.app.models.payment import Payment
 from backend.app.models.print_attempt import PrintAttempt
+from backend.app.services import print_settings
 
 ACCEPT = "accept"
 REVIEW = "review"
@@ -116,20 +120,37 @@ def _required_documents(order_id: uuid.UUID):
     )
 
 
+def _printed_ids(session: Session, required_ids: Any) -> set[uuid.UUID]:
+    """The required files that are printed (see the module docstring)."""
+    rows = session.execute(
+        select(PrintAttempt.document_id, PrintAttempt.requested_settings).where(
+            PrintAttempt.document_id.in_(required_ids), PrintAttempt.outcome == PRINTED
+        )
+    ).all()
+    printed: set[uuid.UUID] = set()
+    parts_done: dict[uuid.UUID, set[str]] = {}
+    parts_needed: dict[uuid.UUID, set[str]] = {}
+    for document_id, text in rows:
+        saved = print_settings.from_json(text) or {}
+        part = saved.get("part")
+        if not part:
+            printed.add(document_id)
+            continue
+        parts_done.setdefault(document_id, set()).add(part)
+        parts_needed.setdefault(document_id, set()).update(saved.get("parts") or [part])
+    printed.update(d for d, done in parts_done.items() if parts_needed[d] <= done)
+    return printed
+
+
 def progress_of(session: Session, order: Order) -> Progress:
     required_ids = _required_documents(order.id)
     files_required = int(session.scalar(select(func.count()).select_from(required_ids.subquery())) or 0)
-    printed = exists().where(PrintAttempt.document_id == Document.id, PrintAttempt.outcome == PRINTED)
-    files_printed = int(
-        session.scalar(
-            select(func.count()).select_from(required_ids.where(printed).subquery())
-        )
-        or 0
-    )
+    printed_ids = _printed_ids(session, required_ids)
+    files_printed = len(printed_ids)
     next_file = session.execute(
         select(Document.id, Document.original_name, Document.status, Document.prepared_key)
         .outerjoin(OrderLine, OrderLine.id == Document.order_line_id)
-        .where(Document.id.in_(required_ids), ~printed)
+        .where(Document.id.in_(required_ids), Document.id.not_in(printed_ids))
         .order_by(OrderLine.line_no.is_(None), OrderLine.line_no, Document.created_at, Document.id)
         .limit(1)
     ).first()

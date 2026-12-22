@@ -179,9 +179,20 @@ def create_attempt(
                 "copies": settings["copies"],
                 "extras": ", ".join(settings["extras"]) or None,
                 "chosen_by_staff": ", ".join(settings["chosen_by_staff"]) or None,
+                # K4: which pages of a file with some pages in colour.
+                # (the full list is on the attempt; audit values are at most 200 characters)
+                **(
+                    {"part": settings["part"], "pages": _short(settings["pages"])}
+                    if settings.get("part")
+                    else {}
+                ),
             },
         )
         return attempt
+
+
+def _short(text: str, limit: int = 200) -> str:
+    return text if len(text) <= limit else text[: limit - 1] + "…"
 
 
 def prepared_file_for_attempt(

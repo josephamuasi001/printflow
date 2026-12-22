@@ -21,6 +21,14 @@ printer setting.
 
 PrintFlow cannot see or change what the Windows print dialog uses: the
 confirmation records that staff checked the printer, not what it did.
+
+K4 some pages in colour: such a file is printed as two separate jobs, each
+started by staff ("parts"): the colour pages in colour, and the rest in black
+and white. Double-sided, a whole sheet goes to the colour job when either of
+its sides is a colour page (its black-and-white side is drawn in greys), so
+the two stacks interleave by sheet (owner's decision). The parts need the
+file to have exactly the pages the order line was priced for
+(``pages_mismatch`` otherwise: correct the line first).
 """
 
 from __future__ import annotations
@@ -37,7 +45,7 @@ from backend.app.models.document import Document
 from backend.app.models.order_line import COLOUR_MODES, OrderLine
 from backend.app.models.portal import PortalSubmissionItem
 from backend.app.models.service import COLOUR, PAPER_SIZE, PAPER_STOCK, ServiceAddon, ServiceChoice, ServiceOption
-from backend.app.services import order_pricing
+from backend.app.services import order_pricing, page_sets
 from backend.app.services.pricing import engine
 
 SIDES = (engine.SINGLE, engine.DOUBLE)
@@ -51,6 +59,12 @@ FROM_PORTAL = "portal_request"
 READY = "ready"
 LINE_REQUIRED = "line_required"
 LINE_REMOVED = "line_removed"
+PAGES_MISMATCH = "pages_mismatch"
+
+# K4: the two jobs of a file with some pages in colour.
+COLOUR_PART = "colour"
+BLACK_WHITE_PART = "black_white"
+PART_LABELS = {COLOUR_PART: "Colour pages", BLACK_WHITE_PART: "Black and white pages"}
 
 SETTING_FIELDS = ("paper", "colour", "sides", "copies")
 
@@ -72,6 +86,36 @@ class Settings:
     sides: str | None
     copies: int
     extras: tuple[str, ...] = ()
+    # K4: some pages in colour (pages from 1) and the pages per copy priced.
+    colour_pages: tuple[int, ...] | None = None
+    page_count: int | None = None
+
+
+@dataclass(frozen=True)
+class Part:
+    """One of the two print jobs of a file with some pages in colour."""
+
+    key: str  # COLOUR_PART or BLACK_WHITE_PART
+    colour: str  # the printer's colour setting for this job
+    pages: tuple[int, ...]  # pages from 1, in printing order
+    grey_pages: tuple[int, ...] = ()  # colour job: black-and-white backs, drawn in greys
+
+    @property
+    def label(self) -> str:
+        return PART_LABELS[self.key]
+
+
+def parts_of(settings: Settings) -> tuple[Part, ...]:
+    """The two jobs, or () for an ordinary file."""
+    if not settings.colour_pages or not settings.page_count:
+        return ()
+    double = settings.sides == engine.DOUBLE
+    colour_job, plain_job = page_sets.print_split(settings.colour_pages, settings.page_count, double)
+    chosen = set(settings.colour_pages)
+    parts = [Part(COLOUR_PART, COLOUR_PART, colour_job, tuple(p for p in colour_job if p not in chosen))]
+    if plain_job:
+        parts.append(Part(BLACK_WHITE_PART, BLACK_WHITE_PART, plain_job))
+    return tuple(parts)
 
 
 @dataclass(frozen=True)
@@ -95,6 +139,10 @@ class Requested:
             return []
         return [name for name in SETTING_FIELDS if getattr(self.settings, name) is None]
 
+    @property
+    def parts(self) -> tuple[Part, ...]:
+        return parts_of(self.settings) if self.settings is not None else ()
+
 
 @dataclass(frozen=True)
 class Confirmed:
@@ -105,6 +153,7 @@ class Confirmed:
     sides: str | None
     copies: int | None
     chosen_by_staff: list[str] = field(default_factory=list)
+    part: str | None = None  # K4: which job of a file with some pages in colour
 
 
 # --- reading a line's settings ---------------------------------------------------------------------
@@ -138,6 +187,8 @@ def _from_inputs(session: Session, inputs: order_pricing.LinePricingInput, copie
         sides=inputs.sides if inputs.sides in SIDES else None,
         copies=copies,
         extras=tuple(addons.get(a.key, a.key) for a in inputs.addons),
+        colour_pages=inputs.colour_page_numbers,
+        page_count=inputs.pages,
     )
 
 
@@ -162,12 +213,22 @@ def requested_for(session: Session, document: Document) -> Requested:
             return Requested(LINE_REQUIRED, None, None, None)
         if line.is_removed:
             return Requested(LINE_REMOVED, FROM_LINE, line_ref(line), None)
-        return Requested(READY, FROM_LINE, line_ref(line), line_settings(session, line))
+        return _checked(document, Requested(READY, FROM_LINE, line_ref(line), line_settings(session, line)))
     item = session.scalar(select(PortalSubmissionItem).where(PortalSubmissionItem.document_id == document.id))
     if item is not None and item.pricing_inputs is not None:
         inputs = order_pricing.inputs_from_json(item.pricing_inputs)
-        return Requested(READY, FROM_PORTAL, None, _from_inputs(session, inputs, item.copies))
+        return _checked(document, Requested(READY, FROM_PORTAL, None, _from_inputs(session, inputs, item.copies)))
     return Requested(LINE_REQUIRED, None, None, None)
+
+
+def _checked(document: Document, requested: Requested) -> Requested:
+    """K4: colour pages name pages of the file the line was priced for; if
+    the file now has other pages (edited, another file linked), they are not
+    guessed: the line must be corrected first."""
+    settings = requested.settings
+    if settings is not None and settings.colour_pages and document.page_count != settings.page_count:
+        return replace(requested, state=PAGES_MISMATCH)
+    return requested
 
 
 # --- checking staff's confirmation ------------------------------------------------------------------
@@ -191,8 +252,26 @@ def check_confirmation(requested: Requested, confirmed: Confirmed) -> dict[str, 
         raise PrintSettingsError(
             "line_removed", "The order line of this file was removed. Choose another line before printing."
         )
+    if requested.state == PAGES_MISMATCH:
+        raise PrintSettingsError(
+            "pages_mismatch",
+            "This file's pages differ from its order line's pages, so its colour pages cannot be printed. "
+            "Correct the order line first.",
+        )
     assert requested.settings is not None
     wanted = requested.settings
+    parts = {part.key: part for part in requested.parts}
+    part = None
+    if parts:
+        if confirmed.part not in parts:
+            raise PrintSettingsError(
+                "part_required", "Choose which pages to print now: the colour pages or the black and white pages.", 422
+            )
+        part = parts[confirmed.part]
+        # Each job has its own colour; the customer's choice is the pair.
+        wanted = replace(wanted, colour=part.colour)
+    elif confirmed.part is not None:
+        raise PrintSettingsError("settings_changed", "The order changed while you were checking. Check the settings again.")
     given = {
         "paper": _clean_paper(confirmed.paper),
         "colour": confirmed.colour,
@@ -223,13 +302,23 @@ def check_confirmation(requested: Requested, confirmed: Confirmed) -> dict[str, 
         raise PrintSettingsError(
             "settings_changed", "The order changed while you were checking. Check the settings again."
         )
-    return {
+    saved: dict[str, Any] = {
         "source": requested.source,
         "line_no": requested.line.line_no if requested.line else None,
         **final,
         "extras": list(wanted.extras),
         "chosen_by_staff": chosen,
     }
+    if part is not None:
+        assert wanted.colour_pages is not None
+        saved.update(
+            parts=[p.key for p in requested.parts],
+            part=part.key,
+            pages=page_sets.canonical(part.pages),
+            grey_pages=page_sets.canonical(part.grey_pages) if part.grey_pages else None,
+            colour_pages=page_sets.canonical(wanted.colour_pages),
+        )
+    return saved
 
 
 def to_json(settings: dict[str, Any]) -> str:

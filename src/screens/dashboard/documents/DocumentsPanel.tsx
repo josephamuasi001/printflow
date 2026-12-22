@@ -413,7 +413,9 @@ function DocumentLine({ document, lines, canLink, busy, onLink }: DocumentLinePr
         <AlertTriangle aria-hidden="true" size={14} />
         {requested.state === "line_removed"
           ? `Its line (${requested.line?.line_no ?? "?"}) was removed: choose another line`
-          : "Not linked to an order line"}
+          : requested.state === "pages_mismatch"
+            ? "Its pages differ from the line's pages: correct the line's pages and colour pages before printing"
+            : "Not linked to an order line"}
       </span>
     );
   }

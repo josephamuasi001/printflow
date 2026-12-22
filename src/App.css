@@ -1998,6 +1998,47 @@ body {
   align-items: flex-start;
 }
 
+/* K4: the two jobs of a file with some pages in colour. */
+.print-parts {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.print-parts legend {
+  margin-bottom: 6px;
+  padding: 0;
+  font-weight: 600;
+}
+
+.print-parts__option {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  cursor: pointer;
+}
+
+.print-parts__option--chosen {
+  border-color: var(--color-primary);
+  background: var(--color-primary-soft);
+}
+
+.print-parts__option input {
+  margin-top: 3px;
+}
+
+.print-parts__note {
+  display: block;
+  margin-top: 4px;
+  font-size: 0.85rem;
+  color: var(--color-warn-ink);
+}
+
 .print-plan dl {
   display: grid;
   grid-template-columns: max-content 1fr;

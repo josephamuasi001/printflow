@@ -164,6 +164,7 @@ fn print_blocking(
     requested: crate::native_print::settings::Requested,
     job_name: String,
     bytes: Vec<u8>,
+    selection: &crate::native_print::job::PageSelection,
     output_file: Option<&std::path::Path>,
 ) -> Result<Printed, String> {
     use crate::native_print::render::Document;
@@ -193,9 +194,10 @@ fn print_blocking(
         app_copies,
         requested.sides == Sides::Double,
         requested.colour == Colour::BlackWhite,
+        selection,
         MAX_RENDER_DPI,
     )
-    .map_err(|e| format!("Printing stopped ({}). Check the printer and its Windows queue.", e.stage.replace('_', " ")))?;
+    .map_err(stopped)?;
     drop(dc);
     crate::desktop_log::info(&format!(
         "Printed job {} on the chosen printer: {} page(s) per copy, {} copies, {} page(s) sent",
@@ -208,6 +210,14 @@ fn print_blocking(
         copies: requested.copies as u32,
         pages_sent: submitted.pages_sent,
     })
+}
+
+#[cfg(windows)]
+fn stopped(e: crate::native_print::job::PrintError) -> String {
+    if e.stage == "page_range" {
+        return format!("The print file does not have the pages this job asks for ({}). Check the order line's pages.", e.detail);
+    }
+    format!("Printing stopped ({}). Check the printer and its Windows queue.", e.stage.replace('_', " "))
 }
 
 /// Header values are ASCII; the page percent-encodes printer names.
@@ -283,7 +293,8 @@ pub async fn check_printer(
 
 /// The print file and the customer's settings, as the page sends them: the
 /// PDF is the raw body; headers: x-printer (percent-encoded), x-paper
-/// (percent-encoded), x-colour, x-sides, x-copies, x-job-name.
+/// (percent-encoded), x-colour, x-sides, x-copies, x-job-name, and for a part
+/// of a file with some pages in colour (K4) x-pages and x-grey-pages.
 struct PrintRequest {
     printer: String,
     paper: String,
@@ -292,6 +303,33 @@ struct PrintRequest {
     copies: u32,
     job_name: String,
     bytes: Vec<u8>,
+    selection: crate::native_print::job::PageSelection,
+}
+
+const MAX_PAGE_NUMBER: u32 = 100_000;
+
+/// "1,3,7-9" (pages from 1, ascending, as the backend saved them) -> page
+/// indexes from 0. Anything else is refused rather than guessed.
+fn page_list(text: &str) -> Result<Vec<u32>, String> {
+    let refused = || "Invalid page list.".to_string();
+    if text.is_empty() || text.len() > 2000 {
+        return Err(refused());
+    }
+    let mut pages: Vec<u32> = Vec::new();
+    for part in text.split(',') {
+        let (first, last) = match part.split_once('-') {
+            Some((a, b)) => (a.parse::<u32>().map_err(|_| refused())?, b.parse::<u32>().map_err(|_| refused())?),
+            None => {
+                let page = part.parse::<u32>().map_err(|_| refused())?;
+                (page, page)
+            }
+        };
+        if first < 1 || last < first || last > MAX_PAGE_NUMBER || pages.last().is_some_and(|&previous| first - 1 <= previous) {
+            return Err(refused());
+        }
+        pages.extend((first..=last).map(|page| page - 1));
+    }
+    Ok(pages)
 }
 
 fn read_request(request: &Request<'_>) -> Result<PrintRequest, String> {
@@ -321,6 +359,10 @@ fn read_request(request: &Request<'_>) -> Result<PrintRequest, String> {
         copies: header("x-copies")?.parse().map_err(|_| "Invalid copies.".to_string())?,
         job_name,
         bytes: body.clone(),
+        selection: crate::native_print::job::PageSelection {
+            pages: header("x-pages").ok().map(|text| page_list(&text)).transpose()?,
+            grey: header("x-grey-pages").ok().map(|text| page_list(&text)).transpose()?.unwrap_or_default(),
+        },
     })
 }
 
@@ -332,7 +374,7 @@ pub async fn print_pdf(request: Request<'_>) -> Result<Printed, String> {
     #[cfg(windows)]
     {
         let requested = requested(&print.paper, &print.colour, &print.sides, print.copies)?;
-        blocking(move || print_blocking(print.printer, requested, print.job_name, print.bytes, None)).await
+        blocking(move || print_blocking(print.printer, requested, print.job_name, print.bytes, &print.selection, None)).await
     }
     #[cfg(not(windows))]
     {
@@ -367,7 +409,9 @@ pub async fn print_pdf_with_dialog(window: tauri::WebviewWindow, request: Reques
         // The dialog needs a single-threaded COM apartment, so it gets a
         // thread of its own (pool threads join the multi-threaded one).
         blocking(move || {
-            std::thread::spawn(move || dialog_blocking(owner, print.printer, requested, print.job_name, print.bytes))
+            std::thread::spawn(move || {
+                dialog_blocking(owner, print.printer, requested, print.job_name, print.bytes, print.selection)
+            })
                 .join()
                 .map_err(|_| "The printing task stopped unexpectedly.".to_string())?
         })
@@ -387,6 +431,7 @@ fn dialog_blocking(
     requested: crate::native_print::settings::Requested,
     job_name: String,
     bytes: Vec<u8>,
+    selection: crate::native_print::job::PageSelection,
 ) -> Result<DialogResult, String> {
     use crate::native_print::printers::{self, DialogOutcome};
     use crate::native_print::render::Document;
@@ -430,9 +475,10 @@ fn dialog_blocking(
         app_copies,
         requested.sides == Sides::Double,
         requested.colour == Colour::BlackWhite,
+        &selection,
         MAX_RENDER_DPI,
     )
-    .map_err(|e| format!("Printing stopped ({}). Check the printer and its Windows queue.", e.stage.replace('_', " ")))?;
+    .map_err(stopped)?;
     drop(dc);
     crate::desktop_log::info(&format!(
         "Printed job {} through the Windows print dialog: {} page(s) per copy, {} copies, {} page(s) sent",
@@ -465,6 +511,15 @@ mod tests {
         assert!(!file_port("USB001"));
         assert!(!file_port("IP_192.168.1.20"));
         assert!(!file_port("SHRFAX:"));
+    }
+
+    #[test]
+    fn page_lists_become_indexes() {
+        assert_eq!(page_list("1,3,7-9").unwrap(), vec![0, 2, 6, 7, 8]);
+        assert_eq!(page_list("12").unwrap(), vec![11]);
+        for bad in ["", "0", "3-1", "a", "1,,2", "1, 2", "4,2", "2,2", "1-3,3", "100001"] {
+            assert!(page_list(bad).is_err(), "{bad}");
+        }
     }
 
     #[test]
@@ -514,6 +569,7 @@ mod tests {
             requested,
             "PrintFlow-test".into(),
             bytes,
+            &Default::default(),
             Some(std::path::Path::new(&output)),
         )
         .unwrap();
