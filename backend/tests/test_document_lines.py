@@ -184,7 +184,15 @@ def test_every_upload_names_a_line_of_its_own_order(
     shown = body["print_settings"]
     assert (shown["state"], shown["source"], shown["line"]["line_no"]) == ("ready", "order_line", 1)
     # An unpriced line records copies and colour only: staff choose the rest.
-    assert shown["settings"] == {"paper": None, "colour": "black_white", "sides": None, "copies": 2, "extras": []}
+    assert shown["settings"] == {
+        "paper": None,
+        "colour": "black_white",
+        "sides": None,
+        "copies": 2,
+        "extras": [],
+        "colour_pages": None,
+        "page_count": None,
+    }
     assert shown["missing"] == ["paper", "sides"]
 
 
@@ -235,6 +243,8 @@ def test_each_phone_order_file_is_linked_to_its_own_line(
         "sides": "double",
         "copies": 2,
         "extras": ["Lamination"],
+        "colour_pages": None,
+        "page_count": 3,
     }
     # Operators see the settings, never prices.
     text = str(document)
@@ -251,7 +261,15 @@ def test_older_phone_order_files_use_the_customers_stored_choices(
     [document_id] = [uuid.UUID(row[0]) for row in raw_query(database.path, "SELECT id FROM documents")]
     shown = settings_of(client, staff.operator, str(document_id))
     assert (shown["state"], shown["source"], shown["line"]) == ("ready", "portal_request", None)
-    assert shown["settings"] == {"paper": "A4 · Bond", "colour": "black_white", "sides": "single", "copies": 3, "extras": []}
+    assert shown["settings"] == {
+        "paper": "A4 · Bond",
+        "colour": "black_white",
+        "sides": "single",
+        "copies": 3,
+        "extras": [],
+        "colour_pages": None,
+        "page_count": 2,
+    }
 
 
 # --- confirming before printing ------------------------------------------------------------------------
@@ -281,6 +299,9 @@ def test_an_attempt_needs_a_confirmation_that_matches_the_line(
         "copies": 2,
         "extras": [],
         "chosen_by_staff": ["paper", "sides"],
+        "part": None,
+        "pages": None,
+        "grey_pages": None,
     }
     assert created["settings_confirmed_at"] is not None
     [row] = audit_rows(database, "print_job.started")
