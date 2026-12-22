@@ -51,7 +51,7 @@
   },
   "plugins": {
     "updater": {
-      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDBGMUM2NDhDQjFEQTgxNDcKUldSSGdkcXhqR1FjRHdrUFBJeFY0R3BSeUpUa2R4aU9MRmxTdmxVUzdOY1dlWTRMTk95RWNJR1EK",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDIxMDUyQTg4N0RGNEMxRTEKUldUaHdmUjlpQ29GSVoxeHNiejVlMXJ6WmxmRGdjRzkrLy9CZnBwTkpyS0R5VFZYNXpPYlpuZlcK",
       "endpoints": [
         "https://github.com/josephamuasi001/printflow-releases/releases/latest/download/latest.json"
       ],

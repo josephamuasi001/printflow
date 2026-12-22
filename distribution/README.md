@@ -11,15 +11,14 @@ Every update is signed with your private key; installed PrintFlow refuses any
 update that is not. **Keep the key and its password safe; if you lose either,
 installed copies can never be updated again (shops would reinstall by hand).**
 
-1. In PowerShell, choose a strong password and run:
+1. The key in use is `%USERPROFILE%\.tauri\printflow-updater-2026.key`, protected by your
+   own password (saved as the Windows user setting `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`
+   only while building). Never make a key with an example password such as
+   `YOUR-PASSWORD`: anyone who reads it could sign fake updates.
 
-   ```powershell
-   npx tauri signer generate -w "$env:USERPROFILE\.tauri\printflow-updater.key" -p "YOUR-PASSWORD"
-   ```
-
-2. Copy `printflow-updater.key` (private) and the password to a USB drive and a
+2. Copy `printflow-updater-2026.key` (private) and the password to a USB drive and a
    password manager. Never commit them and never send them to anyone.
-3. The public key (`printflow-updater.key.pub`) goes into
+3. The public key (`printflow-updater-2026.key.pub`) goes into
    `src-tauri/tauri.conf.json` → `plugins.updater.pubkey` (Claude does this for you).
 
 ## Once: the public repository and the download page
@@ -34,8 +33,10 @@ installed copies can never be updated again (shops would reinstall by hand).**
 1. Build, with the signing key set for this PowerShell window:
 
    ```powershell
-   $env:TAURI_SIGNING_PRIVATE_KEY = Get-Content "$env:USERPROFILE\.tauri\printflow-updater.key" -Raw
-   $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD = "YOUR-PASSWORD"
+   $env:TAURI_SIGNING_PRIVATE_KEY = Get-Content "$env:USERPROFILE\.tauri\printflow-updater-2026.key" -Raw
+   # Your real password, saved once with:
+   # [Environment]::SetEnvironmentVariable('TAURI_SIGNING_PRIVATE_KEY_PASSWORD', '<your password>', 'User')
+   $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD = [Environment]::GetEnvironmentVariable('TAURI_SIGNING_PRIVATE_KEY_PASSWORD', 'User')
    npm run build:backend
    npm run tauri build
    ```
