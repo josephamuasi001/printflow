@@ -33,6 +33,7 @@ import { recordPayment, type PaymentHistory, type PaymentMethod } from "../../..
 import { FormError, Notice, type ErrorView } from "../../../components/Form";
 import { dataUrl, saveFile } from "../../../utils/files";
 import { copiesLabel, formatDateTime, plural } from "../../../utils/format";
+import { colourSummary } from "../../../utils/colourPages";
 import { formatPesewas } from "../../../utils/money";
 import { DocumentPreview } from "../documents/DocumentPreview";
 import { OfficePreparation } from "../documents/DocumentsPanel";
@@ -765,7 +766,8 @@ function lineDetail(line: Order["lines"][number]): string {
   const pages = line.price?.inputs.pages;
   if (pages) parts.push(plural(pages, "page"));
   parts.push(copiesLabel(line.copies));
-  if (line.colour_mode_label) parts.push(line.colour_mode_label);
+  const colour = colourSummary(line);
+  if (colour) parts.push(colour);
   if (line.price?.inputs.sides) parts.push(line.price.inputs.sides === "double" ? "double-sided" : "single-sided");
   return parts.join(" · ");
 }

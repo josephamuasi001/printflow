@@ -113,6 +113,11 @@ export function describe(event: OrderEvent): string {
       if (copies) changes.push(`copies ${String(copies.from)} → ${String(copies.to)}`);
       const colour = asChange(d.colour_mode);
       if (colour) changes.push(`colour ${colourLabel(colour.from)} → ${colourLabel(colour.to)}`);
+      const colourPages = asChange(d.colour_pages);
+      if (colourPages) {
+        const pages = (value: unknown) => (typeof value === "string" && value ? `pages ${value.split(",").join(", ")}` : "none");
+        changes.push(`colour pages ${pages(colourPages.from)} → ${pages(colourPages.to)}`);
+      }
       if (d.notes_changed === true) changes.push("notes");
       return `Line ${String(d.line_no)} changed: ${changes.join(", ")}.`;
     }

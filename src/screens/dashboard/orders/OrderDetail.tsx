@@ -23,6 +23,7 @@ import {
 } from "../../../api/orders";
 import { FormError, Notice, type ErrorView } from "../../../components/Form";
 import { copiesLabel, formatDate, formatDateTime, plural, todayIso } from "../../../utils/format";
+import { colourSummary } from "../../../utils/colourPages";
 import { formatPesewas } from "../../../utils/money";
 import { CustomerPicker, type CustomerChoice } from "./CustomerPicker";
 import { emptyPricing, pricingFromLine, toPricingInput } from "./LinePricingFields";
@@ -779,7 +780,7 @@ function LinesPanel({ order, apply, pricing, financialLocked }: { order: Order; 
                     )}
                   </td>
                   <td>{line.copies}</td>
-                  <td>{line.colour_mode_label ?? "—"}</td>
+                  <td>{colourSummary(line) ?? "—"}</td>
                   <td className="preserve-lines">{line.notes ?? ""}</td>
                   {showPrices && (
                     <td className="table__amount line-price">

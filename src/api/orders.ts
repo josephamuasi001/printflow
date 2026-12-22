@@ -94,6 +94,8 @@ export interface LinePricingInput {
   width_m?: string | null;
   height_m?: string | null;
   addons: { key: string; quantity: string }[];
+  /** K1 some pages in colour (printing, colour chosen): e.g. "1, 3, 7-9". */
+  colour_pages?: string | null;
 }
 
 /** A line's price as the backend calculated and stored it (a snapshot). */
@@ -111,6 +113,8 @@ export interface LinePrice {
     width_m: string | null;
     height_m: string | null;
     addons: { key: string; quantity: string }[];
+    /** Stored form, e.g. "1,3,7-9". */
+    colour_pages?: string | null;
   };
   charges: ChargeRecord[];
   subtotal_pesewas: number;
@@ -130,6 +134,10 @@ export interface OrderLine {
   /** null for priced lines of services without colour (binding, typing…). */
   colour_mode: ColourMode | null;
   colour_mode_label: string | null;
+  /** K1: the colour pages ("1, 3, 7–9") when only some pages are in colour; shown to everyone. */
+  colour_pages?: string | null;
+  /** Pages per copy of a priced printing line. */
+  page_count?: number | null;
   notes: string | null;
   /** Removed lines are kept (and listed after the active ones). */
   removed_at: string | null;

@@ -25,10 +25,27 @@ export interface PricingDraft {
   quantity: string;
   /** Extra key -> quantity as text ("" = not wanted; "1" for flat fees). */
   extras: Record<string, string>;
+  /** K1 some pages in colour: the pages as typed ("1, 3, 7-9"); null = every page has the chosen colour. */
+  colourPages: string | null;
 }
 
 export function emptyPricing(): PricingDraft {
-  return { serviceId: "", selections: {}, pages: "", sides: "single", width: "", height: "", quantity: "", extras: {} };
+  return { serviceId: "", selections: {}, pages: "", sides: "single", width: "", height: "", quantity: "", extras: {}, colourPages: null };
+}
+
+/** The colour list's extra entry (screen only): sent as colour "colour" plus the pages. */
+const SOME_PAGES = "__some_pages";
+const COLOUR = "colour";
+const BLACK_WHITE = "black_white";
+
+/** Printing services with both colours can mix them page by page. */
+function canMix(service: ServiceRecord, optionKey: string, choices: { key: string }[]): boolean {
+  return (
+    service.pricing_method === "printing" &&
+    optionKey === COLOUR &&
+    choices.some((choice) => choice.key === COLOUR) &&
+    choices.some((choice) => choice.key === BLACK_WHITE)
+  );
 }
 
 function activeOptions(service: ServiceRecord) {
@@ -59,6 +76,7 @@ export function pricingFromLine(price: LinePrice): PricingDraft {
     height: inputs.height_m ?? "",
     quantity: inputs.quantity ?? "",
     extras: Object.fromEntries(inputs.addons.map((addon) => [addon.key, addon.quantity])),
+    colourPages: inputs.colour_pages ? inputs.colour_pages.split(",").join(", ") : null,
   };
 }
 
@@ -77,6 +95,11 @@ export function toPricingInput(draft: PricingDraft, service: ServiceRecord, labe
     input.pages = Number(draft.pages.trim());
   }
   if (method === "printing") input.sides = draft.sides;
+  if (method === "printing" && draft.colourPages !== null) {
+    // The backend checks the pages against the page count.
+    if (!draft.colourPages.trim()) return `${label}: type the pages to print in colour (for example 1, 3, 7-9).`;
+    input.colour_pages = draft.colourPages.trim();
+  }
   if (method === "area") {
     if (!draft.width.trim() || !draft.height.trim()) return `${label}: enter the width and height in metres.`;
     input.width_m = draft.width.trim();
@@ -104,6 +127,7 @@ function estimateRequest(input: LinePricingInput, copies: string) {
     width_m: input.width_m ?? null,
     height_m: input.height_m ?? null,
     addons: input.addons,
+    colour_pages: input.colour_pages ?? null,
   };
 }
 
@@ -205,25 +229,54 @@ export function LinePricingFields({ idPrefix, services, draft, onChange, copies,
 
       {service && (
         <div className="line-pricing__choices">
-          {activeOptions(service).map((option) => (
-            <div className="field" key={option.key}>
-              <label htmlFor={`${idPrefix}_option_${option.key}`}>{option.label}</label>
-              <select
-                id={`${idPrefix}_option_${option.key}`}
-                value={draft.selections[option.key] ?? ""}
-                onChange={(event) => onChange({ ...draft, selections: { ...draft.selections, [option.key]: event.target.value } })}
-              >
-                {!option.choices.some((choice) => choice.key === draft.selections[option.key]) && (
-                  <option value={draft.selections[option.key] ?? ""}>Choose…</option>
-                )}
-                {option.choices.map((choice) => (
-                  <option key={choice.key} value={choice.key}>
-                    {choice.label}
-                  </option>
-                ))}
-              </select>
+          {activeOptions(service).map((option) => {
+            const mix = canMix(service, option.key, option.choices);
+            const mixed = mix && draft.colourPages !== null;
+            return (
+              <div className="field" key={option.key}>
+                <label htmlFor={`${idPrefix}_option_${option.key}`}>{option.label}</label>
+                <select
+                  id={`${idPrefix}_option_${option.key}`}
+                  value={mixed ? SOME_PAGES : (draft.selections[option.key] ?? "")}
+                  onChange={(event) => {
+                    const value = event.target.value;
+                    if (mix && value === SOME_PAGES) {
+                      onChange({ ...draft, selections: { ...draft.selections, [option.key]: COLOUR }, colourPages: draft.colourPages ?? "" });
+                    } else {
+                      onChange({
+                        ...draft,
+                        selections: { ...draft.selections, [option.key]: value },
+                        colourPages: option.key === COLOUR ? null : draft.colourPages,
+                      });
+                    }
+                  }}
+                >
+                  {!mixed && !option.choices.some((choice) => choice.key === draft.selections[option.key]) && (
+                    <option value={draft.selections[option.key] ?? ""}>Choose…</option>
+                  )}
+                  {option.choices.map((choice) => (
+                    <option key={choice.key} value={choice.key}>
+                      {choice.label}
+                    </option>
+                  ))}
+                  {mix && <option value={SOME_PAGES}>Some pages in colour</option>}
+                </select>
+              </div>
+            );
+          })}
+          {service.pricing_method === "printing" && draft.colourPages !== null && (
+            <div className="field">
+              <label htmlFor={`${idPrefix}_colour_pages`}>Colour pages (the rest black and white)</label>
+              <input
+                id={`${idPrefix}_colour_pages`}
+                value={draft.colourPages}
+                onChange={(event) => onChange({ ...draft, colourPages: event.target.value })}
+                maxLength={300}
+                autoComplete="off"
+                placeholder="e.g. 1, 3, 7-9"
+              />
             </div>
-          ))}
+          )}
           {(service.pricing_method === "printing" || service.pricing_method === "tiered") && (
             <div className="field field--short">
               <label htmlFor={`${idPrefix}_pages`}>{service.pricing_method === "printing" ? "Pages per copy" : "Pages per document"}</label>

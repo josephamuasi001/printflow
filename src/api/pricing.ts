@@ -354,6 +354,8 @@ export interface CalculationRequest {
   width_m?: string | null;
   height_m?: string | null;
   addons: { key: string; quantity: string }[];
+  /** K1 some pages in colour: e.g. "1, 3, 7-9". */
+  colour_pages?: string | null;
 }
 
 export interface ChargeRecord {

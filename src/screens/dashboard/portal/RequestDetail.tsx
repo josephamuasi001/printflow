@@ -302,6 +302,7 @@ function ChoicesSummary({ inputs }: { inputs: Record<string, unknown> }) {
       parts.push(`${key.replace(/_/g, " ")}: ${String(value).replace(/_/g, " ")}`);
     }
   }
+  if (typeof inputs.colour_pages === "string") parts.push(`colour only on pages ${inputs.colour_pages.split(",").join(", ")}`);
   if (inputs.sides) parts.push(`${String(inputs.sides)}-sided`);
   if (inputs.pages) parts.push(`${String(inputs.pages)} pages`);
   if (inputs.width_mm && inputs.height_mm) parts.push(`${String(inputs.width_mm)} × ${String(inputs.height_mm)} mm`);
