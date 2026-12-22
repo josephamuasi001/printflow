@@ -56,6 +56,8 @@ COLLECTED = "collected"
 CANCELLED = "cancelled"
 
 ORDER_STATUSES = (RECEIVED, IN_PROGRESS, READY_FOR_PICKUP, COLLECTED, CANCELLED)
+# Migration 0015 (C2): only unpaid orders are deleted, and a deletion is final.
+ORDER_TRIGGERS: frozenset[str] = frozenset({"trg_orders_delete_only_unpaid", "trg_orders_deletion_final"})
 OPEN_STATUSES = (RECEIVED, IN_PROGRESS, READY_FOR_PICKUP)
 STATUS_LABELS = {
     RECEIVED: "Received",
@@ -120,6 +122,10 @@ class Order(UUIDPrimaryKeyMixin, TimestampMixin, Base):
             name="payment_choice_valid",
         ),
         CheckConstraint("(payment_choice IS NULL) = (payment_choice_at IS NULL)", name="payment_choice_recorded"),
+        CheckConstraint(
+            "(deleted_at IS NULL) = (deleted_by_employee_id IS NULL) AND (deleted_at IS NULL) = (delete_reason IS NULL)",
+            name="deletion_recorded",
+        ),
         Index("ix_orders_source_status", "source", "status"),
     )
 
@@ -162,6 +168,12 @@ class Order(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     # Portal orders only: how the customer said they will pay, and when.
     payment_choice: Mapped[str | None] = mapped_column(String(20), nullable=True)
     payment_choice_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
+    # C2: an unwanted, unpaid order is deleted by marking it (migration 0015).
+    deleted_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
+    deleted_by_employee_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUIDType, ForeignKey("employees.id", ondelete="RESTRICT"), nullable=True, index=True
+    )
+    delete_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     @property
     def is_open(self) -> bool:

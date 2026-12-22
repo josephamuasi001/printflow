@@ -12,7 +12,7 @@ from backend.app.models.cost_list import COST_LIST_TRIGGERS, CostListServiceTerm
 from backend.app.models.document import DOCUMENT_TRIGGERS, Document
 from backend.app.models.employee import Employee
 from backend.app.models.employee_session import EmployeeSession
-from backend.app.models.order import Order
+from backend.app.models.order import ORDER_TRIGGERS, Order
 from backend.app.models.order_adjustment import ORDER_ADJUSTMENT_TRIGGERS, OrderAdjustment
 from backend.app.models.order_event import ORDER_EVENT_TRIGGERS, OrderEvent
 from backend.app.models.order_line import OrderLine
@@ -36,6 +36,8 @@ PROTECTED_TABLE_TRIGGERS: dict[str, frozenset[str]] = {
     "app_metadata": PROTECTION_TRIGGERS,
     "audit_log": AUDIT_LOG_TRIGGERS,
     "order_events": ORDER_EVENT_TRIGGERS,
+    # C2 (0015): only unpaid orders are deleted, and a deletion is final.
+    "orders": ORDER_TRIGGERS,
     # Phase 6: catalogue keys never change and catalogue rows are archived,
     # not deleted; published price lists can never change.
     **CATALOGUE_TRIGGERS,

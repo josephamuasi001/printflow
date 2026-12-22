@@ -14,7 +14,10 @@ from backend.app.db.mixins import UUIDPrimaryKeyMixin
 from backend.app.db.types import Pesewas, UTCDateTime, UUIDType
 
 PAYMENT_METHODS = ("cash", "mobile_money", "bank_transfer")
-PAYMENT_TRIGGERS: frozenset[str] = frozenset({"trg_payments_no_update", "trg_payments_no_delete"})
+PAYMENT_TRIGGERS: frozenset[str] = frozenset(
+    # trg_payments_not_on_deleted_order: migration 0015 (C2).
+    {"trg_payments_no_update", "trg_payments_no_delete", "trg_payments_not_on_deleted_order"}
+)
 
 
 def _now() -> datetime:
