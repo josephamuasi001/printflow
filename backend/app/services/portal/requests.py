@@ -69,7 +69,7 @@ from backend.app.services import audit, order_pricing, order_progress
 from backend.app.services import orders as order_service
 from backend.app.services.auth import validate_full_name
 from backend.app.services.customers import normalise_phone
-from backend.app.services.documents import records, storage
+from backend.app.services.documents import isolation, records, storage
 from backend.app.services.documents.records import STATUS_FOR_TYPE, FileRefusedError, Received
 from backend.app.services.portal import PortalError, counting, print_options
 from backend.app.services.pricing import engine
@@ -542,6 +542,10 @@ def record_file(
     item_id = new_id()
     target = storage.portal_draft_path(documents_dir, item_id)
     os.replace(received.path, target)
+    picture = storage.portal_thumbnail_path(documents_dir, item_id)
+    if detected in PRICED_TYPES:
+        # D1: a small picture of the first page (in the separate checking process).
+        isolation.run_thumbnail(target, detected, picture)
     try:
         with database.transaction() as session:
             submission = _draft(session, token)
@@ -574,6 +578,7 @@ def record_file(
             return _view(session, submission)
     except BaseException:
         storage.discard(target)
+        storage.discard(picture)
         raise
 
 
@@ -632,6 +637,7 @@ def remove_file(database: Database, documents_dir: Path, token: str | None, item
         session.flush()
         view = _view(session, submission)
     storage.discard(storage.portal_draft_path(documents_dir, item_id))
+    storage.discard(storage.portal_thumbnail_path(documents_dir, item_id))
     return view
 
 

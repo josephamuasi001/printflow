@@ -296,7 +296,7 @@ def test_pages_and_assets_are_served_with_a_strict_policy(
         assert page.headers["content-security-policy"] == PAGE_CSP
         assert "unsafe-inline" not in PAGE_CSP and "http" not in PAGE_CSP
         html = page.text
-        assert 'class="wordmark shop-name"' in html  # filled with the shop's name (S3)
+        assert 'class="shop-name' in html  # filled with the shop's name (S3)
         # No inline scripts, styles or event handlers (the CSP would block them anyway).
         assert " style=" not in html and " onclick=" not in html and "<style" not in html
         assert html.count("<script") == html.count('<script src="/static/')

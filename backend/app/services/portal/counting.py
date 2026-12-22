@@ -74,6 +74,8 @@ def count_next(database: Database, documents_dir: Path) -> uuid.UUID | None:
             count = result.get("page_count")
             if result.get("ok") and isinstance(count, int) and 1 <= count <= records.MAX_PAGE_COUNT:
                 pages = count
+                # D1: the first page as a small picture, from the PDF Office made.
+                isolation.run_thumbnail(made["pdf"], "pdf", storage.portal_thumbnail_path(documents_dir, item.id))
         else:
             logger.info("A customer's draft file was not counted by Office (%s)", made.get("code"))
     except Exception:

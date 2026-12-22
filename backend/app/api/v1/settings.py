@@ -133,6 +133,7 @@ class ShopProfileOut(BaseModel):
     momo_number: str | None
     momo_name: str | None
     receipt_footer: str | None
+    portal_colour: str | None  # D2: the customer page's colour ("#RRGGBB"; null: PrintFlow orange)
     # False until the owner has given the shop's name.
     set_up: bool
 
@@ -146,6 +147,7 @@ class ShopProfileRequest(BaseModel):
     momo_number: Annotated[str | None, Field(max_length=200)] = None
     momo_name: Annotated[str | None, Field(max_length=200)] = None
     receipt_footer: Annotated[str | None, Field(max_length=600)] = None
+    portal_colour: Annotated[str | None, Field(max_length=20)] = None
 
 
 def _shop_out(profile: shop_service.ShopProfile) -> ShopProfileOut:
@@ -156,6 +158,7 @@ def _shop_out(profile: shop_service.ShopProfile) -> ShopProfileOut:
         momo_number=profile.momo_number,
         momo_name=profile.momo_name,
         receipt_footer=profile.receipt_footer,
+        portal_colour=profile.portal_colour,
         set_up=profile.is_set_up,
     )
 

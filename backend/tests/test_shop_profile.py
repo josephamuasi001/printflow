@@ -49,6 +49,7 @@ def test_a_new_installation_has_no_shop_yet(client: TestClient, staff: Staff) ->
         "momo_number": None,
         "momo_name": None,
         "receipt_footer": None,
+        "portal_colour": None,
         "set_up": False,
     }
 
@@ -65,6 +66,7 @@ def test_the_owner_saves_the_shop_details(client: TestClient, staff: Staff, data
         "momo_number": "+233 24 555 0102",
         "momo_name": "Accra Print Hub Ltd",
         "receipt_footer": "Thank you for printing with us!",
+        "portal_colour": None,
         "set_up": True,
     }
     # Before sign-in only the name; signed-in staff read everything.
@@ -115,3 +117,14 @@ def test_details_are_checked(client: TestClient, staff: Staff) -> None:  # noqa:
     assert put(client, owner, {**FULL, "colour": "blue"}).status_code == 422  # unknown fields refused
     # Only the name is needed.
     assert ok(put(client, owner, {"name": "Kumasi Copies"}))["phone"] is None
+
+
+def test_the_customer_page_colour(client: TestClient, staff: Staff) -> None:  # noqa: F811
+    """D2: the shop's own colour on the customer pages; too pale for white writing is refused."""
+    owner = staff.owner
+    saved = ok(put(client, owner, {**FULL, "portal_colour": "#2563eb"}))
+    assert saved["portal_colour"] == "#2563EB"
+    assert error(put(client, owner, {**FULL, "portal_colour": "#F59E0B"})) == (422, "portal_colour_too_pale")
+    assert error(put(client, owner, {**FULL, "portal_colour": "blue"})) == (422, "invalid_portal_colour")
+    assert error(put(client, owner, {**FULL, "portal_colour": "#12345"})) == (422, "invalid_portal_colour")
+    assert ok(put(client, owner, {**FULL, "portal_colour": ""}))["portal_colour"] is None  # back to orange

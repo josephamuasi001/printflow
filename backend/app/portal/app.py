@@ -56,7 +56,7 @@ from typing import Annotated, Any, Literal
 
 import anyio
 from fastapi import APIRouter, Depends, FastAPI, Header, Request
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from fastapi import Path as Path_
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt
 from starlette.datastructures import Headers, MutableHeaders
@@ -81,8 +81,10 @@ logger = logging.getLogger("printflow.portal")
 
 TOKEN_HEADER = "X-Portal-Token"
 API_CSP = "default-src 'none'; frame-ancestors 'none'"
+# D1: img-src also allows blob: so the page can show the first-page pictures it
+# fetched itself (with the private token in a header, never in an address).
 PAGE_CSP = (
-    "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; "
+    "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob:; connect-src 'self'; "
     "form-action 'none'; base-uri 'none'; frame-ancestors 'none'"
 )
 SECURITY_HEADERS = {
@@ -207,6 +209,9 @@ class OptionsOut(BaseModel):
     max_request_mb: int
     max_copies: int
     accepted_extensions: list[str]
+    # D3: Mobile Money can be chosen before sending (both set, or both null: cash only).
+    momo_number: str | None = None
+    momo_name: str | None = None
 
 
 class FileOut(BaseModel):
@@ -223,6 +228,8 @@ class FileOut(BaseModel):
     price_pesewas: int | None
     price: str | None
     unpriced_reason: str | None
+    # D1: a small picture of the first page can be fetched (.../files/{id}/thumbnail).
+    has_thumbnail: bool = False
 
 
 class QuoteOut(BaseModel):
@@ -276,6 +283,7 @@ class ShopOut(BaseModel):
     name: str | None
     phone: str | None
     location: str | None
+    colour: str  # D2: the shop's accent colour ("#RRGGBB"; PrintFlow orange by default)
 
 
 class StepOut(BaseModel):
@@ -314,7 +322,7 @@ def _ghs(pesewas: int | None) -> str | None:
     return None if pesewas is None else f"GHS {money.format_amount(pesewas)}"
 
 
-def _file_out(item: Any) -> FileOut:
+def _file_out(item: Any, documents_dir: Path | None = None) -> FileOut:
     chosen = None
     if item.pricing_inputs is not None:
         chosen = print_options.choices_of(order_pricing.inputs_from_json(item.pricing_inputs))
@@ -332,16 +340,17 @@ def _file_out(item: Any) -> FileOut:
         price_pesewas=item.estimate_pesewas,
         price=_ghs(item.estimate_pesewas),
         unpriced_reason=item.unpriced_reason,
+        has_thumbnail=documents_dir is not None and (documents_dir / storage.PORTAL_THUMBNAILS / f"{item.id.hex}.png").is_file(),
     )
 
 
-def _draft_out(view: portal_requests.DraftView) -> dict[str, Any]:
+def _draft_out(view: portal_requests.DraftView, documents_dir: Path | None = None) -> dict[str, Any]:
     s = view.submission
     return {
         "reference": s.reference,
         "status": s.status,
         "expires_at": s.expires_at,
-        "files": [_file_out(i) for i in view.items],
+        "files": [_file_out(i, documents_dir) for i in view.items],
         "quote": QuoteOut(
             total_pesewas=view.estimate.total_pesewas,
             total=_ghs(view.estimate.total_pesewas) or "",
@@ -456,6 +465,8 @@ def create_portal_app(
             max_request_mb=portal_requests.MAX_REQUEST_BYTES // (1024 * 1024),
             max_copies=portal_model.MAX_COPIES,
             accepted_extensions=list(portal_requests.PORTAL_EXTENSIONS),
+            momo_number=portal_settings.get_settings(database).momo_number,
+            momo_name=portal_settings.get_settings(database).momo_name,
         )
 
     @keyed.post("/requests", response_model=StartOut, status_code=201)
@@ -471,7 +482,7 @@ def create_portal_app(
     @keyed.get("/request", response_model=DraftOut)
     def get_draft(token: Token) -> DraftOut:
         with translate_service_errors():
-            return DraftOut(**_draft_out(portal_requests.get_draft(database, token)))
+            return DraftOut(**_draft_out(portal_requests.get_draft(database, token), documents_dir))
 
     @keyed.post("/request/files", response_model=DraftOut, status_code=201)
     async def upload(request: Request, token: Token) -> DraftOut:
@@ -504,7 +515,19 @@ def create_portal_app(
         # P5: an Office file waits for its pages to be counted by the worker.
         if wake_preparation is not None and view.estimate.counting_items:
             wake_preparation()
-        return DraftOut(**_draft_out(view))
+        return DraftOut(**_draft_out(view, documents_dir))
+
+    @keyed.get("/request/files/{item_id}/thumbnail", include_in_schema=False)
+    def thumbnail(item_id: uuid.UUID, token: Token) -> Response:
+        """D1: the small first-page picture of one of the customer's own draft files."""
+        with translate_service_errors():
+            view = portal_requests.get_draft(database, token)  # checks the private token
+        if not any(item.id == item_id for item in view.items):
+            raise ApiError(404, "Not found.", code="not_found")
+        path = documents_dir / storage.PORTAL_THUMBNAILS / f"{item_id.hex}.png"
+        if not path.is_file():
+            raise ApiError(404, "No picture yet.", code="not_found")
+        return Response(content=path.read_bytes(), media_type="image/png", headers={"Cache-Control": "no-store"})
 
     @keyed.put("/request/files/{item_id}", response_model=DraftOut)
     def set_choices(item_id: uuid.UUID, body: ChoicesIn, token: Token) -> DraftOut:
@@ -512,12 +535,12 @@ def create_portal_app(
             colour=body.colour, sides=body.sides, copies=body.copies, laminate=body.laminate, note=body.note
         )
         with translate_service_errors():
-            return DraftOut(**_draft_out(portal_requests.set_choices(database, token, item_id, choices)))
+            return DraftOut(**_draft_out(portal_requests.set_choices(database, token, item_id, choices), documents_dir))
 
     @keyed.delete("/request/files/{item_id}", response_model=DraftOut)
     def remove_file(item_id: uuid.UUID, token: Token) -> DraftOut:
         with translate_service_errors():
-            return DraftOut(**_draft_out(portal_requests.remove_file(database, documents_dir, token, item_id)))
+            return DraftOut(**_draft_out(portal_requests.remove_file(database, documents_dir, token, item_id), documents_dir))
 
     @keyed.post("/request/submit", response_model=TrackOut)
     def submit(body: SubmitRequest, token: Token) -> TrackOut:
@@ -535,7 +558,7 @@ def create_portal_app(
                     409,
                     "The price has changed. Please check the new price and confirm.",
                     code="price_changed",
-                    details={"request": DraftOut(**_draft_out(result.view)).model_dump(mode="json")},
+                    details={"request": DraftOut(**_draft_out(result.view, documents_dir)).model_dump(mode="json")},
                 )
             view = portal_requests.track(database, token)
         if wake_preparation is not None:
@@ -545,7 +568,12 @@ def create_portal_app(
     @app.get("/api/shop", response_model=ShopOut)
     def shop_details() -> ShopOut:
         profile = shop_service.get_profile(database)
-        return ShopOut(name=profile.name, phone=profile.phone, location=profile.location)
+        return ShopOut(
+            name=profile.name,
+            phone=profile.phone,
+            location=profile.location,
+            colour=profile.portal_colour or shop_service.DEFAULT_PORTAL_COLOUR,
+        )
 
     @app.get("/api/track", response_model=TrackOut)
     def track(token: Token) -> TrackOut:

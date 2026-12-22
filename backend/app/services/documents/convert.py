@@ -131,6 +131,30 @@ def _text_pdf(pymupdf: Any, source: Path, encoding: str) -> Any:
     return output
 
 
+THUMBNAIL_LONG_SIDE_PX = 240  # D1: the small first-page picture on a customer's file card
+
+
+def thumbnail(source: str, kind: str, out_file: str) -> dict[str, Any]:
+    """D1: draw only the first page, small, as a PNG (in the checking process)."""
+    try:
+        pymupdf = _pymupdf()
+        if kind == doc.PDF:
+            document = pymupdf.open(Path(source), filetype="pdf")
+        elif kind in (doc.JPEG, doc.PNG):
+            document = _image_pdf(pymupdf, Path(source))
+        else:
+            return {"ok": False, "code": "not_convertible", "message": "No picture for this type of file."}
+        with document:
+            if document.page_count < 1:
+                return {"ok": False, "code": "conversion_error", "message": "The file has no pages."}
+            page = document.load_page(0)
+            zoom = THUMBNAIL_LONG_SIDE_PX / max(page.rect.width, page.rect.height, 1)
+            page.get_pixmap(matrix=pymupdf.Matrix(zoom, zoom), alpha=False).save(out_file)
+        return {"ok": True}
+    except Exception:  # noqa: BLE001
+        return {"ok": False, "code": "conversion_error", "message": "No picture could be made."}
+
+
 def _previews(pymupdf: Any, document: Any, folder: Path) -> int:
     folder.mkdir(parents=True, exist_ok=True)
     count = min(document.page_count, MAX_PREVIEW_PAGES)

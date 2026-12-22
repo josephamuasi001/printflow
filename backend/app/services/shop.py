@@ -57,6 +57,8 @@ class ShopProfile:
     momo_number: str | None = None
     momo_name: str | None = None
     receipt_footer: str | None = None
+    # D2: the customer page's accent colour, "#RRGGBB" (None: PrintFlow orange).
+    portal_colour: str | None = None
 
     @property
     def is_set_up(self) -> bool:
@@ -135,6 +137,7 @@ def clean_profile(
     momo_number: str | None = None,
     momo_name: str | None = None,
     receipt_footer: str | None = None,
+    portal_colour: str | None = None,
 ) -> ShopProfile:
     """Checked, tidied details; the name is required, everything else optional."""
     profile = ShopProfile(
@@ -142,9 +145,44 @@ def clean_profile(
         phone=_phone(phone, "phone", "shop's phone number"),
         location=_text(location, "location", "location", LOCATION_MAX_LENGTH),
         receipt_footer=_text(receipt_footer, "receipt_footer", "receipt message", RECEIPT_FOOTER_MAX_LENGTH),
+        portal_colour=clean_colour(portal_colour),
     )
     number, account = clean_momo(momo_number, momo_name)
     return replace(profile, momo_number=number, momo_name=account)
+
+
+_COLOUR = re.compile(r"#[0-9a-fA-F]{6}")
+DEFAULT_PORTAL_COLOUR = "#EA580C"  # PrintFlow orange (D2)
+MIN_CONTRAST_WITH_WHITE = 3.0  # white button text stays readable (WCAG large/bold text)
+
+
+def _luminance(colour: str) -> float:
+    def channel(hex_pair: str) -> float:
+        value = int(hex_pair, 16) / 255
+        return value / 12.92 if value <= 0.03928 else ((value + 0.055) / 1.055) ** 2.4
+
+    r, g, b = (channel(colour[i : i + 2]) for i in (1, 3, 5))
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b
+
+
+def contrast_with_white(colour: str) -> float:
+    return 1.05 / (_luminance(colour) + 0.05)
+
+
+def clean_colour(raw: str | None) -> str | None:
+    """D2: "#RRGGBB" dark enough for white text on it, or None (PrintFlow orange)."""
+    text = (raw or "").strip()
+    if not text:
+        return None
+    if not _COLOUR.fullmatch(text):
+        raise ShopInputError("invalid_portal_colour", "Choose a colour such as #EA580C.", "portal_colour")
+    if contrast_with_white(text) < MIN_CONTRAST_WITH_WHITE:
+        raise ShopInputError(
+            "portal_colour_too_pale",
+            "That colour is too pale: white writing on it would be hard to read. Choose a darker one.",
+            "portal_colour",
+        )
+    return text.upper()
 
 
 def clean_momo(momo_number: str | None, momo_name: str | None) -> tuple[str | None, str | None]:

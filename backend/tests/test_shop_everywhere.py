@@ -46,10 +46,15 @@ def _legacy_momo(database: Database, number: str, name: str) -> None:
 def test_customer_pages_get_the_shops_name_and_contacts(
     client: TestClient, staff: Staff, portal: TestClient  # noqa: F811
 ) -> None:
-    assert ok(portal.get("/api/shop")) == {"name": None, "phone": None, "location": None}
+    assert ok(portal.get("/api/shop")) == {"name": None, "phone": None, "location": None, "colour": "#EA580C"}
     _save_shop(client, staff.owner, phone="024 555 0101", location="Lamashegu", momo_number="024 555 0102", momo_name="Tamale Prints")
     # Name and contacts only: never the MoMo details (those come with an order's payment).
-    assert ok(portal.get("/api/shop")) == {"name": "Tamale Prints", "phone": "024 555 0101", "location": "Lamashegu"}
+    assert ok(portal.get("/api/shop")) == {
+        "name": "Tamale Prints",
+        "phone": "024 555 0101",
+        "location": "Lamashegu",
+        "colour": "#EA580C",
+    }
 
 
 def test_customer_pages_never_say_faya() -> None:

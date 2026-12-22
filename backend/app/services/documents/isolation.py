@@ -38,7 +38,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from backend.app.services.documents.checker import CHECK_FILE_FLAG, PREPARE_FLAG
+from backend.app.services.documents.checker import CHECK_FILE_FLAG, PREPARE_FLAG, THUMBNAIL_FLAG
 
 logger = logging.getLogger("printflow.documents")
 
@@ -97,6 +97,26 @@ def run_preparation(
     command = _command or [*prefix, PREPARE_FLAG, str(source), kind, encoding or "-", str(out_dir)]
     limit = PREPARATION_TIMEOUT_SECONDS if timeout is None else timeout
     return _run(command, environment, limit, _validated_preparation)
+
+
+THUMBNAIL_TIMEOUT_SECONDS = 30.0
+
+
+def run_thumbnail(source: Path, kind: str, out_file: Path, *, timeout: float = THUMBNAIL_TIMEOUT_SECONDS) -> bool:
+    """D1: draw the first page of ``source`` (PDF or picture) into ``out_file``
+    in the separate checking process. True when the picture was made."""
+    prefix, environment = _checker_prefix()
+    result = _run([*prefix, THUMBNAIL_FLAG, str(source), kind, str(out_file)], environment, timeout, _validated_thumbnail)
+    return bool(result.get("ok")) and out_file.is_file()
+
+
+def _validated_thumbnail(raw: bytes) -> dict[str, Any]:
+    """Accept only ``{"ok": true}``; anything else means no picture."""
+    try:
+        result = json.loads(raw)
+    except ValueError:
+        return {"ok": False}
+    return {"ok": True} if isinstance(result, dict) and result.get("ok") is True else {"ok": False}
 
 
 def run_checks(

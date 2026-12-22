@@ -282,6 +282,16 @@ def portal_draft_path(documents_dir: Path, item_id: uuid.UUID) -> Path:
     return folder / item_id.hex
 
 
+PORTAL_THUMBNAILS = "portal-thumbnails"
+
+
+def portal_thumbnail_path(documents_dir: Path, item_id: uuid.UUID) -> Path:
+    """D1: the small first-page picture of a customer's draft file."""
+    folder = documents_dir / PORTAL_THUMBNAILS
+    folder.mkdir(parents=True, exist_ok=True)
+    return folder / f"{item_id.hex}.png"
+
+
 def clean_portal_drafts(documents_dir: Path, keep: set[uuid.UUID]) -> int:
     """Delete draft files whose item no longer exists (``keep``: the ids of
     items in drafts). Only plain files named by an id hex are touched."""
@@ -298,4 +308,13 @@ def clean_portal_drafts(documents_dir: Path, keep: set[uuid.UUID]) -> int:
                     removed += 1
                 except OSError:
                     logger.warning("Could not delete an abandoned portal file")
+    thumbs = documents_dir / PORTAL_THUMBNAILS
+    if thumbs.is_dir():
+        for entry in thumbs.iterdir():
+            if entry.is_file() and not entry.is_symlink() and re.fullmatch(r"[0-9a-f]{32}\.png", entry.name):
+                if entry.name[:32] not in wanted:
+                    try:
+                        discard(entry)
+                    except OSError:
+                        logger.warning("Could not delete an old portal picture")
     return removed

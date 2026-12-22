@@ -17,13 +17,15 @@ import sys
 
 CHECK_FILE_FLAG = "--check-file"
 PREPARE_FLAG = "--prepare"
+THUMBNAIL_FLAG = "--thumbnail"  # D1: ``--thumbnail <path> <type> <out.png>``
 
 
 def main(argv: list[str]) -> int:
     """``<path> <type>`` checks a file; ``--prepare <path> <type> <encoding>
     <out dir>`` makes its prepared PDF and previews (convert.py)."""
     preparing = bool(argv) and argv[0] == PREPARE_FLAG
-    if (preparing and len(argv) != 5) or (not preparing and len(argv) != 2):
+    drawing = bool(argv) and argv[0] == THUMBNAIL_FLAG
+    if (preparing and len(argv) != 5) or (drawing and len(argv) != 4) or (not preparing and not drawing and len(argv) != 2):
         return 2
     # Keep a private copy of stdout for the verdict, then silence fd 1 and 2.
     verdict = os.fdopen(os.dup(1), "wb")
@@ -36,6 +38,10 @@ def main(argv: list[str]) -> int:
         from backend.app.services.documents import convert  # noqa: PLC0415
 
         result = convert.prepare(*argv[1:])
+    elif drawing:
+        from backend.app.services.documents import convert  # noqa: PLC0415
+
+        result = convert.thumbnail(*argv[1:])
     else:
         from backend.app.services.documents import analysis  # noqa: PLC0415
 
