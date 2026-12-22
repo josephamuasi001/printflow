@@ -1,9 +1,10 @@
-import { ChevronRight, Printer, QrCode, Store } from "lucide-react";
+import { ChevronRight, Download, Printer, QrCode, Store } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import type { Employee, SessionInfo } from "../api/auth";
 import type { CustomerRecord } from "../api/customers";
 import { getPortalStatus } from "../api/portal";
+import { findUpdate } from "../api/updates";
 import { getShop, type ShopProfile } from "../api/shop";
 import { CustomersPage } from "../screens/dashboard/customers/CustomersPage";
 import { OrdersPage, type OrdersRequest } from "../screens/dashboard/orders/OrdersPage";
@@ -47,6 +48,9 @@ const ENTRANCE_MS = 900;
  * Hiding a section is a convenience. The backend refuses the section's API
  * calls for anyone without the permission, whatever React shows.
  */
+/** The quiet update check runs once per run of PrintFlow, not on every sign-in. */
+let updateCheckDone = false;
+
 export function DashboardLayout({ employee, session, versionLabel, refreshMe, onSignOut, onSwitchShop, onMovedOff }: Props) {
   const [current, setCurrent] = useState<SectionId>("overview");
   // Opening a section (again) starts it fresh; another section can ask it to
@@ -80,6 +84,19 @@ export function DashboardLayout({ employee, session, versionLabel, refreshMe, on
     };
   }, []);
   const remindShop = canSetUpShop && shop !== null && !shop.set_up && current !== "settings";
+
+  // 0.6.0: once per run of PrintFlow, look quietly for a newer signed version
+  // (owner only; no internet: nothing happens). Installing is always a choice.
+  const [updateVersion, setUpdateVersion] = useState<string | null>(null);
+  useEffect(() => {
+    if (!canSetUpShop || updateCheckDone) return undefined;
+    updateCheckDone = true;
+    let active = true;
+    findUpdate({ quiet: true }).then((found) => active && found && setUpdateVersion(found.version), () => undefined);
+    return () => {
+      active = false;
+    };
+  }, [canSetUpShop]);
 
   // P4: the Owner/Admin is told on every page when the printed QR code no
   // longer works (the PC got a new address) or the portal lost its address.
@@ -310,6 +327,18 @@ export function DashboardLayout({ employee, session, versionLabel, refreshMe, on
               </p>
               <button type="button" className="button button--small" onClick={() => open("settings")}>
                 Add shop details
+              </button>
+            </div>
+          )}
+          {updateVersion && current !== "settings" && (
+            <div className="shop-reminder" role="status">
+              <Download aria-hidden="true" size={18} />
+              <p>
+                <strong>PrintFlow {updateVersion} is available.</strong> Install it from Settings when nobody is in the middle
+                of an order.
+              </p>
+              <button type="button" className="button button--small" onClick={() => open("settings")}>
+                See update
               </button>
             </div>
           )}

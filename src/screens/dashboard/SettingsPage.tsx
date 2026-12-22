@@ -15,6 +15,7 @@ import {
 } from "../../api/shop";
 import { describeError, Field, FormError, Notice, type ErrorView } from "../../components/Form";
 import { MoveOffSection } from "./MoveOffSection";
+import { UpdatesSection } from "./UpdatesSection";
 
 interface Props {
   refreshMe: () => Promise<void>;
@@ -191,6 +192,7 @@ export function SettingsPage({ refreshMe, onShopChanged, onMovedOff }: Props) {
         </div>
       </form>
       <ShowGettingStarted />
+      <UpdatesSection />
       <MoveOffSection shopName={saved?.name ?? null} onMovedOff={onMovedOff} />
     </section>
   );

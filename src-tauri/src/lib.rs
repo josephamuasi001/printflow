@@ -19,6 +19,9 @@ use backend::BackendManager;
 pub fn run() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
+        // Updates from the published releases, signed with the owner's key; the
+        // owner chooses when to install (never automatic). See docs/release-0.6.0.md.
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(print_monitor::PrintMonitor::default())
         .setup(|app| {
             // %LOCALAPPDATA%\com.printflow.app - never the installation folder.

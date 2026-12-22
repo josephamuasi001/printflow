@@ -4234,3 +4234,26 @@ button.topbar__user:hover {
   background: none;
   cursor: pointer;
 }
+
+/* --- 0.6.0: updates ---------------------------------------------------------- */
+.updates {
+  margin-top: 24px;
+  padding-top: 16px;
+  border-top: 1px solid var(--color-border);
+}
+
+.update-ready {
+  padding: 12px 14px;
+  background: #eff6ff;
+  border: 1px solid #bfdbfe;
+  border-radius: var(--radius);
+}
+
+.update-ready p {
+  margin: 0 0 8px;
+}
+
+.update-notes {
+  white-space: pre-line;
+  color: var(--color-muted);
+}

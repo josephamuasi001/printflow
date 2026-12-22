@@ -1,6 +1,6 @@
 [package]
 name = "printflow"
-version = "0.5.0"
+version = "0.6.0"
 description = "PrintFlow desktop application"
 authors = ["PrintFlow"]
 edition = "2024"
@@ -22,6 +22,7 @@ tauri = { version = "2", features = [] }
 tauri-plugin-opener = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+tauri-plugin-updater = "2"
 
 # Direct access to Windows APIs for managing the backend process:
 # Job Objects (kill the whole backend process tree with PrintFlow), ToolHelp +
