@@ -2,7 +2,17 @@ import { Store } from "lucide-react";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 
 import { ApiError } from "../../api/client";
-import { getGettingStarted, getShop, saveShop, setGettingStartedHidden, SHOP_LIMITS, type GettingStarted, type ShopProfile } from "../../api/shop";
+import {
+  DEFAULT_PORTAL_COLOUR,
+  getGettingStarted,
+  getShop,
+  PORTAL_COLOURS,
+  saveShop,
+  setGettingStartedHidden,
+  SHOP_LIMITS,
+  type GettingStarted,
+  type ShopProfile,
+} from "../../api/shop";
 import { describeError, Field, FormError, Notice, type ErrorView } from "../../components/Form";
 import { MoveOffSection } from "./MoveOffSection";
 
@@ -14,7 +24,7 @@ interface Props {
   onMovedOff: (copyPath: string) => Promise<void>;
 }
 
-type Draft = Record<"name" | "phone" | "location" | "momo_number" | "momo_name" | "receipt_footer", string>;
+type Draft = Record<"name" | "phone" | "location" | "momo_number" | "momo_name" | "receipt_footer" | "portal_colour", string>;
 
 function draftOf(profile: ShopProfile): Draft {
   return {
@@ -24,6 +34,7 @@ function draftOf(profile: ShopProfile): Draft {
     momo_number: profile.momo_number ?? "",
     momo_name: profile.momo_name ?? "",
     receipt_footer: profile.receipt_footer ?? "",
+    portal_colour: profile.portal_colour ?? "",
   };
 }
 
@@ -79,6 +90,7 @@ export function SettingsPage({ refreshMe, onShopChanged, onMovedOff }: Props) {
         momo_number: draft.momo_number || null,
         momo_name: draft.momo_name || null,
         receipt_footer: draft.receipt_footer || null,
+        portal_colour: draft.portal_colour || null,
       });
       const first = !saved?.set_up;
       setSaved(profile);
@@ -143,6 +155,33 @@ export function SettingsPage({ refreshMe, onShopChanged, onMovedOff }: Props) {
             required={false}
             hint="e.g. Thank you for printing with us!"
           />
+        </div>
+        <h3>Customer page colour</h3>
+        <p className="muted">The colour of the buttons and highlights on the page customers use to send files.</p>
+        <div className="colour-choices" role="radiogroup" aria-label="Customer page colour">
+          {PORTAL_COLOURS.map((colour) => {
+            const chosen = (draft.portal_colour || DEFAULT_PORTAL_COLOUR).toUpperCase() === colour.value;
+            return (
+              <button
+                key={colour.value}
+                type="button"
+                role="radio"
+                aria-checked={chosen}
+                className={chosen ? `colour-swatch colour-swatch--${colour.name.toLowerCase()} colour-swatch--chosen` : `colour-swatch colour-swatch--${colour.name.toLowerCase()}`}
+                title={colour.name}
+                aria-label={colour.name}
+                onClick={() => setDraft({ ...draft, portal_colour: colour.value === DEFAULT_PORTAL_COLOUR ? "" : colour.value })}
+              />
+            );
+          })}
+          <label className="colour-own">
+            <input
+              type="color"
+              value={(draft.portal_colour || DEFAULT_PORTAL_COLOUR).toLowerCase()}
+              onChange={(event) => setDraft({ ...draft, portal_colour: event.target.value.toUpperCase() })}
+            />
+            Your own
+          </label>
         </div>
         <FormError error={error} />
         <div className="button-row">

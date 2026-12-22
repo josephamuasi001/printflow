@@ -11,11 +11,26 @@ export interface ShopProfile {
   momo_number: string | null;
   momo_name: string | null;
   receipt_footer: string | null;
+  /** D2: the customer pages' colour, "#RRGGBB" (null: PrintFlow orange). */
+  portal_colour: string | null;
   /** False until the owner has given the shop's name. */
   set_up: boolean;
 }
 
 export type ShopProfileInput = Omit<ShopProfile, "set_up" | "name"> & { name: string };
+
+/** D2: ready colours for the customer pages (all dark enough for white writing). */
+export const PORTAL_COLOURS: { value: string; name: string }[] = [
+  { value: "#EA580C", name: "Orange" },
+  { value: "#DC2626", name: "Red" },
+  { value: "#DB2777", name: "Pink" },
+  { value: "#7C3AED", name: "Purple" },
+  { value: "#2563EB", name: "Blue" },
+  { value: "#0F766E", name: "Teal" },
+  { value: "#16A34A", name: "Green" },
+  { value: "#1F2937", name: "Charcoal" },
+];
+export const DEFAULT_PORTAL_COLOUR = "#EA580C";
 
 export const SHOP_LIMITS = { name: 80, location: 120, momo_name: 80, receipt_footer: 200, phone: 30 };
 

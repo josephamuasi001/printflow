@@ -4167,3 +4167,70 @@ button.topbar__user:hover {
 .price-after-edit p {
   margin: 0 0 6px;
 }
+
+/* --- D1: first-page pictures on staff file cards ---------------------------- */
+.file-thumb {
+  flex: none;
+  width: 44px;
+  height: 58px;
+  object-fit: cover;
+  object-position: top;
+  background: #fff;
+  border: 1px solid var(--color-border);
+  border-radius: 6px;
+  box-shadow: var(--shadow-card);
+  animation: pf-pop 0.3s var(--ease-out) both;
+}
+
+/* --- D2: customer page colour ---------------------------------------------- */
+.colour-choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+  margin: 4px 0 16px;
+}
+
+.colour-swatch {
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  cursor: pointer;
+  border: 3px solid #fff;
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px var(--color-border);
+  transition: transform 0.15s var(--ease-out), box-shadow 0.15s ease;
+}
+
+.colour-swatch:hover {
+  transform: scale(1.08);
+}
+
+.colour-swatch--chosen {
+  box-shadow: 0 0 0 2px var(--color-text);
+}
+
+.colour-swatch--orange { background: #ea580c; }
+.colour-swatch--red { background: #dc2626; }
+.colour-swatch--pink { background: #db2777; }
+.colour-swatch--purple { background: #7c3aed; }
+.colour-swatch--blue { background: #2563eb; }
+.colour-swatch--teal { background: #0f766e; }
+.colour-swatch--green { background: #16a34a; }
+.colour-swatch--charcoal { background: #1f2937; }
+
+.colour-own {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  font-size: 0.9rem;
+}
+
+.colour-own input {
+  width: 36px;
+  height: 34px;
+  padding: 0;
+  border: none;
+  background: none;
+  cursor: pointer;
+}

@@ -6,6 +6,7 @@ import {
   describeSettings,
   downloadOriginal,
   downloadPrintFile,
+  getPreview,
   getPriceCheck,
   hasPrintFile,
   isConvertingOffice,
@@ -30,7 +31,7 @@ import {
 } from "../../../api/orders";
 import { recordPayment, type PaymentHistory, type PaymentMethod } from "../../../api/payments";
 import { FormError, Notice, type ErrorView } from "../../../components/Form";
-import { saveFile } from "../../../utils/files";
+import { dataUrl, saveFile } from "../../../utils/files";
 import { copiesLabel, formatDateTime, plural } from "../../../utils/format";
 import { formatPesewas } from "../../../utils/money";
 import { DocumentPreview } from "../documents/DocumentPreview";
@@ -426,6 +427,28 @@ function RejectOrder({ order, apply, disabled }: { order: Order; apply: Apply; d
   );
 }
 
+// --- D1: the first page as a small picture --------------------------------------------------
+
+/** The file's first page (its first preview), or nothing while there is none. */
+function FileThumb({ file }: { file: DocumentRecord }) {
+  const [image, setImage] = useState<string | null>(null);
+  useEffect(() => {
+    if (file.preview_pages < 1) return undefined;
+    let current = true;
+    getPreview(file.id, 1)
+      .then(dataUrl)
+      .then(
+        (url) => current && setImage(url),
+        () => undefined,
+      );
+    return () => {
+      current = false;
+    };
+  }, [file.id, file.preview_pages]);
+  if (!image) return null;
+  return <img className="file-thumb" src={image} alt="" />;
+}
+
 // --- P7: the price after an edit -------------------------------------------------------------
 
 /** When an edited file's pages no longer match its price: old and new price, one click to update. */
@@ -595,6 +618,7 @@ function OrderFiles({ orderId, mode, canManage, canPrint, canPrice, orderOpen, o
           return (
             <li key={file.id} className={isNext && mode === "print" ? "step-file step-file--next" : "step-file"}>
               <div className="step-file__head">
+                <FileThumb file={file} />
                 <strong className="document-name">{file.name}</strong>
                 <FileState file={file} />
               </div>
