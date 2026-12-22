@@ -69,13 +69,33 @@ export function PortalSetupTab({ canManage, explain }: Props) {
         <p className="status-row status-row--start">
           <span className={status.running ? "status-dot status-dot--ok" : status.enabled ? "status-dot status-dot--error" : "status-dot"} aria-hidden="true" />
           {status.running
-            ? `Running on ${status.host}:${status.port}. Customers on the shop's Wi-Fi can use it.`
+            ? `Running on ${status.listening_host ?? status.host}:${status.port}. Customers on the shop's Wi-Fi can use it.`
             : status.enabled
               ? "Turned on, but not running."
               : "Turned off. Customers cannot upload."}
         </p>
         {status.enabled && !status.running && status.error && (
           <p className="warning">{LISTEN_ERRORS[status.error] ?? status.error}</p>
+        )}
+        {status.qr_outdated && status.listening_host && (
+          <div className="qr-outdated" role="alert">
+            <p>
+              <strong>The printed QR code no longer works.</strong> The router gave this PC a new address (
+              {status.listening_host} instead of {status.host}). The portal moved with it, so customers can still order if they scan the new code
+              below. Print it and replace the old one, or give this PC a fixed address in the router (see below).
+            </p>
+            {canManage && (
+              <UseNewAddressButton
+                status={status}
+                explain={explain}
+                onSaved={async (next) => {
+                  setError(null);
+                  setMessage("The new address is saved. Print the QR code below and put it up in place of the old one.");
+                  await show(next);
+                }}
+              />
+            )}
+          </div>
         )}
         {status.enabled && (
           <p className="status-row status-row--start">
@@ -115,6 +135,7 @@ export function PortalSetupTab({ canManage, explain }: Props) {
               Customers must be on the shop's Wi-Fi. Before printing the code, give this PC a fixed address in the
               router (a "DHCP reservation"); if the address changes, printed codes stop working.
             </p>
+            <FixedAddressGuide address={status.listening_host ?? status.host} />
             <div className="button-row">
               {qr && (
                 <button type="button" className="button button--secondary button--icon" onClick={() => saveFile(qr.svg, "printflow-portal-qr.svg")}>
@@ -250,5 +271,69 @@ function NewKeyButton({ explain, onChanged }: { explain: (error: unknown) => Err
         </button>
       </div>
     </div>
+  );
+}
+
+/** P4: save the address the portal moved to, so the QR code to print is the right one from now on. */
+function UseNewAddressButton({
+  status,
+  explain,
+  onSaved,
+}: {
+  status: PortalStatus;
+  explain: (error: unknown) => ErrorView;
+  onSaved: (next: PortalStatus) => Promise<void>;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<ErrorView | null>(null);
+  async function save() {
+    setBusy(true);
+    setError(null);
+    try {
+      await onSaved(await savePortalSettings({ enabled: status.enabled, host: status.listening_host, port: status.port }));
+    } catch (caught) {
+      setError(explain(caught));
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <>
+      <button type="button" className="button" disabled={busy} onClick={() => void save()}>
+        {busy ? "Saving…" : `Use ${status.listening_host} from now on`}
+      </button>
+      <FormError error={error} />
+    </>
+  );
+}
+
+/** P4: how to keep the same QR code for good: a fixed address in the router. */
+function FixedAddressGuide({ address }: { address: string | null }) {
+  return (
+    <details className="fixed-address-guide">
+      <summary>How to keep the same QR code for good (5 minutes, once)</summary>
+      <ol>
+        <li>
+          On this PC, open a browser and go to the router's page. It is printed on a sticker under the router, usually{" "}
+          <code>192.168.1.1</code> or <code>192.168.0.1</code>. Sign in with the password on the same sticker.
+        </li>
+        <li>
+          Find <strong>DHCP</strong>, <strong>LAN</strong> or <strong>Address reservation</strong> (the name differs
+          between routers; on some it is under Advanced).
+        </li>
+        <li>
+          Choose <strong>Add reservation</strong>, pick this PC from the list of connected devices, and give it the address{" "}
+          <code>{address ?? "shown above"}</code>.
+        </li>
+        <li>Save. From now on this PC always gets the same address, so the printed QR code keeps working.</li>
+        <li>
+          If the router asks for a "MAC address", Windows shows it in Settings → Network &amp; internet → Wi-Fi → this
+          network → Properties ("Physical address").
+        </li>
+      </ol>
+      <p className="muted">
+        You only need to print a new code if you change the router, or if you make a new access key on purpose.
+      </p>
+    </details>
   );
 }

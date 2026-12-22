@@ -30,6 +30,10 @@ export interface PortalStatus {
   error: string | null;
   /** This PC's addresses on its networks. */
   addresses: string[];
+  /** P4: the address the portal really listens on now (null when not running). */
+  listening_host: string | null;
+  /** P4: the PC moved to a new address on the same Wi-Fi: a printed QR code no longer works. */
+  qr_outdated: boolean;
   /** Phase 12: the printing service customers order with (null: none). */
   print_service_id: string | null;
   /** That service's flat-fee extra used for lamination (null: not offered). */
@@ -132,6 +136,7 @@ export const UNPRICED_LABELS: Record<string, string> = {
 };
 
 export const LISTEN_ERRORS: Record<string, string> = {
+  address_gone: "This PC no longer has the portal's address on the shop's Wi-Fi (the router gave it another network, or it is not connected). Connect it to the shop's Wi-Fi, or choose its new address below and print a new QR code.",
   cannot_listen:
     "The portal could not start on this address and port. Check that the PC is still on that network and that no other program uses the port.",
   did_not_start: "The portal did not start. Try saving again; if it persists, restart PrintFlow.",

@@ -334,3 +334,30 @@ export function describeSettings(settings: Pick<PrintSettings, "paper" | "colour
   ];
   return parts.filter((part): part is string => Boolean(part)).join(" · ");
 }
+
+/** P7 "Done editing": the saved working copy becomes the line's new file. */
+export function replaceWithEditedCopy(documentId: string): Promise<DocumentRecord> {
+  return apiRequest(`${BASE}/${id(documentId)}/use-edited-copy`, { method: "POST" });
+}
+
+/** P7: does the file's page count still match its line's price? */
+export interface PriceCheck {
+  needed: boolean;
+  line_no: number | null;
+  pages_before: number | null;
+  pages_after: number | null;
+  subtotal_before_pesewas: number | null;
+  subtotal_after_pesewas: number | null;
+  /** The order has a payment: its prices cannot change. */
+  locked: boolean;
+  problem: string | null;
+}
+
+export function getPriceCheck(documentId: string): Promise<PriceCheck> {
+  return apiRequest(`${BASE}/${id(documentId)}/price-check`);
+}
+
+/** P7 "Update price": reprice the file's line; the customer's tracking page shows it. */
+export function updatePriceAfterEdit(documentId: string, version: number): Promise<{ order_id: string; version: number }> {
+  return apiRequest(`${BASE}/${id(documentId)}/update-price`, { method: "POST", body: { version } });
+}

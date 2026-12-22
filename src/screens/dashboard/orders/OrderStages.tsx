@@ -1,9 +1,12 @@
-import { Check, Eye, Printer } from "lucide-react";
+import { Check, Download, Eye, Printer } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 
 import { ApiError } from "../../../api/client";
 import {
   describeSettings,
+  downloadOriginal,
+  downloadPrintFile,
+  getPriceCheck,
   hasPrintFile,
   isConvertingOffice,
   isPreparing,
@@ -11,7 +14,10 @@ import {
   needsOfficePreparation,
   officeProgram,
   retryPreparation,
+  updatePriceAfterEdit,
+  replaceWithEditedCopy,
   type DocumentRecord,
+  type PriceCheck,
 } from "../../../api/documents";
 import {
   acceptOrder,
@@ -24,6 +30,7 @@ import {
 } from "../../../api/orders";
 import { recordPayment, type PaymentHistory, type PaymentMethod } from "../../../api/payments";
 import { FormError, Notice, type ErrorView } from "../../../components/Form";
+import { saveFile } from "../../../utils/files";
 import { copiesLabel, formatDateTime, plural } from "../../../utils/format";
 import { formatPesewas } from "../../../utils/money";
 import { DocumentPreview } from "../documents/DocumentPreview";
@@ -191,6 +198,9 @@ export function OrderStepPanel(props: StepPanelProps) {
         mode={mode}
         canManage={documents.canManage}
         canPrint={documents.canPrint}
+        canPrice={order.pricing !== undefined}
+        orderOpen={order.status === "received" || order.status === "in_progress" || order.status === "ready_for_pickup"}
+        orderVersion={order.version}
         nextFileId={progress.next_file?.id ?? null}
         explain={explain}
         onPrint={props.onPrintFile}
@@ -416,6 +426,74 @@ function RejectOrder({ order, apply, disabled }: { order: Order; apply: Apply; d
   );
 }
 
+// --- P7: the price after an edit -------------------------------------------------------------
+
+/** When an edited file's pages no longer match its price: old and new price, one click to update. */
+function PriceAfterEdit({
+  file,
+  orderVersion,
+  explain,
+  onUpdated,
+}: {
+  file: DocumentRecord;
+  orderVersion: number;
+  explain: (error: unknown) => ErrorView;
+  onUpdated: () => void;
+}) {
+  const [check, setCheck] = useState<PriceCheck | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<ErrorView | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    getPriceCheck(file.id)
+      .then((result) => active && setCheck(result))
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [file.id, file.page_count, orderVersion]);
+
+  if (!check?.needed) return null;
+
+  async function update() {
+    setBusy(true);
+    setError(null);
+    try {
+      await updatePriceAfterEdit(file.id, orderVersion);
+      onUpdated();
+    } catch (caught) {
+      setError(explain(caught));
+      setBusy(false);
+    }
+  }
+
+  const before = check.subtotal_before_pesewas;
+  const after = check.subtotal_after_pesewas;
+  return (
+    <div className="price-after-edit" role="status">
+      <p>
+        <strong>
+          Now {plural(check.pages_after ?? 0, "page")} (was {check.pages_before}).
+        </strong>{" "}
+        {after !== null && before !== null
+          ? `Price ${formatPesewas(before)} → ${formatPesewas(after)}.`
+          : check.problem ?? "Price this line by hand."}
+      </p>
+      {check.locked ? (
+        <p className="muted">This order already has a payment, so its prices cannot change.</p>
+      ) : (
+        after !== null && (
+          <button type="button" className="button button--small" disabled={busy} onClick={() => void update()}>
+            {busy ? "Updating…" : "Update price"}
+          </button>
+        )
+      )}
+      <FormError error={error} />
+    </div>
+  );
+}
+
 // --- Files and Print -------------------------------------------------------------------------
 
 const POLL_MS = 3000;
@@ -425,6 +503,10 @@ interface OrderFilesProps {
   mode: "review" | "print";
   canManage: boolean;
   canPrint: boolean;
+  /** P7: this employee sees prices (and may update them after an edit). */
+  canPrice: boolean;
+  orderOpen: boolean;
+  orderVersion: number;
   nextFileId: string | null;
   explain: (error: unknown) => ErrorView;
   onPrint: (file: { id: string; name: string }) => void;
@@ -433,7 +515,7 @@ interface OrderFilesProps {
 }
 
 /** The order's files as cards: what each is, how the customer wants it, and its one action. */
-function OrderFiles({ orderId, mode, canManage, canPrint, nextFileId, explain, onPrint, onChanged, refreshKey }: OrderFilesProps) {
+function OrderFiles({ orderId, mode, canManage, canPrint, canPrice, orderOpen, orderVersion, nextFileId, explain, onPrint, onChanged, refreshKey }: OrderFilesProps) {
   const [files, setFiles] = useState<DocumentRecord[] | null>(null);
   const [error, setError] = useState<ErrorView | null>(null);
   const [message, setMessage] = useState<string | null>(null);
@@ -475,6 +557,22 @@ function OrderFiles({ orderId, mode, canManage, canPrint, nextFileId, explain, o
       else setError({ message: result.message, items: [] });
       await load();
       onChanged();
+    } catch (caught) {
+      setError(explain(caught));
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  /** P6: save the customer's original (or the PDF made from it) to the PC's Downloads folder. */
+  async function download(file: DocumentRecord, pdf: boolean) {
+    setBusyId(file.id);
+    setError(null);
+    try {
+      const blob = pdf ? await downloadPrintFile(file.id) : await downloadOriginal(file.id);
+      const name = pdf ? `${file.name.replace(/\.[^.]+$/, "")}.pdf` : file.name;
+      saveFile(blob, name);
+      setMessage(`${name} was saved to this PC's Downloads folder.`);
     } catch (caught) {
       setError(explain(caught));
     } finally {
@@ -526,11 +624,71 @@ function OrderFiles({ orderId, mode, canManage, canPrint, nextFileId, explain, o
                   }
                 />
               )}
+              {canPrice && officeProgram(file) && !file.removed && hasPrintFile(file) && (
+                <PriceAfterEdit file={file} orderVersion={orderVersion} explain={explain} onUpdated={() => void load().then(onChanged)} />
+              )}
               <div className="button-row button-row--tight">
                 {file.preview_pages > 0 && (
                   <button type="button" className="button button--secondary button--small button--icon" onClick={() => setPreviewing(file)}>
                     <Eye aria-hidden="true" size={14} />
                     Preview
+                  </button>
+                )}
+                {/* P7: edit a converted Word, Excel or PowerPoint file in Office, then use the edit. */}
+                {canManage && orderOpen && officeProgram(file) && !file.removed && hasPrintFile(file) && (
+                  <>
+                    <button
+                      type="button"
+                      className="button button--secondary button--small"
+                      disabled={busyId === file.id}
+                      onClick={() =>
+                        void office(file, async () => {
+                          const opened = await openInOffice(file);
+                          return opened.ok
+                            ? { ok: true, message: `${file.name} is open in ${officeProgram(file)}. Make your changes, save, close it, then press Done editing.` }
+                            : opened;
+                        })
+                      }
+                    >
+                      Edit in {officeProgram(file)}
+                    </button>
+                    <button
+                      type="button"
+                      className="button button--secondary button--small"
+                      disabled={busyId === file.id}
+                      onClick={() =>
+                        void office(file, async () => {
+                          const edited = await replaceWithEditedCopy(file.id);
+                          return {
+                            ok: true,
+                            message: `${edited.name} replaces ${file.name} (kept as removed). Word is counting its pages; if the price changes you can update it here.`,
+                          };
+                        })
+                      }
+                    >
+                      Done editing
+                    </button>
+                  </>
+                )}
+                {/* P6: the customer's file exactly as sent, and the PDF made from it. */}
+                <button
+                  type="button"
+                  className="button button--secondary button--small button--icon"
+                  disabled={busyId === file.id}
+                  onClick={() => void download(file, false)}
+                >
+                  <Download aria-hidden="true" size={14} />
+                  Download
+                </button>
+                {hasPrintFile(file) && file.type_label !== "PDF" && (
+                  <button
+                    type="button"
+                    className="button button--secondary button--small button--icon"
+                    disabled={busyId === file.id}
+                    onClick={() => void download(file, true)}
+                  >
+                    <Download aria-hidden="true" size={14} />
+                    Download PDF
                   </button>
                 )}
                 {mode === "print" && printable && (

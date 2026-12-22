@@ -1,8 +1,9 @@
-import { ChevronRight, Printer, Store } from "lucide-react";
+import { ChevronRight, Printer, QrCode, Store } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import type { Employee, SessionInfo } from "../api/auth";
 import type { CustomerRecord } from "../api/customers";
+import { getPortalStatus } from "../api/portal";
 import { getShop, type ShopProfile } from "../api/shop";
 import { CustomersPage } from "../screens/dashboard/customers/CustomersPage";
 import { OrdersPage, type OrdersRequest } from "../screens/dashboard/orders/OrdersPage";
@@ -54,7 +55,9 @@ export function DashboardLayout({ employee, session, versionLabel, refreshMe, on
   const [ordersRequest, setOrdersRequest] = useState<OrdersRequest | null>(null);
   const [customerToOpen, setCustomerToOpen] = useState<string | null>(null);
 
-  function open(id: SectionId, request: { orders?: OrdersRequest; customerId?: string } = {}) {
+  const [portalSetup, setPortalSetup] = useState(false);
+  function open(id: SectionId, request: { orders?: OrdersRequest; customerId?: string; portalSetup?: boolean } = {}) {
+    setPortalSetup(request.portalSetup ?? false);
     setOrdersRequest(request.orders ?? null);
     setCustomerToOpen(request.customerId ?? null);
     setCurrent(id);
@@ -77,6 +80,27 @@ export function DashboardLayout({ employee, session, versionLabel, refreshMe, on
     };
   }, []);
   const remindShop = canSetUpShop && shop !== null && !shop.set_up && current !== "settings";
+
+  // P4: the Owner/Admin is told on every page when the printed QR code no
+  // longer works (the PC got a new address) or the portal lost its address.
+  const canManagePortal = employee.permissions.includes("portal.manage");
+  const [portalAlert, setPortalAlert] = useState<string | null>(null);
+  useEffect(() => {
+    if (!canManagePortal) return undefined;
+    let active = true;
+    getPortalStatus()
+      .then((status) => {
+        if (!active) return;
+        if (status.qr_outdated) setPortalAlert("The printed QR code no longer works: this PC got a new address on the Wi-Fi.");
+        else if (status.enabled && !status.running && status.error === "address_gone")
+          setPortalAlert("Customers cannot order from their phones: this PC lost the portal's address on the Wi-Fi.");
+        else setPortalAlert(null);
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [canManagePortal, current]);
 
   // If the employee's permissions shrink while a section is open (an admin
   // changed their role), go back to the start page.
@@ -138,6 +162,7 @@ export function DashboardLayout({ employee, session, versionLabel, refreshMe, on
             currentEmployee={employee}
             refreshMe={refreshMe}
             onOpenOrder={(orderId) => open("orders", { orders: { kind: "open", orderId } })}
+            startOnSetup={portalSetup}
           />
         );
       case "pricing":
@@ -283,6 +308,17 @@ export function DashboardLayout({ employee, session, versionLabel, refreshMe, on
               </p>
               <button type="button" className="button button--small" onClick={() => open("settings")}>
                 Add shop details
+              </button>
+            </div>
+          )}
+          {portalAlert && current !== "portal" && (
+            <div className="shop-reminder shop-reminder--warn" role="alert">
+              <QrCode aria-hidden="true" size={18} />
+              <p>
+                <strong>Customer QR code.</strong> {portalAlert}
+              </p>
+              <button type="button" className="button button--small" onClick={() => open("portal", { portalSetup: true })}>
+                Fix it
               </button>
             </div>
           )}

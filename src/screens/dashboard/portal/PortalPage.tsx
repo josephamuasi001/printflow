@@ -12,6 +12,8 @@ interface Props {
   currentEmployee: Employee;
   refreshMe: () => Promise<void>;
   onOpenOrder: (orderId: string) => void;
+  /** P4: open straight on the QR code tab (from the "printed QR code" warning). */
+  startOnSetup?: boolean;
 }
 
 type Tab = "orders" | "requests" | "setup" | "ordering";
@@ -25,7 +27,7 @@ type Tab = "orders" | "requests" | "setup" | "ordering";
  * its address, the printing service customers order with and the shop's
  * MoMo details. "Earlier requests" holds requests sent before Phase 12.
  */
-export function PortalPage({ currentEmployee, refreshMe, onOpenOrder }: Props) {
+export function PortalPage({ currentEmployee, refreshMe, onOpenOrder, startOnSetup = false }: Props) {
   const permissions = currentEmployee.permissions;
   const canManage = permissions.includes("portal.manage");
   const tabs: { id: Tab; label: string }[] = [
@@ -34,7 +36,7 @@ export function PortalPage({ currentEmployee, refreshMe, onOpenOrder }: Props) {
     { id: "setup", label: canManage ? "Set up and QR code" : "QR code" },
     ...(canManage && permissions.includes("pricing.view") ? [{ id: "ordering" as const, label: "Ordering and payments" }] : []),
   ];
-  const [tab, setTab] = useState<Tab>("orders");
+  const [tab, setTab] = useState<Tab>(startOnSetup ? "setup" : "orders");
 
   const explain = useCallback(
     (error: unknown): ErrorView => {

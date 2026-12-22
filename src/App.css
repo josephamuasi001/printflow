@@ -4118,3 +4118,52 @@ button.topbar__user:hover {
 .button--danger-text {
   color: #b91c1c;
 }
+
+/* --- P4: the printed QR code is out of date --------------------------------- */
+.qr-outdated {
+  margin: 12px 0 0;
+  padding: 12px 14px;
+  background: #fffbeb;
+  border: 1px solid #fcd34d;
+  border-radius: var(--radius);
+}
+
+.qr-outdated p {
+  margin: 0 0 8px;
+}
+
+.fixed-address-guide {
+  margin: 12px 0;
+}
+
+.fixed-address-guide summary {
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.fixed-address-guide ol {
+  padding-left: 20px;
+}
+
+.fixed-address-guide li + li {
+  margin-top: 6px;
+}
+
+.shop-reminder--warn {
+  background: #fffbeb;
+  border-color: #fcd34d;
+}
+
+/* --- P7: the price after editing a customer's file --------------------------- */
+.price-after-edit {
+  margin: 8px 0;
+  padding: 10px 12px;
+  background: #fffbeb;
+  border: 1px solid #fcd34d;
+  border-radius: var(--radius);
+  animation: pf-rise 0.3s var(--ease-out) both;
+}
+
+.price-after-edit p {
+  margin: 0 0 6px;
+}
