@@ -944,7 +944,9 @@ button.round-go:hover:not(:disabled) .go-arrow { transform: translateX(3px); }
   to { opacity: 1; }
 }
 
-#draft, #review, #start { animation: d-rise 0.3s ease both; }
+/* A fade only: a moving (transformed) screen would carry its "fixed" bottom bar
+   along with it instead of keeping it at the bottom of the phone's screen. */
+#draft, #review, #start { animation: d-fade 0.3s ease both; }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
@@ -1068,3 +1070,11 @@ button.wide-go { width: min(100%, 380px); padding-left: 22px; }
 .amount { color: var(--brand); }
 .steps .step-current .step-mark { background: var(--brand); }
 .card { border: none; box-shadow: var(--shadow); }
+
+/* Fix: the old red header was overlapped by pulling the page up 44px; with the
+   new top bar that pull hid the progress steps and the top of the first card
+   underneath it. Content now starts below the bar. */
+body.app main { margin-top: 10px; }
+body.app .journey { position: relative; z-index: 1; }
+/* Room for the bottom bar, its hint line and the phone's home bar. */
+body.app.with-bar { padding-bottom: calc(190px + env(safe-area-inset-bottom)); }
