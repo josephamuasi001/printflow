@@ -1,0 +1,7 @@
+PrintFlow 0.6.0
+- Customers send files from their phones and see the price before sending, with a picture of each file's first page.
+- Customers choose Cash or Mobile Money before sending, in your shop's own colour.
+- Walk-in and phone customers are saved automatically, without duplicates.
+- Unwanted unpaid orders can be deleted (recorded in the audit log).
+- Edit a customer's Word file, then update the price with one click.
+- PrintFlow can now update itself from Settings.

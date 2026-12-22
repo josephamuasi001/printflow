@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>PrintFlow: print shop management for Windows</title>
+  <meta name="description" content="Download PrintFlow, the offline print shop system: phone orders by QR code, automatic prices, printing and payments.">
+  <style>
+    :root { --accent: #ea580c; --ink: #18181b; --muted: #6b7280; --page: #f6f6f8; --line: #ececf0; }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: var(--ink); background: var(--page); line-height: 1.55; }
+    main { max-width: 760px; margin: 0 auto; padding: 32px 20px 48px; }
+    .hero { padding: 36px 28px; color: #fff; background: linear-gradient(150deg, #f97316, var(--accent) 55%, #c2410c); border-radius: 28px; }
+    .hero h1 { margin: 0 0 8px; font-size: 2.2rem; letter-spacing: -0.02em; }
+    .hero p { margin: 0 0 22px; font-size: 1.1rem; opacity: 0.95; }
+    .download { display: inline-flex; gap: 12px; align-items: center; padding: 14px 22px; font-weight: 800; color: var(--accent); background: #fff; border-radius: 999px; text-decoration: none; box-shadow: 0 10px 24px rgba(0, 0, 0, 0.15); }
+    .download:hover { transform: translateY(-1px); }
+    .meta { margin-top: 12px; font-size: 0.85rem; opacity: 0.9; }
+    section { margin-top: 26px; padding: 22px 24px; background: #fff; border-radius: 22px; box-shadow: 0 6px 24px rgba(24, 24, 27, 0.06); }
+    h2 { margin: 0 0 10px; font-size: 1.2rem; }
+    ul, ol { margin: 0; padding-left: 20px; }
+    li + li { margin-top: 6px; }
+    code { padding: 2px 6px; font-size: 0.85em; background: var(--page); border-radius: 6px; word-break: break-all; }
+    .muted { color: var(--muted); font-size: 0.9rem; }
+    footer { margin-top: 28px; text-align: center; font-size: 0.85rem; color: var(--muted); }
+  </style>
+</head>
+<body>
+  <main>
+    <div class="hero">
+      <h1>PrintFlow</h1>
+      <p>Run your print shop from one PC: customers send files from their phones, prices are worked out for them, and every payment is recorded. No internet needed.</p>
+      <a class="download" href="https://github.com/josephamuasi001/printflow-releases/releases/latest/download/PrintFlow-Setup.exe">Download for Windows</a>
+      <p class="meta">Version {{VERSION}} · Windows 10 or 11 (64-bit)</p>
+    </div>
+
+    <section>
+      <h2>What it does</h2>
+      <ul>
+        <li><strong>Phone orders by QR code</strong>: customers on your Wi-Fi send files, see the price and choose cash or Mobile Money.</li>
+        <li><strong>Your prices, every time</strong>: from your own price list, the same for every customer.</li>
+        <li><strong>Print it right</strong>: every page, with the customer's settings.</li>
+        <li><strong>Money accounted for</strong>: receipts, staff names, daily reports and an audit log.</li>
+        <li><strong>Works offline</strong>: your shop's data stays on your PC.</li>
+      </ul>
+    </section>
+
+    <section>
+      <h2>How to install</h2>
+      <ol>
+        <li>Press <strong>Download for Windows</strong>. If your browser says the file is not commonly downloaded, choose <strong>Keep</strong>.</li>
+        <li>Open <code>PrintFlow-Setup.exe</code>. If Windows shows <em>"Windows protected your PC"</em>, choose <strong>More info</strong>, then <strong>Run anyway</strong>. (PrintFlow is new, so Windows does not know it yet.)</li>
+        <li>Follow the installer, then open PrintFlow and follow <strong>Create your shop</strong>.</li>
+        <li>Write down the <strong>recovery code</strong> it shows and keep it away from the PC.</li>
+      </ol>
+      <p class="muted">Already using PrintFlow? It updates itself: Settings → Updates.</p>
+    </section>
+
+    <section>
+      <h2>Check your download (optional)</h2>
+      <p class="muted">The installer's SHA-256 fingerprint is:</p>
+      <p><code>{{SHA256}}</code></p>
+      <p class="muted">In PowerShell: <code>Get-FileHash .\PrintFlow-Setup.exe</code> must show the same value.</p>
+    </section>
+
+    <footer>All versions: <a href="https://github.com/josephamuasi001/printflow-releases/releases">release history</a></footer>
+  </main>
+</body>
+</html>
