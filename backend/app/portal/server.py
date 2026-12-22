@@ -34,6 +34,8 @@ logger = logging.getLogger("printflow.portal")
 START_WAIT_SECONDS = 5
 STOP_WAIT_SECONDS = 10
 EXPIRY_INTERVAL_SECONDS = 600
+# P4: how often the PC's address is checked while PrintFlow runs.
+NETWORK_CHECK_SECONDS = 30
 GRACEFUL_SHUTDOWN_SECONDS = 3
 MAX_CONNECTIONS = 50
 
@@ -61,6 +63,8 @@ class PortalServer:
         self._expiry: threading.Thread | None = None
         self._bound: tuple[str, int] | None = None
         self._error: str | None = None
+        self._stop_watch = threading.Event()
+        self._watch: threading.Thread | None = None
 
     # --- public -----------------------------------------------------------------------------
 
@@ -68,18 +72,44 @@ class PortalServer:
         """Make the listener match the saved settings (start, restart or stop)."""
         with self._lock:
             current = portal_settings.get_settings(self._database)
-            wanted = (current.host, current.port) if current.enabled and current.host else None
+            host = None
+            if current.enabled and current.host:
+                # P4: follow the PC to a new address on the same Wi-Fi.
+                host = portal_settings.effective_host(current.host, portal_settings.local_addresses())
+            wanted = (host, current.port) if host is not None else None
             if wanted == self._bound and (wanted is None or self._is_alive()):
+                self._error = "address_gone" if current.enabled and current.host and host is None else self._error
                 return self._status()
+            if self._bound is not None and wanted is not None and wanted[0] != self._bound[0]:
+                logger.warning("This PC's address on the shop's Wi-Fi changed; the portal follows it")
             self._stop_locked()
             self._error = None
             if wanted is not None:
                 self._start_locked(*wanted)
+            elif current.enabled and current.host:
+                self._error = "address_gone"
+            self._start_watch_locked(current.enabled)
             return self._status()
 
     def stop(self) -> None:
         with self._lock:
+            self._stop_watch.set()
             self._stop_locked()
+
+    def _start_watch_locked(self, enabled: bool) -> None:
+        """While the portal is on, look at the PC's address every 30 s."""
+        if not enabled or (self._watch is not None and self._watch.is_alive()):
+            return
+        self._stop_watch = threading.Event()
+        self._watch = threading.Thread(target=self._watch_loop, args=(self._stop_watch,), name="printflow-portal-network", daemon=True)
+        self._watch.start()
+
+    def _watch_loop(self, stop: threading.Event) -> None:
+        while not stop.wait(NETWORK_CHECK_SECONDS):
+            try:
+                self.apply()
+            except Exception:
+                logger.exception("Could not check the portal's address")
 
     def status(self) -> PortalStatus:
         with self._lock:

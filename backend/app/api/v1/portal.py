@@ -121,9 +121,13 @@ class StatusOut(BaseModel):
     running: bool
     host: str | None
     port: int
-    url: str | None
+    url: str | None  # the address customers use NOW (what the QR code below holds)
     error: str | None
     addresses: list[str]
+    # P4: the PC got a new address on the same Wi-Fi and the portal followed
+    # it, so a QR code printed for the saved address no longer works.
+    listening_host: str | None
+    qr_outdated: bool
     # Phase 12: what customers order with, and whether that works now.
     print_service_id: uuid.UUID | None
     lamination_addon: str | None
@@ -263,14 +267,17 @@ def _status(request: Request) -> StatusOut:
     server = getattr(request.app.state, "portal_server", None)
     status = server.status() if server is not None else None
     problem = portal_settings.ordering_problem(database)
+    listening = status.host if status and status.running else None
     return StatusOut(
         enabled=current.enabled,
         running=bool(status and status.running),
         host=current.host,
         port=current.port,
-        url=current.url(),
+        url=current.url_for(listening or current.host),
         error=status.error if status else None,
         addresses=portal_settings.local_addresses(),
+        listening_host=listening,
+        qr_outdated=listening is not None and current.host is not None and listening != current.host,
         print_service_id=current.print_service_id,
         lamination_addon=current.lamination_addon,
         ordering_available=problem is None,
@@ -298,7 +305,11 @@ def get_status(request: Request, response: Response, auth: AuthContext = require
 @router.get("/qr.svg")
 def get_qr(request: Request, auth: AuthContext = require(Permission.PORTAL_REVIEW)) -> Response:
     """The portal's address as a QR code (SVG) for the counter."""
-    url = portal_settings.get_settings(_database(request)).url()
+    current = portal_settings.get_settings(_database(request))
+    server = getattr(request.app.state, "portal_server", None)
+    status = server.status() if server is not None else None
+    # P4: the address the portal really listens on (it may have followed the PC).
+    url = current.url_for(status.host if status and status.running else current.host)
     if url is None:
         raise ApiError(409, "Set up the portal's address first.", code="portal_not_configured")
     out = io.BytesIO()

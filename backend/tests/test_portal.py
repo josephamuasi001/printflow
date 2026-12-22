@@ -266,6 +266,7 @@ def test_listener_starts_serves_and_stops(settings: Settings, database: Database
     port = _free_port()
     current = portal_settings.PortalSettings(enabled=True, host="127.0.0.1", port=port, access_key="k" * 16)
     monkeypatch.setattr(portal_settings, "get_settings", lambda _database: current)
+    monkeypatch.setattr(portal_settings, "local_addresses", lambda: ["127.0.0.1"])
     server = PortalServer(settings, database)
     try:
         status = server.apply()

@@ -69,9 +69,12 @@ class PortalSettings:
     momo_name: str | None = None
 
     def url(self) -> str | None:
-        if self.host is None or self.access_key is None:
+        return self.url_for(self.host)
+
+    def url_for(self, host: str | None) -> str | None:
+        if host is None or self.access_key is None:
             return None
-        return f"http://{self.host}:{self.port}/p/{self.access_key}/"
+        return f"http://{host}:{self.port}/p/{self.access_key}/"
 
 
 def _get(session: Session, key: str) -> str | None:
@@ -166,6 +169,25 @@ def local_addresses() -> list[str]:
         except PortalError:
             continue
     return sorted(found, key=ipaddress.ip_address)
+
+
+def same_network(a: str, b: str) -> bool:
+    """Two addresses on the same shop Wi-Fi: the same first three numbers
+    (192.168.1.20 and 192.168.1.35), as home and shop routers hand them out."""
+    return ipaddress.ip_network(f"{a}/24", strict=False) == ipaddress.ip_network(f"{b}/24", strict=False)
+
+
+def effective_host(saved: str | None, addresses: list[str]) -> str | None:
+    """P4: the address the portal listens on now. The saved one (the address in
+    the printed QR code) while the PC still has it; if the router gave the PC a
+    new address on the SAME network, that one (only when there is exactly one,
+    so the portal never moves to another network); otherwise none."""
+    if saved is None:
+        return None
+    if saved in addresses:
+        return saved
+    candidates = [address for address in addresses if same_network(address, saved)]
+    return candidates[0] if len(candidates) == 1 else None
 
 
 def new_access_key() -> str:
