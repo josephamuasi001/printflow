@@ -92,6 +92,8 @@ export function DashboardLayout({ employee, session, versionLabel, refreshMe, on
       .then((status) => {
         if (!active) return;
         if (status.qr_outdated) setPortalAlert("The printed QR code no longer works: this PC got a new address on the Wi-Fi.");
+        else if (status.network_public)
+          setPortalAlert("Phones may be blocked: Windows treats this Wi-Fi as a Public network. Set it to Private.");
         else if (status.enabled && !status.running && status.error === "address_gone")
           setPortalAlert("Customers cannot order from their phones: this PC lost the portal's address on the Wi-Fi.");
         else setPortalAlert(null);

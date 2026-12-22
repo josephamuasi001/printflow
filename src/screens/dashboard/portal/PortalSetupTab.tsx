@@ -77,6 +77,20 @@ export function PortalSetupTab({ canManage, explain }: Props) {
         {status.enabled && !status.running && status.error && (
           <p className="warning">{LISTEN_ERRORS[status.error] ?? status.error}</p>
         )}
+        {status.network_public && (
+          <div className="qr-outdated" role="alert">
+            <p>
+              <strong>Phones may not be able to open the customer page.</strong> Windows treats this Wi-Fi
+              {status.network_name ? ` ("${status.network_name}")` : ""} as a <strong>Public</strong> network, and on Public
+              networks Windows Firewall usually blocks other devices.
+            </p>
+            <p>
+              Fix it once in Windows: <strong>Settings → Network &amp; internet → Wi-Fi →</strong>{" "}
+              {status.network_name ?? "this network"} <strong>→ Network profile type: Private</strong>. Then scan the QR code
+              again. (Only do this on the shop's own Wi-Fi, never on a café's.)
+            </p>
+          </div>
+        )}
         {status.qr_outdated && status.listening_host && (
           <div className="qr-outdated" role="alert">
             <p>

@@ -34,6 +34,10 @@ export interface PortalStatus {
   listening_host: string | null;
   /** P4: the PC moved to a new address on the same Wi-Fi: a printed QR code no longer works. */
   qr_outdated: boolean;
+  /** Windows treats the portal's Wi-Fi as "Public": the firewall usually blocks phones. */
+  network_public?: boolean;
+  /** That network's name in Windows (e.g. the Wi-Fi's name). */
+  network_name?: string | null;
   /** Phase 12: the printing service customers order with (null: none). */
   print_service_id: string | null;
   /** That service's flat-fee extra used for lamination (null: not offered). */
