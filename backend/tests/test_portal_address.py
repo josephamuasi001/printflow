@@ -104,3 +104,35 @@ def _owner(client: TestClient) -> dict[str, str]:
     from backend.tests.auth_helpers import session_headers, setup_owner
 
     return session_headers(setup_owner(client)["session_token"])
+
+
+def test_staff_are_warned_when_windows_treats_the_wifi_as_public(
+    app: object, client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from backend.app.services.portal import network
+    from backend.tests.portal_helpers import STAFF_PORTAL
+
+    headers = _owner(client)
+    client.put(f"{STAFF_PORTAL}/settings", json={"enabled": True, "host": "192.168.43.183", "port": 8380}, headers=headers)
+    app.state.portal_server = _Server("192.168.43.183")  # type: ignore[attr-defined]
+
+    asked: list[str | None] = []
+
+    def public(host: str | None) -> network.NetworkProfile:
+        asked.append(host)
+        return network.NetworkProfile(category="Public", name="TECNO CAMON 12")
+
+    monkeypatch.setattr(network, "profile_for", public)
+    status = client.get(f"{STAFF_PORTAL}/status", headers=headers).json()
+    assert (status["network_public"], status["network_name"]) == (True, "TECNO CAMON 12")
+    assert asked == ["192.168.43.183"], "the address the portal really listens on"
+
+    monkeypatch.setattr(network, "profile_for", lambda host: network.NetworkProfile(category="Private", name="Shop Wi-Fi"))
+    assert client.get(f"{STAFF_PORTAL}/status", headers=headers).json()["network_public"] is False
+
+
+def test_the_network_check_only_reads_private_addresses_of_this_pc() -> None:
+    from backend.app.services.portal import network
+
+    for unsafe in (None, "8.8.8.8", "127.0.0.1", "not-an-address", "192.168.1.1'; Remove-Item x; '"):
+        assert network.profile_for(unsafe) is None

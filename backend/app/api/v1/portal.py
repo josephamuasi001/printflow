@@ -55,6 +55,7 @@ from backend.app.models import document as doc
 from backend.app.models import portal as model
 from backend.app.services import money
 from backend.app.services.portal import review
+from backend.app.services.portal import network as portal_network
 from backend.app.services.portal import settings as portal_settings
 
 router = APIRouter(prefix="/portal", tags=["portal"])
@@ -128,6 +129,10 @@ class StatusOut(BaseModel):
     # it, so a QR code printed for the saved address no longer works.
     listening_host: str | None
     qr_outdated: bool
+    # Windows treats the portal's Wi-Fi as a "Public" network, where the
+    # firewall usually blocks phones (read only; staff change it in Windows).
+    network_public: bool = False
+    network_name: str | None = None
     # Phase 12: what customers order with, and whether that works now.
     print_service_id: uuid.UUID | None
     lamination_addon: str | None
@@ -268,7 +273,10 @@ def _status(request: Request) -> StatusOut:
     status = server.status() if server is not None else None
     problem = portal_settings.ordering_problem(database)
     listening = status.host if status and status.running else None
+    profile = portal_network.profile_for(listening or current.host) if current.enabled else None
     return StatusOut(
+        network_public=bool(profile and profile.is_public),
+        network_name=profile.name if profile else None,
         enabled=current.enabled,
         running=bool(status and status.running),
         host=current.host,
