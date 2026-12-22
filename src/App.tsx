@@ -2,7 +2,17 @@ import "./App.css";
 
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { bringInShop, createShop, listShopCopies, listShops, openShop, rememberShopName, removeShopAfterMove, type ShopList } from "./api/backend";
+import {
+  bringInShop,
+  createShop,
+  listShopCopies,
+  listShops,
+  openShop,
+  rememberShopName,
+  removeShopAfterMove,
+  takeFirstPageLoad,
+  type ShopList,
+} from "./api/backend";
 import { getShopName } from "./api/shop";
 
 import { useAuth, type Auth } from "./auth/useAuth";
@@ -12,6 +22,7 @@ import { ChooseShopScreen } from "./screens/ChooseShopScreen";
 import { IdleWarning } from "./components/IdleWarning";
 import { DashboardLayout } from "./dashboard/DashboardLayout";
 import { useBackendConnection } from "./hooks/useBackendConnection";
+import { useBlockReload } from "./hooks/useBlockReload";
 import { ChangePasswordScreen } from "./screens/ChangePasswordScreen";
 import { LoginScreen } from "./screens/LoginScreen";
 import { RecoverScreen } from "./screens/RecoverScreen";
@@ -61,6 +72,7 @@ function SignInScreen({ auth, onSwitchShop, severalShops }: { auth: Auth; onSwit
 }
 
 function App() {
+  useBlockReload();
   const { state, retry } = useBackendConnection();
   const [recoveryMode, setRecoveryMode] = useState(false);
   const connected = state.phase === "connected";
@@ -86,10 +98,13 @@ function App() {
     }
   }, []);
   useEffect(() => {
-    void refreshShops().then((list) => {
-      if (list && list.shops.length > 1 && !askedAtStart.current) setChoosing(true);
+    void (async () => {
+      const list = await refreshShops();
+      // Only when PrintFlow has just started, never after a page reload.
+      const justStarted = await takeFirstPageLoad().catch(() => true);
+      if (list && list.shops.length > 1 && justStarted && !askedAtStart.current) setChoosing(true);
       askedAtStart.current = true;
-    });
+    })();
   }, [refreshShops]);
 
   // Remember the open shop's name for the Choose screen (it changes in Settings).
@@ -140,9 +155,10 @@ function App() {
         <ChooseShopScreen
           shops={shopList.shops}
           current={shopList.current}
-          currentReady={connected}
           onOpen={async (shopId) => {
-            await openShop(shopId);
+            // The shop that is already open (or still starting) just carries
+            // on; restarting it would only add a wait. A failed one restarts.
+            if (shopId !== shopList.current || state.phase === "failed") await openShop(shopId);
             setChoosing(false);
           }}
           onCreate={async () => {
