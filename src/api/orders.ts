@@ -191,6 +191,15 @@ export interface AllowedActions {
   statuses: StatusOption[];
   /** A portal order this employee may accept now. */
   accept: boolean;
+  /** C2: the order never took a payment and this employee may delete it. */
+  delete?: boolean;
+}
+
+/** C2: a deleted order (hidden from lists; nothing erased). */
+export interface OrderDeleted {
+  deleted_at: string;
+  deleted_by: EmployeeRef | null;
+  reason: string;
 }
 
 /** The customer's request behind a portal order. */
@@ -237,6 +246,8 @@ export interface OrderSummary {
   source: OrderSource;
   /** A portal order nobody has accepted yet. */
   awaiting_acceptance: boolean;
+  /** C2: listed only when the Owner asks to see deleted orders. */
+  deleted?: boolean;
   line_count: number;
   total_copies: number;
   version: number;
@@ -278,6 +289,8 @@ export interface Order {
   progress: OrderProgress;
   /** G5: staff confirmed they told the customer it is ready (null until then). */
   notification: OrderNotification | null;
+  /** C2: present only on a deleted order. */
+  deleted?: OrderDeleted | null;
   /** Absent without pricing.view (operators). */
   pricing?: OrderPricing;
 }
@@ -370,6 +383,8 @@ export interface OrderFilters {
   source?: OrderSource;
   /** Portal orders nobody has accepted yet. */
   awaitingAcceptance?: boolean;
+  /** C2: the Owner/Admin may also list deleted orders. */
+  includeDeleted?: boolean;
   sort?: "newest" | "due";
   offset?: number;
   limit?: number;
@@ -384,6 +399,7 @@ export function listOrders(filters: OrderFilters, signal?: AbortSignal): Promise
   if (filters.customerId) params.set("customer_id", filters.customerId);
   if (filters.source) params.set("source", filters.source);
   if (filters.awaitingAcceptance) params.set("awaiting_acceptance", "true");
+  if (filters.includeDeleted) params.set("include_deleted", "true");
   params.set("sort", filters.sort ?? "newest");
   params.set("limit", String(filters.limit ?? PAGE_SIZE));
   params.set("offset", String(filters.offset ?? 0));
@@ -407,6 +423,8 @@ export function getOrderHistory(id: string): Promise<OrderEvent[]> {
 export function createOrder(body: {
   customer_id?: string | null;
   walk_in_name?: string | null;
+  /** With the walk-in's name: they are added to Customers, or matched if already there. */
+  walk_in_phone?: string | null;
   customer_notes?: string | null;
   due_date?: string | null;
   is_urgent: boolean;
@@ -457,6 +475,11 @@ export function acceptOrder(id: string, body: { version: number }): Promise<Orde
 /** G5: staff sent the "ready for pickup" SMS themselves; PrintFlow records it (customers.view). */
 export function recordCustomerNotified(id: string): Promise<Order> {
   return apiRequest(orderUrl(id, "/customer-notified"), { method: "POST", body: { method: "sms" } });
+}
+
+/** C2: delete an unwanted, unpaid order (a reason is required; the audit log records it). */
+export function deleteOrder(id: string, body: { version: number; reason: string }): Promise<Order> {
+  return apiRequest(orderUrl(id, "/delete"), { method: "POST", body });
 }
 
 export function cancelOrder(id: string, body: { version: number; reason: string }): Promise<Order> {

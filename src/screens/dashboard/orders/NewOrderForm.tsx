@@ -30,6 +30,7 @@ export function NewOrderForm({ initialCustomer = null, canAddCustomers, explain,
   const [mode, setMode] = useState<CustomerMode>("customer");
   const [customer, setCustomer] = useState<CustomerChoice | null>(initialCustomer);
   const [walkInName, setWalkInName] = useState("");
+  const [walkInPhone, setWalkInPhone] = useState("");
   const [lines, setLines] = useState<DraftLine[]>(() => [emptyLine()]);
   const [dueDate, setDueDate] = useState("");
   const [urgent, setUrgent] = useState(false);
@@ -41,6 +42,10 @@ export function NewOrderForm({ initialCustomer = null, canAddCustomers, explain,
     event.preventDefault();
     if (mode === "customer" && !customer) {
       setError({ message: "Choose the customer, or select Walk-in for a customer without a record.", items: [] });
+      return;
+    }
+    if (mode === "walk_in" && walkInPhone.trim() && !walkInName.trim()) {
+      setError({ message: "Enter the customer's name with their phone number.", items: [] });
       return;
     }
     const inputs: LineInput[] = [];
@@ -60,6 +65,7 @@ export function NewOrderForm({ initialCustomer = null, canAddCustomers, explain,
       const order = await createOrder({
         customer_id: mode === "customer" ? customer?.id : null,
         walk_in_name: mode === "walk_in" && walkInName.trim() ? walkInName : null,
+        walk_in_phone: mode === "walk_in" && walkInPhone.trim() ? walkInPhone : null,
         customer_notes: notes.trim() ? notes : null,
         due_date: dueDate || null,
         is_urgent: urgent,
@@ -84,25 +90,43 @@ export function NewOrderForm({ initialCustomer = null, canAddCustomers, explain,
           </label>
           <label className="checkbox">
             <input type="radio" name="customer_mode" checked={mode === "walk_in"} onChange={() => setMode("walk_in")} />
-            Walk-in (no customer record)
+            Walk-in (type their name and phone)
           </label>
         </fieldset>
 
         {mode === "customer" ? (
           <CustomerPicker idPrefix="new_order" selected={customer} onSelect={setCustomer} canAddCustomers={canAddCustomers} explain={explain} />
         ) : (
-          <div className="field narrow">
-            <label htmlFor="new_order_walk_in_name">
-              Name to call at pickup <span className="muted">(optional)</span>
-            </label>
-            <input
-              id="new_order_walk_in_name"
-              value={walkInName}
-              onChange={(event) => setWalkInName(event.target.value)}
-              maxLength={LIMITS.walkInNameMax}
-              autoComplete="off"
-            />
-            <p className="field__hint">No phone number is kept for walk-in orders.</p>
+          <div className="form-grid walk-in-fields">
+            <div className="field">
+              <label htmlFor="new_order_walk_in_name">
+                Name <span className="muted">(optional)</span>
+              </label>
+              <input
+                id="new_order_walk_in_name"
+                value={walkInName}
+                onChange={(event) => setWalkInName(event.target.value)}
+                maxLength={LIMITS.walkInNameMax}
+                autoComplete="off"
+              />
+            </div>
+            <div className="field">
+              <label htmlFor="new_order_walk_in_phone">
+                Phone <span className="muted">(optional)</span>
+              </label>
+              <input
+                id="new_order_walk_in_phone"
+                type="tel"
+                value={walkInPhone}
+                onChange={(event) => setWalkInPhone(event.target.value)}
+                maxLength={30}
+                autoComplete="off"
+              />
+            </div>
+            <p className="field__hint walk-in-fields__hint">
+              With a name and phone, they are added to Customers, or found there if they ordered before (same name and
+              phone), so you never type them twice. Without a phone, the order stays a walk-in.
+            </p>
           </div>
         )}
       </section>

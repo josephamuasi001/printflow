@@ -6,6 +6,7 @@ import { getOrderPayments, type PaymentHistory } from "../../../api/payments";
 import {
   addOrderLine,
   cancelOrder,
+  deleteOrder,
   changeOrderStatus,
   getOrder,
   LIMITS,
@@ -206,6 +207,13 @@ export function OrderDetail({ orderId, message: initialMessage = null, canAddCus
       {back}
 
       <OrderStepHeader order={order} costReviewed={costLooked} />
+      {order.deleted && (
+        <p className="order-deleted" role="status">
+          Deleted on {formatDateTime(order.deleted.deleted_at)}
+          {order.deleted.deleted_by ? ` by ${order.deleted.deleted_by.full_name}` : ""}: {order.deleted.reason}. It is hidden from
+          the orders list, the dashboard and the reports.
+        </p>
+      )}
       {message && <Notice>{message}</Notice>}
       <FormError error={conflict} />
       <OrderStepPanel
@@ -365,6 +373,17 @@ export function OrderDetail({ orderId, message: initialMessage = null, canAddCus
 
           {order.portal && <PortalRequestPanel order={order} />}
           {showActions && <StatusPanel key={`status-${order.version}`} order={order} apply={apply} hasPayments={Boolean(paymentHistory && paymentHistory.payments.length > 0)} />}
+          {order.allowed.delete && (
+            <DeleteOrderPanel
+              key={`delete-${order.version}`}
+              order={order}
+              explain={explain}
+              onDeleted={() => {
+                onChanged();
+                onBack();
+              }}
+            />
+          )}
           <div id="order-lines">
             <LinesPanel order={order} apply={apply} pricing={pricing} financialLocked={financialLocked} />
           </div>
@@ -621,6 +640,60 @@ function StatusPanel({ order, apply, hasPayments }: { order: Order; apply: Apply
       )}
       <FormError error={error} />
     </details>
+  );
+}
+
+/** C2: delete an unwanted order that never took a payment (Owner and cashiers). */
+function DeleteOrderPanel({ order, explain, onDeleted }: { order: Order; explain: (error: unknown) => ErrorView; onDeleted: () => void }) {
+  const [asking, setAsking] = useState(false);
+  const [reason, setReason] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<ErrorView | null>(null);
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    setBusy(true);
+    setError(null);
+    try {
+      await deleteOrder(order.id, { version: order.version, reason });
+      onDeleted();
+    } catch (caught) {
+      setError(explain(caught));
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section className="panel delete-order" aria-label="Delete order">
+      {!asking ? (
+        <div className="delete-order__row">
+          <p className="muted">
+            Not wanted? This order has no payment, so it can be deleted. It leaves the lists and reports; the audit log keeps
+            the record.
+          </p>
+          <button type="button" className="button button--secondary button--danger-text" onClick={() => setAsking(true)}>
+            Delete order…
+          </button>
+        </div>
+      ) : (
+        <form className="confirm" onSubmit={submit} noValidate>
+          <p>
+            Delete order <strong>{order.order_number}</strong>?{order.status !== "cancelled" && " It is cancelled first."} It
+            disappears from the orders list, the dashboard and the reports. This cannot be undone.
+          </p>
+          <ReasonField id="delete_reason" value={reason} onChange={setReason} label="Reason for deleting" />
+          <FormError error={error} />
+          <div className="button-row">
+            <button type="submit" className="button button--danger" disabled={busy || !reason.trim()}>
+              {busy ? "Deleting…" : "Yes, delete order"}
+            </button>
+            <button type="button" className="button button--secondary" disabled={busy} onClick={() => setAsking(false)}>
+              Back
+            </button>
+          </div>
+        </form>
+      )}
+    </section>
   );
 }
 

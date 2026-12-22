@@ -88,6 +88,9 @@ export function OrdersPage({ currentEmployee, refreshMe, request, onOpenCustomer
   const [searched, setSearched] = useState("");
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("open");
   const [urgentOnly, setUrgentOnly] = useState(false);
+  // C2: the Owner/Admin may look up deleted orders.
+  const canSeeDeleted = permissions.includes("settings.manage");
+  const [showDeleted, setShowDeleted] = useState(false);
   const [sourceFilter, setSourceFilter] = useState<SourceFilter>("any");
   const [sort, setSort] = useState<"newest" | "due">("newest");
   const [offset, setOffset] = useState(0);
@@ -116,11 +119,12 @@ export function OrdersPage({ currentEmployee, refreshMe, request, onOpenCustomer
   const onList = view.kind === "list";
   useEffect(() => {
     if (!onList) return;
-    const statuses = statusFilter === "open" ? OPEN_STATUSES : statusFilter === "all" ? [] : [statusFilter];
+    // Deleted orders are cancelled or closed, so "Show deleted orders" looks at every status.
+    const statuses = showDeleted ? [] : statusFilter === "open" ? OPEN_STATUSES : statusFilter === "all" ? [] : [statusFilter];
     const controller = new AbortController();
     const source = sourceFilter === "any" ? undefined : sourceFilter === "desk" ? "desk" : "portal";
     const awaitingAcceptance = sourceFilter === "awaiting";
-    listOrders({ query: searched, statuses, urgentOnly, source, awaitingAcceptance, sort, offset }, controller.signal).then(
+    listOrders({ query: searched, statuses, urgentOnly, source, awaitingAcceptance, includeDeleted: showDeleted, sort, offset }, controller.signal).then(
       (result) => {
         setPage(result);
         setLoadError(null);
@@ -131,7 +135,7 @@ export function OrdersPage({ currentEmployee, refreshMe, request, onOpenCustomer
       },
     );
     return () => controller.abort();
-  }, [onList, searched, statusFilter, urgentOnly, sourceFilter, sort, offset, reloadCount, explain]);
+  }, [onList, searched, statusFilter, urgentOnly, sourceFilter, showDeleted, sort, offset, reloadCount, explain]);
 
   const reload = useCallback(() => setReloadCount((count) => count + 1), []);
 
@@ -345,6 +349,20 @@ export function OrdersPage({ currentEmployee, refreshMe, request, onOpenCustomer
             />
             Urgent only
           </label>
+          {canSeeDeleted && (
+            <label className="checkbox">
+              <input
+                id="order_show_deleted"
+                type="checkbox"
+                checked={showDeleted}
+                onChange={(event) => {
+                  setShowDeleted(event.target.checked);
+                  setOffset(0);
+                }}
+              />
+              Show deleted orders (every status)
+            </label>
+          )}
         </div>
 
         {loadError && (
@@ -409,6 +427,7 @@ export function OrdersPage({ currentEmployee, refreshMe, request, onOpenCustomer
                           dueDate={order.due_date}
                           source={order.source}
                           awaitingAcceptance={order.awaiting_acceptance}
+                          deleted={order.deleted}
                         />
                       </td>
                       <td className="table__actions">

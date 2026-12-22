@@ -21,6 +21,7 @@ export function OrderBadges({
   dueDate,
   source,
   awaitingAcceptance = false,
+  deleted = false,
 }: {
   status: OrderStatus;
   label: string;
@@ -28,12 +29,15 @@ export function OrderBadges({
   dueDate: string | null;
   source?: OrderSource;
   awaitingAcceptance?: boolean;
+  /** C2: shown only in the Owner's "Show deleted orders" list. */
+  deleted?: boolean;
 }) {
   const open = status === "received" || status === "in_progress" || status === "ready_for_pickup";
   // "YYYY-MM-DD" strings compare correctly as text.
   const overdue = open && dueDate !== null && dueDate < todayIso();
   return (
     <span className="badges">
+      {deleted && <span className="badge badge--error">Deleted</span>}
       <span className={STATUS_CLASS[status]}>{label}</span>
       {awaitingAcceptance && <span className="badge badge--warn">Needs acceptance</span>}
       {source === "portal" && !awaitingAcceptance && <span className="badge">Phone order</span>}
