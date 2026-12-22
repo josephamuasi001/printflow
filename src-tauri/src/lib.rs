@@ -55,6 +55,7 @@ pub fn run() {
             backend::list_recovery_backups,
             backend::recover_from_backup,
             backend::list_shops,
+            backend::take_first_page_load,
             backend::open_shop,
             backend::create_shop,
             backend::remember_shop_name,

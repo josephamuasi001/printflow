@@ -161,6 +161,9 @@ struct Inner {
 }
 
 pub struct BackendManager {
+    /// False after the page first asked (take_first_page_load): a reloaded
+    /// page then knows PrintFlow did not just start.
+    first_page_load: std::sync::atomic::AtomicBool,
     app: AppHandle,
     /// %LOCALAPPDATA%\com.printflow.app: holds every shop (see shops.rs).
     root_dir: PathBuf,
@@ -180,11 +183,17 @@ impl BackendManager {
         let shop_id = shops::last_opened(&root_dir);
         let data_dir = shops::folder(&root_dir, &shop_id).unwrap_or_else(|_| root_dir.clone());
         Self {
+            first_page_load: std::sync::atomic::AtomicBool::new(true),
             app,
             root_dir,
             resource_dir,
             inner: Mutex::new(Inner { status: BackendStatus::Stopped, generation: 0, running: None, shop_id, data_dir }),
         }
+    }
+
+    /// True only the first time it is asked in this run of PrintFlow.
+    pub fn take_first_page_load(&self) -> bool {
+        self.first_page_load.swap(false, std::sync::atomic::Ordering::SeqCst)
     }
 
     /// The open shop's folder. Never call while holding `inner`.
@@ -968,6 +977,13 @@ pub struct ShopList {
 #[tauri::command]
 pub fn list_shops(manager: State<'_, Arc<BackendManager>>) -> ShopList {
     ShopList { shops: shops::list(manager.root_dir()), current: manager.shop_id() }
+}
+
+/// Has PrintFlow just started (true once), or was the page reloaded (false)?
+/// Choose your shop is shown only when PrintFlow starts.
+#[tauri::command]
+pub fn take_first_page_load(manager: State<'_, Arc<BackendManager>>) -> bool {
+    manager.take_first_page_load()
 }
 
 /// Close the open shop and open another. The page should sign out first.

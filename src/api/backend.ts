@@ -37,6 +37,11 @@ export interface ShopList {
   current: string;
 }
 
+/** True only on PrintFlow's first page load in this run; false after a reload. */
+export function takeFirstPageLoad(): Promise<boolean> {
+  return invoke<boolean>("take_first_page_load");
+}
+
 export function listShops(): Promise<ShopList> {
   return invoke<ShopList>("list_shops");
 }

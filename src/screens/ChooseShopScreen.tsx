@@ -8,8 +8,6 @@ import { formatDateTime } from "../utils/format";
 interface Props {
   shops: LocalShop[];
   current: string;
-  /** The open shop's backend is ready, so choosing it again needs no restart. */
-  currentReady: boolean;
   onOpen: (shopId: string) => Promise<void>;
   onCreate: () => Promise<void>;
   /** Shown only when there is an open shop to go back to. */
@@ -33,7 +31,7 @@ function label(shop: LocalShop): string {
  * documents; opening one closes the other. Names only: nothing else about a
  * shop is visible before signing in.
  */
-export function ChooseShopScreen({ shops, current, currentReady, onOpen, onCreate, onCancel, notice, onListCopies, onBringIn }: Props) {
+export function ChooseShopScreen({ shops, current, onOpen, onCreate, onCancel, notice, onListCopies, onBringIn }: Props) {
   const [busy, setBusy] = useState(false);
   const [confirmCreate, setConfirmCreate] = useState(false);
   const [error, setError] = useState<ErrorView | null>(null);
@@ -72,7 +70,7 @@ export function ChooseShopScreen({ shops, current, currentReady, onOpen, onCreat
                 type="button"
                 className={isCurrent ? "shop-choice shop-choice--current" : "shop-choice"}
                 disabled={busy}
-                onClick={() => void run(() => (isCurrent && currentReady && onCancel ? Promise.resolve(onCancel()) : onOpen(shop.id)))}
+                onClick={() => void run(() => onOpen(shop.id))}
               >
                 <Store size={20} aria-hidden="true" />
                 <span className="shop-choice__name">{label(shop)}</span>
