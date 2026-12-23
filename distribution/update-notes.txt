@@ -1,4 +1,4 @@
-PrintFlow 0.6.1
-- Customers can ask for only some pages in colour (for example 1, 3, 7-9); the rest print in black and white.
-- Each page is charged at its own colour's price.
-- Staff print the colour pages and the black-and-white pages as two separate jobs. Double-sided sheets stay together.
+PrintFlow 0.6.2
+- Customers and staff can choose the page orientation for each file: Automatic (as the file is), Portrait or Landscape. It does not change the price.
+- Portrait or Landscape turns every page to match when printing.
+- Landscape files printed double-sided flip on the short edge, so the backs read the right way up.
