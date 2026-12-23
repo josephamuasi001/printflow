@@ -18,6 +18,11 @@ Customers and staff choose how each file's pages sit on the sheet: **Automatic**
   - the printer check refuses with the reason when the printer cannot print double-sided, or keeps another flip setting;
   - the orientation is saved on the print attempt and in the audit log.
 
+## Operators and the QR code
+- a new permission, `portal.qr`: see the portal's status and QR code (and save it);
+- operators and cashiers have it (the Owner/Admin has every permission);
+- operators see only the **QR code** tab: no requests (`portal.review`) and no settings (`portal.manage`).
+
 ## Database
 No migration (head stays **0015**). Snapshots and print attempts saved before 0.6.2 read and write back unchanged.
 
@@ -26,7 +31,9 @@ Automated:
 - `backend/tests/test_orientation.py` (8 tests: order lines, history, refusals, the customer page, the print attempt);
 - the related pricing, order, portal, document and printing suites;
 - Rust tests (58, including page turning and short-edge double-sided);
-- the TypeScript check.
+- the TypeScript check;
+- permission and portal suites (the route table now marks status and QR code with `portal.qr`);
+- browser checks: page orientation on the phone and in the Print window; an operator sees only the QR code tab.
 
 Still to check:
 - a real printer: print a landscape file double-sided and check the backs read the right way up.
