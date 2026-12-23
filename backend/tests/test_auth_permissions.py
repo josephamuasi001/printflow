@@ -116,6 +116,7 @@ def test_route_access_table(settings: Settings) -> None:
     documents_manage = AccessRule("permission", permission=Permission.DOCUMENTS_MANAGE)
     portal_review = AccessRule("permission", permission=Permission.PORTAL_REVIEW)
     portal_manage = AccessRule("permission", permission=Permission.PORTAL_MANAGE)
+    portal_qr = AccessRule("permission", permission=Permission.PORTAL_QR)
     printing_run = AccessRule("permission", permission=Permission.PRINTING_RUN)
     payments_record = AccessRule("permission", permission=Permission.PAYMENTS_RECORD)
     receipts_issue = AccessRule("permission", permission=Permission.RECEIPTS_ISSUE)
@@ -251,8 +252,8 @@ def test_route_access_table(settings: Settings) -> None:
         ("POST", "/api/v1/print-jobs/{attempt_id}/submitted"): printing_run,
         ("POST", "/api/v1/print-jobs/{attempt_id}/confirm"): printing_run,
         # Phase 7 M3: customer upload portal (staff side)
-        ("GET", "/api/v1/portal/status"): portal_review,
-        ("GET", "/api/v1/portal/qr.svg"): portal_review,
+        ("GET", "/api/v1/portal/status"): portal_qr,
+        ("GET", "/api/v1/portal/qr.svg"): portal_qr,
         ("PUT", "/api/v1/portal/settings"): portal_manage,
         ("PUT", "/api/v1/portal/print-options"): portal_manage,
         ("PUT", "/api/v1/portal/payment-details"): portal_manage,
@@ -285,6 +286,7 @@ def test_role_permissions_match_the_agreed_boundaries() -> None:
         "orders.adjust",  # Phase 6 M2: percentage discounts within the cashier limit
         "documents.view",  # Phase 7 M1: see documents (uploading is an open decision)
         "portal.review",  # Phase 7 M3: review customers' portal requests
+        "portal.qr",  # show the portal's QR code
         "printing.run",  # Phase 8: print, without upload or removal permission
     }
     # Operators: all OPEN orders (no orders.view_all), move statuses, no editing or cancelling.
@@ -295,7 +297,9 @@ def test_role_permissions_match_the_agreed_boundaries() -> None:
         "documents.manage",
         "print_queue.manage",
         "printing.run",
+        "portal.qr",  # show customers the portal's QR code; never their requests
     }
+    assert "portal.review" not in {p.value for p in ROLE_PERMISSIONS[Role.OPERATOR]}
     admin_only = {
         "employees.manage",
         "settings.manage",

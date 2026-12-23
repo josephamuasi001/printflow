@@ -60,9 +60,13 @@ def test_settings_status_qr_and_permissions(client: TestClient, staff: Staff, ke
     qr = client.get(f"{STAFF_PORTAL}/qr.svg", headers=staff.cashier.headers)
     assert qr.status_code == 200 and qr.headers["content-type"] == "image/svg+xml" and b"<svg" in qr.content
 
-    # Cashiers review; only the Owner/Admin changes settings. Operators: neither.
+    # Cashiers review; only the Owner/Admin changes settings. Operators show
+    # the QR code (and its status) but never see requests or change settings.
     assert error_code(client.put(f"{STAFF_PORTAL}/settings", json={"enabled": False}, headers=staff.cashier.headers))[0] == 403
-    assert error_code(client.get(f"{STAFF_PORTAL}/status", headers=staff.operator.headers))[0] == 403
+    assert ok(client.get(f"{STAFF_PORTAL}/status", headers=staff.operator.headers))["url"] == status["url"]
+    assert client.get(f"{STAFF_PORTAL}/qr.svg", headers=staff.operator.headers).content == qr.content
+    assert error_code(client.get(f"{STAFF_PORTAL}/requests", headers=staff.operator.headers))[0] == 403
+    assert error_code(client.put(f"{STAFF_PORTAL}/settings", json={"enabled": False}, headers=staff.operator.headers))[0] == 403
     for bad in ("0.0.0.0", "127.0.0.1", "8.8.8.8", "169.254.1.1", "fe80::1", "nonsense"):
         response = client.put(f"{STAFF_PORTAL}/settings", json={"enabled": True, "host": bad}, headers=staff.owner.headers)
         assert error_code(response) == (422, "invalid_host"), bad
