@@ -79,6 +79,10 @@ class Permission(StrEnum):
     # portal on or off, its address and access key, which services it offers.
     PORTAL_REVIEW = "portal.review"
     PORTAL_MANAGE = "portal.manage"
+    # Show the portal's QR code and whether it is working (owner's decision:
+    # operators too, so any staff member can show it to a customer). It does
+    # not show customers' requests.
+    PORTAL_QR = "portal.qr"
     # Production
     DOCUMENTS_MANAGE = "documents.manage"
     PRINT_QUEUE_MANAGE = "print_queue.manage"
@@ -105,6 +109,7 @@ ROLE_PERMISSIONS: dict[Role, frozenset[Permission]] = {
             Permission.DOCUMENTS_VIEW,
             # Phase 7 M3 (owner's decision): cashiers review portal requests.
             Permission.PORTAL_REVIEW,
+            Permission.PORTAL_QR,
             Permission.PRINTING_RUN,
         }
     ),
@@ -116,6 +121,8 @@ ROLE_PERMISSIONS: dict[Role, frozenset[Permission]] = {
             Permission.DOCUMENTS_MANAGE,
             Permission.PRINT_QUEUE_MANAGE,
             Permission.PRINTING_RUN,
+            # Show customers the portal's QR code (no requests, no settings).
+            Permission.PORTAL_QR,
         }
     ),
 }

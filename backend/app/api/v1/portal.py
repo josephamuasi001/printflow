@@ -2,8 +2,8 @@
 
 | Route                                   | Permission     |
 |-----------------------------------------|----------------|
-| GET  /portal/status                     | portal.review  |
-| GET  /portal/qr.svg                     | portal.review  |
+| GET  /portal/status                     | portal.qr      |
+| GET  /portal/qr.svg                     | portal.qr      |
 | PUT  /portal/settings                   | portal.manage  |
 | PUT  /portal/print-options              | portal.manage  |
 | PUT  /portal/payment-details            | portal.manage  |
@@ -305,13 +305,13 @@ def _apply(request: Request) -> None:
 
 
 @router.get("/status", response_model=StatusOut)
-def get_status(request: Request, response: Response, auth: AuthContext = require(Permission.PORTAL_REVIEW)) -> StatusOut:
+def get_status(request: Request, response: Response, auth: AuthContext = require(Permission.PORTAL_QR)) -> StatusOut:
     _no_store(response)
     return _status(request)
 
 
 @router.get("/qr.svg")
-def get_qr(request: Request, auth: AuthContext = require(Permission.PORTAL_REVIEW)) -> Response:
+def get_qr(request: Request, auth: AuthContext = require(Permission.PORTAL_QR)) -> Response:
     """The portal's address as a QR code (SVG) for the counter."""
     current = portal_settings.get_settings(_database(request))
     server = getattr(request.app.state, "portal_server", None)

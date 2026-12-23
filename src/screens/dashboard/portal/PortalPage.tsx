@@ -26,17 +26,23 @@ type Tab = "orders" | "requests" | "setup" | "ordering";
  * the QR code; the Owner/Admin (`portal.manage`) turns the portal on, chooses
  * its address, the printing service customers order with and the shop's
  * MoMo details. "Earlier requests" holds requests sent before Phase 12.
+ * Operators (`portal.qr` without `portal.review`) see only the QR code.
  */
 export function PortalPage({ currentEmployee, refreshMe, onOpenOrder, startOnSetup = false }: Props) {
   const permissions = currentEmployee.permissions;
   const canManage = permissions.includes("portal.manage");
+  const canReview = permissions.includes("portal.review");
   const tabs: { id: Tab; label: string }[] = [
-    { id: "orders", label: "Phone orders" },
-    { id: "requests", label: "Earlier requests" },
+    ...(canReview
+      ? [
+          { id: "orders" as const, label: "Phone orders" },
+          { id: "requests" as const, label: "Earlier requests" },
+        ]
+      : []),
     { id: "setup", label: canManage ? "Set up and QR code" : "QR code" },
     ...(canManage && permissions.includes("pricing.view") ? [{ id: "ordering" as const, label: "Ordering and payments" }] : []),
   ];
-  const [tab, setTab] = useState<Tab>(startOnSetup ? "setup" : "orders");
+  const [tab, setTab] = useState<Tab>(startOnSetup || !canReview ? "setup" : "orders");
 
   const explain = useCallback(
     (error: unknown): ErrorView => {
@@ -65,10 +71,10 @@ export function PortalPage({ currentEmployee, refreshMe, onOpenOrder, startOnSet
         ))}
       </div>
       <div id="portal-tabpanel" role="tabpanel" aria-labelledby={`portal-tab-${tab}`}>
-        {tab === "orders" && (
+        {tab === "orders" && canReview && (
           <PhoneOrdersTab explain={explain} canSeePrices={permissions.includes("pricing.view")} onOpenOrder={onOpenOrder} />
         )}
-        {tab === "requests" && (
+        {tab === "requests" && canReview && (
           <RequestsTab
             explain={explain}
             canAccept={permissions.includes("orders.manage")}

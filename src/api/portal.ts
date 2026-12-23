@@ -1,8 +1,9 @@
 /**
  * Calls to /api/v1/portal (backend/app/api/v1/portal.py), Phase 7 and 12.
  *
- * `portal.review` (Cashier, Owner/Admin): status, QR code, requests, start
- * review, accept, reject. `portal.manage` (Owner/Admin): turn the portal on
+ * `portal.qr` (Operator, Cashier, Owner/Admin): status and QR code.
+ * `portal.review` (Cashier, Owner/Admin): requests, start review, accept,
+ * reject. `portal.manage` (Owner/Admin): turn the portal on
  * or off, its address and port, a new access key, which services it offers.
  * Accepting also needs `orders.manage` (and `customers.manage` to add a new
  * customer); the backend checks everything again.

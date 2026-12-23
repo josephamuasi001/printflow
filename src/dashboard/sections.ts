@@ -73,7 +73,7 @@ export const SECTIONS: readonly Section[] = [
   { id: "documents", label: "Documents", icon: FileText, permission: "printing.run", group: "work", summary: "Order documents, their preparation and print history.", ready: true },
   { id: "payments", label: "Payments", title: "Payment Management", icon: ReceiptText, permission: "payments.record", group: "work", summary: "Record payments received in the shop and issue receipts.", ready: true },
   { id: "customers", label: "Customers", icon: Users, permission: "customers.view", group: "work", summary: "Customer contacts and their order history.", ready: true },
-  { id: "portal", label: "Customer portal", icon: QrCode, permission: "portal.review", group: "work", summary: "Orders customers send from their phones on the shop’s Wi-Fi.", ready: true },
+  { id: "portal", label: "Customer portal", icon: QrCode, permission: "portal.qr", group: "work", summary: "Orders customers send from their phones on the shop’s Wi-Fi.", ready: true },
   { id: "pricing", label: "Pricing", icon: Tags, permission: "pricing.view", group: "work", summary: "Services, price lists and a price calculator.", ready: true },
   { id: "reports", label: "Reports & Analytics", icon: ChartColumn, permission: "reports.view", group: "admin", summary: "Monitor shop performance, profit and payment activity.", ready: true },
   { id: "employees", label: "Employees", icon: UserCog, permission: "employees.manage", group: "admin", summary: "Staff accounts, roles and passwords.", ready: true },
