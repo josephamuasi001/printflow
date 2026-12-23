@@ -47,7 +47,13 @@ export interface PrintSettings {
   /** K4 some pages in colour: "1, 3, 7–9", and the pages per copy. */
   colour_pages?: string | null;
   page_count?: number | null;
+  /** O1: how the pages sit on the sheet; null = Automatic (as the file is). */
+  orientation?: Orientation | null;
 }
+
+export type Orientation = "portrait" | "landscape";
+
+export const ORIENTATION_LABELS: Record<Orientation, string> = { portrait: "Portrait", landscape: "Landscape" };
 
 export type PrintPartKey = "colour" | "black_white";
 
@@ -92,6 +98,7 @@ export interface SavedSettings extends ConfirmedSettings {
   extras: string[];
   pages?: string | null;
   grey_pages?: string | null;
+  orientation?: Orientation | null;
 }
 
 export interface DocumentRecord {
@@ -356,12 +363,14 @@ const PART_LABELS: Record<PrintPartKey, string> = { colour: "Colour pages", blac
  * "A4 · Bond · Colour · Double-sided · 2 copies" (unknown settings left out).
  * K4: a file with some pages in colour says which ("Colour on pages 3, 7–9");
  * a print attempt of one of its parts names the part and its pages.
+ * O1: Portrait or Landscape is named; Automatic is left out.
  */
 export function describeSettings(
   settings: Pick<PrintSettings, "paper" | "colour" | "sides" | "copies"> & {
     colour_pages?: string | null;
     part?: PrintPartKey | null;
     pages?: string | null;
+    orientation?: Orientation | null;
   },
 ): string {
   const colour = settings.part
@@ -375,6 +384,7 @@ export function describeSettings(
     settings.paper,
     colour,
     settings.sides ? SIDES_LABELS[settings.sides] : null,
+    settings.orientation ? ORIENTATION_LABELS[settings.orientation] : null,
     `${settings.copies} ${settings.copies === 1 ? "copy" : "copies"}`,
   ];
   return parts.filter((part): part is string => Boolean(part)).join(" · ");

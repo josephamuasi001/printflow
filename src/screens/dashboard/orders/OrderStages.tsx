@@ -769,6 +769,7 @@ function lineDetail(line: Order["lines"][number]): string {
   const colour = colourSummary(line);
   if (colour) parts.push(colour);
   if (line.price?.inputs.sides) parts.push(line.price.inputs.sides === "double" ? "double-sided" : "single-sided");
+  if (line.orientation) parts.push(line.orientation);
   return parts.join(" · ");
 }
 

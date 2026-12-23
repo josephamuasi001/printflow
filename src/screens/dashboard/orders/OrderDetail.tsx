@@ -780,7 +780,10 @@ function LinesPanel({ order, apply, pricing, financialLocked }: { order: Order; 
                     )}
                   </td>
                   <td>{line.copies}</td>
-                  <td>{colourSummary(line) ?? "—"}</td>
+                  <td>
+                    {colourSummary(line) ?? "—"}
+                    {line.orientation && <span className="line-orientation">{line.orientation === "landscape" ? "Landscape" : "Portrait"}</span>}
+                  </td>
                   <td className="preserve-lines">{line.notes ?? ""}</td>
                   {showPrices && (
                     <td className="table__amount line-price">

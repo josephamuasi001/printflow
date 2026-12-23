@@ -4298,3 +4298,10 @@ button.topbar__user:hover {
   white-space: pre-line;
   color: var(--color-muted);
 }
+
+/* O2: a line's page orientation, under its colour. */
+.line-orientation {
+  display: block;
+  color: var(--color-muted);
+  font-size: 0.85em;
+}

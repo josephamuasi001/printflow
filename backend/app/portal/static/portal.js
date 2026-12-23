@@ -166,6 +166,7 @@
     item.querySelector(".colour-pages").value = file.colour_pages || "";
     showColourPages(item);
     item.querySelector(".sides").value = file.sides || "single";
+    item.querySelector(".orientation").value = file.orientation || "";
     item.querySelector(".copies").value = String(file.copies);
     item.querySelector(".laminate").checked = Boolean(file.laminate);
     item.querySelector(".note").value = file.note || "";
@@ -213,6 +214,8 @@
     return {
       colour: colour,
       sides: item.querySelector(".sides").value,
+      // O1: "" is Automatic (each page as the file has it); free either way.
+      orientation: item.querySelector(".orientation").value || null,
       copies: copies,
       laminate: Boolean(options.lamination) && item.querySelector(".laminate").checked,
       note: note || null,
@@ -342,7 +345,7 @@
       }
       schedule(file.id, 0);
     });
-    [".sides", ".laminate"].forEach(function (selector) {
+    [".sides", ".orientation", ".laminate"].forEach(function (selector) {
       item.querySelector(selector).addEventListener("change", function () {
         schedule(file.id, 0);
       });

@@ -118,6 +118,11 @@ export function describe(event: OrderEvent): string {
         const pages = (value: unknown) => (typeof value === "string" && value ? `pages ${value.split(",").join(", ")}` : "none");
         changes.push(`colour pages ${pages(colourPages.from)} → ${pages(colourPages.to)}`);
       }
+      const orientation = asChange(d.orientation);
+      if (orientation) {
+        const named = (value: unknown) => (value === "portrait" ? "portrait" : value === "landscape" ? "landscape" : "automatic");
+        changes.push(`orientation ${named(orientation.from)} → ${named(orientation.to)}`);
+      }
       if (d.notes_changed === true) changes.push("notes");
       return `Line ${String(d.line_no)} changed: ${changes.join(", ")}.`;
     }

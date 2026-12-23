@@ -96,6 +96,8 @@ export interface LinePricingInput {
   addons: { key: string; quantity: string }[];
   /** K1 some pages in colour (printing, colour chosen): e.g. "1, 3, 7-9". */
   colour_pages?: string | null;
+  /** O1 (printing): null = Automatic. Free: never changes the price. */
+  orientation?: "portrait" | "landscape" | null;
 }
 
 /** A line's price as the backend calculated and stored it (a snapshot). */
@@ -115,6 +117,7 @@ export interface LinePrice {
     addons: { key: string; quantity: string }[];
     /** Stored form, e.g. "1,3,7-9". */
     colour_pages?: string | null;
+    orientation?: "portrait" | "landscape" | null;
   };
   charges: ChargeRecord[];
   subtotal_pesewas: number;
@@ -138,6 +141,8 @@ export interface OrderLine {
   colour_pages?: string | null;
   /** Pages per copy of a priced printing line. */
   page_count?: number | null;
+  /** O1: null = Automatic (as the file is). */
+  orientation?: "portrait" | "landscape" | null;
   notes: string | null;
   /** Removed lines are kept (and listed after the active ones). */
   removed_at: string | null;

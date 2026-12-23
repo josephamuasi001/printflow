@@ -27,10 +27,12 @@ export interface PricingDraft {
   extras: Record<string, string>;
   /** K1 some pages in colour: the pages as typed ("1, 3, 7-9"); null = every page has the chosen colour. */
   colourPages: string | null;
+  /** O1 (printing): "" = Automatic (each page as the file has it). Free. */
+  orientation: "" | "portrait" | "landscape";
 }
 
 export function emptyPricing(): PricingDraft {
-  return { serviceId: "", selections: {}, pages: "", sides: "single", width: "", height: "", quantity: "", extras: {}, colourPages: null };
+  return { serviceId: "", selections: {}, pages: "", sides: "single", width: "", height: "", quantity: "", extras: {}, colourPages: null, orientation: "" };
 }
 
 /** The colour list's extra entry (screen only): sent as colour "colour" plus the pages. */
@@ -77,6 +79,7 @@ export function pricingFromLine(price: LinePrice): PricingDraft {
     quantity: inputs.quantity ?? "",
     extras: Object.fromEntries(inputs.addons.map((addon) => [addon.key, addon.quantity])),
     colourPages: inputs.colour_pages ? inputs.colour_pages.split(",").join(", ") : null,
+    orientation: inputs.orientation ?? "",
   };
 }
 
@@ -95,6 +98,7 @@ export function toPricingInput(draft: PricingDraft, service: ServiceRecord, labe
     input.pages = Number(draft.pages.trim());
   }
   if (method === "printing") input.sides = draft.sides;
+  if (method === "printing" && draft.orientation) input.orientation = draft.orientation;
   if (method === "printing" && draft.colourPages !== null) {
     // The backend checks the pages against the page count.
     if (!draft.colourPages.trim()) return `${label}: type the pages to print in colour (for example 1, 3, 7-9).`;
@@ -300,6 +304,20 @@ export function LinePricingFields({ idPrefix, services, draft, onChange, copies,
               >
                 <option value="single">Single-sided</option>
                 <option value="double">Double-sided</option>
+              </select>
+            </div>
+          )}
+          {service.pricing_method === "printing" && (
+            <div className="field">
+              <label htmlFor={`${idPrefix}_orientation`}>Orientation</label>
+              <select
+                id={`${idPrefix}_orientation`}
+                value={draft.orientation}
+                onChange={(event) => onChange({ ...draft, orientation: event.target.value as PricingDraft["orientation"] })}
+              >
+                <option value="">Automatic (as the file is)</option>
+                <option value="portrait">Portrait</option>
+                <option value="landscape">Landscape</option>
               </select>
             </div>
           )}
