@@ -192,6 +192,7 @@ def test_every_upload_names_a_line_of_its_own_order(
         "extras": [],
         "colour_pages": None,
         "page_count": None,
+        "orientation": None,
     }
     assert shown["missing"] == ["paper", "sides"]
 
@@ -245,6 +246,7 @@ def test_each_phone_order_file_is_linked_to_its_own_line(
         "extras": ["Lamination"],
         "colour_pages": None,
         "page_count": 3,
+        "orientation": None,
     }
     # Operators see the settings, never prices.
     text = str(document)
@@ -269,6 +271,7 @@ def test_older_phone_order_files_use_the_customers_stored_choices(
         "extras": [],
         "colour_pages": None,
         "page_count": 2,
+        "orientation": None,
     }
 
 
@@ -302,6 +305,7 @@ def test_an_attempt_needs_a_confirmation_that_matches_the_line(
         "part": None,
         "pages": None,
         "grey_pages": None,
+        "orientation": None,
     }
     assert created["settings_confirmed_at"] is not None
     [row] = audit_rows(database, "print_job.started")
