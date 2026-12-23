@@ -49,6 +49,8 @@ class ConfirmedSettingsOut(BaseModel):
     part: str | None = None
     pages: str | None = None
     grey_pages: str | None = None
+    # O3: "portrait" / "landscape" sent to the printer; null = Automatic.
+    orientation: str | None = None
 
 
 class PrintAttemptOut(BaseModel):
@@ -147,6 +149,7 @@ def _settings_out(attempt: PrintAttempt) -> ConfirmedSettingsOut | None:
         part=saved.get("part"),
         pages=saved.get("pages"),
         grey_pages=saved.get("grey_pages"),
+        orientation=saved.get("orientation"),
     )
 
 

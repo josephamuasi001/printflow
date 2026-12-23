@@ -68,7 +68,14 @@ class PrintSetup:
         return engine.COLOUR_CHOICE in keys and engine.BLACK_WHITE_CHOICE in keys
 
     def inputs(
-        self, *, pages: int | None, colour: str, sides: str, laminate: bool, colour_pages: str | None = None
+        self,
+        *,
+        pages: int | None,
+        colour: str,
+        sides: str,
+        laminate: bool,
+        colour_pages: str | None = None,
+        orientation: str | None = None,
     ) -> order_pricing.LinePricingInput:
         """The engine's input for one file (the line's copies are separate).
         ``colour_pages`` is checked against ``pages`` when they are known
@@ -87,6 +94,8 @@ class PrintSetup:
             colour_pages = page_sets.canonical(numbers)
         if sides not in SIDES:
             raise PortalError("invalid_sides", "Choose single-sided or double-sided.")
+        if orientation is not None and orientation not in order_pricing.ORIENTATIONS:
+            raise PortalError("invalid_orientation", "Choose automatic, portrait or landscape.")
         if laminate and self.lamination_key is None:
             raise PortalError("lamination_not_offered", "Lamination is not available right now.")
         addons = (engine.AddonRequest(key=self.lamination_key, quantity=Decimal(1)),) if laminate else ()
@@ -97,6 +106,7 @@ class PrintSetup:
             sides=sides,
             addons=addons,  # type: ignore[arg-type]
             colour_pages=colour_pages,
+            orientation=orientation,
         )
 
 
@@ -108,6 +118,7 @@ class CustomerChoices:
     sides: str
     laminate: bool
     colour_pages: str | None = None  # canonical ("1,3,7-9"): some pages in colour
+    orientation: str | None = None  # O1: "portrait" / "landscape"; None = Automatic
 
 
 def choices_of(inputs: order_pricing.LinePricingInput) -> CustomerChoices:
@@ -116,6 +127,7 @@ def choices_of(inputs: order_pricing.LinePricingInput) -> CustomerChoices:
         sides=inputs.sides or engine.SINGLE,
         laminate=bool(inputs.addons),
         colour_pages=inputs.colour_pages,
+        orientation=inputs.orientation,
     )
 
 

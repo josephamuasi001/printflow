@@ -89,6 +89,8 @@ class Settings:
     # K4: some pages in colour (pages from 1) and the pages per copy priced.
     colour_pages: tuple[int, ...] | None = None
     page_count: int | None = None
+    # O1: "portrait" / "landscape"; None = Automatic (each page as the file has it).
+    orientation: str | None = None
 
 
 @dataclass(frozen=True)
@@ -189,6 +191,7 @@ def _from_inputs(session: Session, inputs: order_pricing.LinePricingInput, copie
         extras=tuple(addons.get(a.key, a.key) for a in inputs.addons),
         colour_pages=inputs.colour_page_numbers,
         page_count=inputs.pages,
+        orientation=inputs.orientation if inputs.orientation in order_pricing.ORIENTATIONS else None,
     )
 
 
@@ -309,6 +312,10 @@ def check_confirmation(requested: Requested, confirmed: Confirmed) -> dict[str, 
         "extras": list(wanted.extras),
         "chosen_by_staff": chosen,
     }
+    if wanted.orientation is not None:
+        # O3: the customer's orientation travels with the attempt to the
+        # printer (saved only when chosen, like the colour pages).
+        saved["orientation"] = wanted.orientation
     if part is not None:
         assert wanted.colour_pages is not None
         saved.update(

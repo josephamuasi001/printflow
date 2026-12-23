@@ -186,6 +186,7 @@ def create_attempt(
                     if settings.get("part")
                     else {}
                 ),
+                **({"orientation": settings["orientation"]} if settings.get("orientation") else {}),
             },
         )
         return attempt

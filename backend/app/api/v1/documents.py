@@ -137,6 +137,8 @@ class PrintSettingsOut(BaseModel):
     # K4 some pages in colour: the colour pages ("1, 3, 7–9") and pages per copy.
     colour_pages: str | None = None
     page_count: int | None = None
+    # O1: "portrait" / "landscape"; null = Automatic (as the file is).
+    orientation: str | None = None
 
 
 class PrintPartOut(BaseModel):
@@ -206,6 +208,7 @@ def requested_out(requested: print_settings.Requested | None) -> RequestedSettin
             extras=list(settings.extras),
             colour_pages=page_sets.label(settings.colour_pages) if settings.colour_pages else None,
             page_count=settings.page_count,
+            orientation=settings.orientation,
         )
         if settings
         else None,

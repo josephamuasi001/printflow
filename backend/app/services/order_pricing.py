@@ -71,6 +71,10 @@ class LinePricingInput:
     # K1 some pages in colour: the colour pages in canonical form ("1,3,7-9"),
     # with selections[colour] = "colour"; the other pages are black and white.
     colour_pages: str | None = None
+    # O1 page orientation: "portrait" or "landscape"; None is Automatic (each
+    # page as the file has it). Printing only, and free: it never changes the
+    # price.
+    orientation: str | None = None
 
     @property
     def colour_page_numbers(self) -> tuple[int, ...] | None:
@@ -93,7 +97,12 @@ class PricedLine:
 def inputs_to_json(inputs: LinePricingInput) -> str:
     # colour_pages is written only when set, so snapshots saved before K1
     # read and write back exactly as they were.
-    extra = {} if inputs.colour_pages is None else {"colour_pages": inputs.colour_pages}
+    # orientation (O1) likewise.
+    extra: dict[str, str] = {}
+    if inputs.colour_pages is not None:
+        extra["colour_pages"] = inputs.colour_pages
+    if inputs.orientation is not None:
+        extra["orientation"] = inputs.orientation
     return json.dumps(
         {
             **extra,
@@ -123,6 +132,7 @@ def inputs_from_json(text: str) -> LinePricingInput:
         quantity=None if data["quantity"] is None else Decimal(data["quantity"]),
         addons=tuple(engine.AddonRequest(a["key"], Decimal(a["quantity"])) for a in data["addons"]),
         colour_pages=data.get("colour_pages"),
+        orientation=data.get("orientation"),
     )
 
 
@@ -215,6 +225,7 @@ def price_line(
             raise PricingRuleError("quantity_not_used", f"For {service.name}, use the number of copies.")
         quantity = Decimal(copies)
     colour_count = _colour_page_count(service, inputs)
+    _check_orientation(service, inputs)
     if inputs.colour_pages is not None:
         # Always saved in the same form, whatever was typed.
         inputs = replace(inputs, colour_pages=page_sets.normalise(inputs.colour_pages))
@@ -243,6 +254,19 @@ def price_line(
         subtotal_pesewas=result.total_pesewas,
         colour_mode=colour,
     )
+
+
+ORIENTATIONS = ("portrait", "landscape")
+
+
+def _check_orientation(service: Service, inputs: LinePricingInput) -> None:
+    """Portrait or Landscape (O1) is a printing choice; it costs nothing."""
+    if inputs.orientation is None:
+        return
+    if inputs.orientation not in ORIENTATIONS:
+        raise PricingRuleError("invalid_orientation", "Orientation must be Automatic, Portrait or Landscape.")
+    if service.pricing_method != PRINTING:
+        raise PricingRuleError("orientation_not_used", f"{service.name} is not printing: it has no page orientation.")
 
 
 def _colour_page_count(service: Service, inputs: LinePricingInput) -> int | None:

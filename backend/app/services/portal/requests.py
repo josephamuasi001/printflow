@@ -129,6 +129,7 @@ class Choices:
     laminate: bool = False
     note: str | None = None
     colour_pages: str | None = None  # K2: e.g. "1, 3, 7-9" (with colour = "colour")
+    orientation: str | None = None  # O1: "portrait" / "landscape"; None = Automatic
 
 
 @dataclass(frozen=True)
@@ -381,6 +382,7 @@ def _apply_choices(
     copies: int,
     laminate: bool,
     colour_pages: str | None = None,
+    orientation: str | None = None,
 ) -> None:
     """Store the choices as the engine's input and price them now. A
     combination the price list does not offer is refused (the customer picks
@@ -390,7 +392,9 @@ def _apply_choices(
     if item.detected_type in COUNTER_TYPES and item.page_count is None:
         item.service_id = setup.service_id
         item.pricing_inputs = order_pricing.inputs_to_json(
-            setup.inputs(pages=None, colour=colour, sides=sides, laminate=laminate, colour_pages=colour_pages)
+            setup.inputs(
+                pages=None, colour=colour, sides=sides, laminate=laminate, colour_pages=colour_pages, orientation=orientation
+            )
         )
         item.copies = copies
         item.customer_pages = None
@@ -400,7 +404,12 @@ def _apply_choices(
     if item.page_count is None:
         raise PortalError("pages_unknown", "The number of pages in this file could not be read.", 422)
     inputs = setup.inputs(
-        pages=item.page_count, colour=colour, sides=sides, laminate=laminate, colour_pages=colour_pages
+        pages=item.page_count,
+        colour=colour,
+        sides=sides,
+        laminate=laminate,
+        colour_pages=colour_pages,
+        orientation=orientation,
     )
     if version is not None:
         try:
@@ -624,6 +633,7 @@ def finish_counting(database: Database, item_id: uuid.UUID, pages: int | None) -
                 copies=item.copies,
                 laminate=chosen.laminate if chosen else False,
                 colour_pages=chosen.colour_pages if chosen else None,
+                orientation=chosen.orientation if chosen else None,
             )
         except PortalError as error:
             # K2: colour pages that do not fit the counted file are the
@@ -672,6 +682,7 @@ def set_choices(database: Database, token: str | None, item_id: uuid.UUID, choic
             copies=choices.copies,
             laminate=choices.laminate,
             colour_pages=choices.colour_pages,
+            orientation=choices.orientation,
         )
         item.note = note
         session.flush()
@@ -699,6 +710,8 @@ def _counter_line(item: PortalSubmissionItem, setup: print_options.PrintSetup) -
     if chosen.colour_pages:
         label = f"Some pages in colour (pages {page_sets.label(page_sets.parse(chosen.colour_pages))}, the rest black and white)"
     parts = [label, print_options.SIDE_LABELS.get(chosen.sides, chosen.sides).lower()]
+    if chosen.orientation:
+        parts.append(chosen.orientation)
     if chosen.laminate:
         parts.append(setup.lamination_label.lower() if setup.lamination_label else "lamination")
     notes = "Price at the counter (pages counted after preparing the file). Customer chose: " + ", ".join(parts) + "."
@@ -768,6 +781,7 @@ def submit(
                         copies=item.copies,
                         laminate=chosen.laminate,
                         colour_pages=chosen.colour_pages,
+                        orientation=chosen.orientation,
                     )
                 except PortalError:
                     item.estimate_pesewas, item.unpriced_reason = None, "not_offered"

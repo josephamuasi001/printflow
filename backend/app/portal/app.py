@@ -174,6 +174,8 @@ class ChoicesIn(_Body):
     note: Annotated[str, Field(max_length=1000)] | None = None
     # K2 some pages in colour (with colour "colour"): e.g. "1, 3, 7-9".
     colour_pages: Annotated[str, Field(max_length=300)] | None = None
+    # O1 page orientation; null = Automatic (as the file is). Free.
+    orientation: Literal["portrait", "landscape"] | None = None
 
 
 class SubmitRequest(_Body):
@@ -228,6 +230,7 @@ class FileOut(BaseModel):
     sides: str | None
     laminate: bool
     colour_pages: str | None = None  # K2: "1, 3, 7–9" when some pages are in colour
+    orientation: str | None = None  # O1: "portrait" / "landscape"; null = Automatic
     copies: int
     note: str | None
     price_pesewas: int | None
@@ -343,6 +346,7 @@ def _file_out(item: Any, documents_dir: Path | None = None) -> FileOut:
         colour_pages=(
             page_sets.label(page_sets.parse(chosen.colour_pages)) if chosen and chosen.colour_pages else None
         ),
+        orientation=chosen.orientation if chosen else None,
         copies=item.copies,
         note=item.note,
         price_pesewas=item.estimate_pesewas,
@@ -547,6 +551,7 @@ def create_portal_app(
             laminate=body.laminate,
             note=body.note,
             colour_pages=body.colour_pages,
+            orientation=body.orientation,
         )
         with translate_service_errors():
             return DraftOut(**_draft_out(portal_requests.set_choices(database, token, item_id, choices), documents_dir))

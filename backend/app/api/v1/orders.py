@@ -126,6 +126,8 @@ class LinePricingIn(_Request):
     addons: Annotated[list[AddonChoiceIn], Field(max_length=20)] = []
     # Some pages in colour (printing, colour chosen): e.g. "1, 3, 7-9".
     colour_pages: Annotated[str, Field(max_length=page_sets.TEXT_MAX_LENGTH)] | None = None
+    # O1 page orientation (printing); null = Automatic. Free.
+    orientation: Literal["portrait", "landscape"] | None = None
 
 
 class LineIn(_Request):
@@ -241,6 +243,7 @@ class LinePricingOut(BaseModel):
     height_m: str | None
     addons: list[dict[str, str]]
     colour_pages: str | None = None
+    orientation: str | None = None
 
 
 class LinePriceOut(BaseModel):
@@ -270,6 +273,8 @@ class OrderLineOut(BaseModel):
     # the file has (shown to everyone: operators print them).
     colour_pages: str | None = None
     page_count: int | None = None
+    # O1: "portrait" or "landscape"; null = Automatic (as the file is).
+    orientation: str | None = None
     notes: str | None
     removed_at: datetime | None
     # Only for viewers with pricing.view (absent otherwise); null = not priced yet.
@@ -541,6 +546,7 @@ def _line_price_out(line: OrderLine) -> LinePriceOut | None:
             height_m=_mm_to_metres(inputs.height_mm),
             addons=[{"key": a.key, "quantity": _plain(a.quantity)} for a in inputs.addons],
             colour_pages=inputs.colour_pages,
+            orientation=inputs.orientation,
         ),
         charges=[
             ChargeOut(
@@ -581,6 +587,7 @@ def _line_out(line: OrderLine, permissions: Collection[Permission]) -> OrderLine
         ),
         colour_pages=page_sets.label(colour_pages) if colour_pages else None,
         page_count=inputs.pages if inputs else None,
+        orientation=inputs.orientation if inputs else None,
         notes=line.notes,
         removed_at=line.removed_at,
     )
@@ -818,6 +825,7 @@ def _line_pricing(body: LinePricingIn | None) -> order_pricing.LinePricingInput 
         quantity=quantity,
         addons=addons,
         colour_pages=body.colour_pages,
+        orientation=body.orientation,
     )
 
 
