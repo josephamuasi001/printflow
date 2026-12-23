@@ -65,6 +65,7 @@ fn requested(
     colour: &str,
     sides: &str,
     copies: u32,
+    orientation: &str,
 ) -> Result<crate::native_print::settings::Requested, String> {
     use crate::native_print::settings::{Colour, Requested, Sides};
     let paper = paper_from(paper).ok_or_else(|| {
@@ -83,7 +84,18 @@ fn requested(
     if !(1..=MAX_COPIES).contains(&copies) {
         return Err("Copies must be between 1 and 10,000.".into());
     }
-    Ok(Requested { paper, colour, sides, copies: copies as u16 })
+    Ok(Requested { paper, colour, sides, copies: copies as u16, orientation: orientation_from(orientation)? })
+}
+
+/// O3: "automatic" (or nothing), "portrait" or "landscape".
+fn orientation_from(text: &str) -> Result<crate::native_print::settings::Orientation, String> {
+    use crate::native_print::settings::Orientation;
+    match text {
+        "" | "automatic" => Ok(Orientation::Automatic),
+        "portrait" => Ok(Orientation::Portrait),
+        "landscape" => Ok(Orientation::Landscape),
+        _ => Err("Unknown orientation setting.".into()),
+    }
 }
 
 /// Every reason this printer would not print what the customer asked for
@@ -274,19 +286,20 @@ pub async fn check_printer(
     colour: String,
     sides: String,
     copies: u32,
+    orientation: Option<String>,
 ) -> Result<Vec<String>, String> {
     #[cfg(windows)]
     {
         blocking(move || {
             com();
-            let requested = requested(&paper, &colour, &sides, copies)?;
+            let requested = requested(&paper, &colour, &sides, copies, orientation.as_deref().unwrap_or(""))?;
             problems(&printer, &requested)
         })
         .await
     }
     #[cfg(not(windows))]
     {
-        let _ = (printer, paper, colour, sides, copies);
+        let _ = (printer, paper, colour, sides, copies, orientation);
         Err("Printing needs Windows.".into())
     }
 }
@@ -294,13 +307,15 @@ pub async fn check_printer(
 /// The print file and the customer's settings, as the page sends them: the
 /// PDF is the raw body; headers: x-printer (percent-encoded), x-paper
 /// (percent-encoded), x-colour, x-sides, x-copies, x-job-name, and for a part
-/// of a file with some pages in colour (K4) x-pages and x-grey-pages.
+/// of a file with some pages in colour (K4) x-pages and x-grey-pages, and
+/// (O3) x-orientation when the customer chose Portrait or Landscape.
 struct PrintRequest {
     printer: String,
     paper: String,
     colour: String,
     sides: String,
     copies: u32,
+    orientation: String,
     job_name: String,
     bytes: Vec<u8>,
     selection: crate::native_print::job::PageSelection,
@@ -357,11 +372,13 @@ fn read_request(request: &Request<'_>) -> Result<PrintRequest, String> {
         colour: header("x-colour")?,
         sides: header("x-sides")?,
         copies: header("x-copies")?.parse().map_err(|_| "Invalid copies.".to_string())?,
+        orientation: header("x-orientation").unwrap_or_default(),
         job_name,
         bytes: body.clone(),
         selection: crate::native_print::job::PageSelection {
             pages: header("x-pages").ok().map(|text| page_list(&text)).transpose()?,
             grey: header("x-grey-pages").ok().map(|text| page_list(&text)).transpose()?.unwrap_or_default(),
+            orientation: orientation_from(&header("x-orientation").unwrap_or_default())?,
         },
     })
 }
@@ -373,7 +390,7 @@ pub async fn print_pdf(request: Request<'_>) -> Result<Printed, String> {
     let print = read_request(&request)?;
     #[cfg(windows)]
     {
-        let requested = requested(&print.paper, &print.colour, &print.sides, print.copies)?;
+        let requested = requested(&print.paper, &print.colour, &print.sides, print.copies, &print.orientation)?;
         blocking(move || print_blocking(print.printer, requested, print.job_name, print.bytes, &print.selection, None)).await
     }
     #[cfg(not(windows))]
@@ -404,7 +421,7 @@ pub async fn print_pdf_with_dialog(window: tauri::WebviewWindow, request: Reques
     let print = read_request(&request)?;
     #[cfg(windows)]
     {
-        let requested = requested(&print.paper, &print.colour, &print.sides, print.copies)?;
+        let requested = requested(&print.paper, &print.colour, &print.sides, print.copies, &print.orientation)?;
         let owner = window.hwnd().map(|hwnd| hwnd.0 as isize).unwrap_or(0);
         // The dialog needs a single-threaded COM apartment, so it gets a
         // thread of its own (pool threads join the multi-threaded one).
@@ -543,11 +560,14 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn settings_are_validated() {
-        assert!(requested("A4 · Bond", "colour", "double", 2).is_ok());
-        assert!(requested("A4", "purple", "double", 2).is_err());
-        assert!(requested("A4", "colour", "triple", 2).is_err());
-        assert!(requested("A4", "colour", "single", 0).is_err());
-        assert!(requested("Banner", "colour", "single", 1).is_err());
+        assert!(requested("A4 · Bond", "colour", "double", 2, "").is_ok());
+        assert!(requested("A4", "purple", "double", 2, "").is_err());
+        assert!(requested("A4", "colour", "triple", 2, "").is_err());
+        assert!(requested("A4", "colour", "single", 0, "").is_err());
+        assert!(requested("Banner", "colour", "single", 1, "").is_err());
+        assert!(requested("A4", "colour", "double", 1, "landscape").unwrap().short_edge());
+        assert!(!requested("A4", "colour", "double", 1, "portrait").unwrap().short_edge());
+        assert!(requested("A4", "colour", "double", 1, "sideways").is_err());
     }
 
     /// Prints a real PDF from memory to "Microsoft Print to PDF" and leaves
@@ -561,7 +581,7 @@ mod tests {
         let input = std::env::var("PRINTFLOW_TEST_PDF").expect("PRINTFLOW_TEST_PDF");
         let output = std::env::var("PRINTFLOW_TEST_OUT").expect("PRINTFLOW_TEST_OUT");
         let bytes = std::fs::read(input).unwrap();
-        let requested = requested("A4 · Bond", "black_white", "double", 2).unwrap();
+        let requested = requested("A4 · Bond", "black_white", "double", 2, "").unwrap();
         let problems = problems("Microsoft Print to PDF", &requested).unwrap();
         assert!(problems.is_empty(), "{problems:?}");
         let printed = print_blocking(

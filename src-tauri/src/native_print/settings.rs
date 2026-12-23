@@ -35,6 +35,18 @@ pub enum Sides {
     Double,
 }
 
+/// O3: how the pages sit on the sheet. `Automatic` keeps each page as the
+/// file has it (turned a quarter turn only to fill the sheet); `Portrait` and
+/// `Landscape` turn every page to match.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Orientation {
+    #[default]
+    Automatic,
+    Portrait,
+    Landscape,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Paper {
     A4,
@@ -77,9 +89,16 @@ pub struct Requested {
     pub colour: Colour,
     pub sides: Sides,
     pub copies: u16,
+    pub orientation: Orientation,
 }
 
 impl Requested {
+    /// Landscape pages printed on both sides flip on the short edge, so the
+    /// backs read the right way up; everything else flips on the long edge.
+    pub fn short_edge(&self) -> bool {
+        self.sides == Sides::Double && self.orientation == Orientation::Landscape
+    }
+
     pub fn dm_colour(&self) -> i16 {
         match self.colour {
             Colour::Colour => DMCOLOR_COLOR,
@@ -90,6 +109,7 @@ impl Requested {
     pub fn dm_duplex(&self) -> i16 {
         match self.sides {
             Sides::Single => DMDUP_SIMPLEX,
+            Sides::Double if self.short_edge() => DMDUP_HORIZONTAL,
             Sides::Double => DMDUP_VERTICAL,
         }
     }
@@ -140,9 +160,10 @@ fn colour_label(colour: Colour) -> &'static str {
     }
 }
 
-fn sides_label(sides: Sides) -> &'static str {
-    match sides {
+fn sides_label(requested: &Requested) -> &'static str {
+    match requested.sides {
         Sides::Single => "Single-sided",
+        Sides::Double if requested.short_edge() => "Double-sided (short edge)",
         Sides::Double => "Double-sided (long edge)",
     }
 }
@@ -194,7 +215,7 @@ pub fn capability_problems(requested: &Requested, caps: &Capabilities) -> Vec<Di
     if requested.sides == Sides::Double && !caps.duplex {
         problems.push(Difference {
             setting: "sides",
-            requested: sides_label(requested.sides).into(),
+            requested: sides_label(requested).into(),
             found: "Single-sided only".into(),
             message: format!("{} cannot print on both sides.", caps.printer),
         });
@@ -294,15 +315,15 @@ pub fn differences(
     let sides_ok = match (requested.sides, settings.duplex) {
         (Sides::Single, Some(DMDUP_SIMPLEX)) => true,
         (Sides::Single, None) => !printer.duplex,
-        (Sides::Double, Some(DMDUP_VERTICAL)) => true,
+        (Sides::Double, Some(found)) => found == requested.dm_duplex(),
         _ => false,
     };
     if !sides_ok {
         found.push(Difference {
             setting: "sides",
-            requested: sides_label(requested.sides).into(),
+            requested: sides_label(requested).into(),
             found: dm_duplex_label(settings.duplex),
-            message: format!("The sides setting is not {}.", sides_label(requested.sides).to_lowercase()),
+            message: format!("The sides setting is not {}.", sides_label(requested).to_lowercase()),
         });
     }
 
@@ -345,7 +366,7 @@ mod tests {
     }
 
     fn request(colour: Colour, sides: Sides, copies: u16) -> Requested {
-        Requested { paper: Paper::A4, colour, sides, copies }
+        Requested { paper: Paper::A4, colour, sides, copies, orientation: Orientation::Automatic }
     }
 
     fn settings(colour: Option<i16>, duplex: Option<i16>, copies: Option<i16>) -> DevSettings {
@@ -383,6 +404,30 @@ mod tests {
         let set = settings(Some(DMCOLOR_MONOCHROME), Some(DMDUP_HORIZONTAL), Some(1));
         let diffs = differences(&req, &set, 1, CopyMaker::PrintFlow, &colour_duplex_printer());
         assert_eq!(diffs.iter().map(|d| d.setting).collect::<Vec<_>>(), vec!["sides"]);
+    }
+
+    #[test]
+    fn landscape_double_sided_flips_on_the_short_edge() {
+        let req = Requested { orientation: Orientation::Landscape, ..request(Colour::BlackWhite, Sides::Double, 1) };
+        assert_eq!(req.dm_duplex(), DMDUP_HORIZONTAL);
+        let short = settings(Some(DMCOLOR_MONOCHROME), Some(DMDUP_HORIZONTAL), Some(1));
+        assert!(differences(&req, &short, 1, CopyMaker::PrintFlow, &colour_duplex_printer()).is_empty());
+        let long = settings(Some(DMCOLOR_MONOCHROME), Some(DMDUP_VERTICAL), Some(1));
+        let diffs = differences(&req, &long, 1, CopyMaker::PrintFlow, &colour_duplex_printer());
+        assert_eq!(diffs.len(), 1);
+        assert_eq!(diffs[0].requested, "Double-sided (short edge)");
+        // Portrait (or single-sided landscape) keeps the long edge.
+        let portrait = Requested { orientation: Orientation::Portrait, ..request(Colour::BlackWhite, Sides::Double, 1) };
+        assert_eq!(portrait.dm_duplex(), DMDUP_VERTICAL);
+        let single = Requested { orientation: Orientation::Landscape, ..request(Colour::BlackWhite, Sides::Single, 1) };
+        assert_eq!(single.dm_duplex(), DMDUP_SIMPLEX);
+    }
+
+    #[test]
+    fn short_edge_needs_a_double_sided_printer() {
+        let req = Requested { orientation: Orientation::Landscape, ..request(Colour::BlackWhite, Sides::Double, 1) };
+        let found = capability_problems(&req, &mono_simplex_printer());
+        assert!(found.iter().any(|d| d.setting == "sides" && d.requested == "Double-sided (short edge)"));
     }
 
     #[test]

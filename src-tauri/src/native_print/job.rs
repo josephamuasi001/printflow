@@ -20,6 +20,7 @@ use windows::Win32::Storage::Xps::{AbortDoc, DOCINFOW, EndDoc, EndPage, StartDoc
 use windows::core::{HSTRING, PCWSTR};
 
 use super::printers::read_settings;
+use super::settings::Orientation;
 use super::render::{Bitmap, Document};
 use super::settings::DevSettings;
 
@@ -67,12 +68,20 @@ pub struct Placement {
 /// Places a page. A page with a physical size (PDF) prints at its true size
 /// unless it would not fit inside the printable area, in which case it is
 /// shrunk just enough to fit (never enlarged). A photo (no physical size) is
-/// fitted to the printable area. Landscape content on portrait paper is
-/// turned a quarter turn so it fills the sheet. The result is centred on the
-/// physical paper where the printable area allows.
-pub fn place(m: &PageMetrics, content: (f64, f64), has_physical_size: bool) -> Placement {
+/// fitted to the printable area. Automatic: landscape content on portrait
+/// paper is turned a quarter turn so it fills the sheet. Portrait or
+/// Landscape (O3): every page is turned so it reads that way on the sheet. The
+/// result is centred on the physical paper where the printable area allows.
+pub fn place(m: &PageMetrics, content: (f64, f64), has_physical_size: bool, orientation: Orientation) -> Placement {
     let (mut cw, mut ch) = content;
-    let rotated = (cw > ch) != (m.printable_w > m.printable_h) && cw != ch;
+    let paper_landscape = m.printable_w > m.printable_h;
+    let rotated = match orientation {
+        Orientation::Automatic => (cw > ch) != paper_landscape && cw != ch,
+        // The sheet is read this way up: each page sits upright on it,
+        // turned with the sheet when the paper runs the other way.
+        Orientation::Portrait => paper_landscape,
+        Orientation::Landscape => !paper_landscape,
+    };
     if rotated {
         std::mem::swap(&mut cw, &mut ch);
     }
@@ -238,6 +247,8 @@ fn draw(dc: HDC, bitmap: &Bitmap, at: &Placement) -> bool {
 pub struct PageSelection {
     pub pages: Option<Vec<u32>>,
     pub grey: Vec<u32>,
+    /// O3: how the pages sit on the sheet.
+    pub orientation: Orientation,
 }
 
 /// Prints the selected pages (every page by default) `app_copies` times as
@@ -316,7 +327,7 @@ pub fn print_document(
                 },
                 Err(_) => return Err(abort("read_page")),
             };
-            let at = place(&metrics, content, physical);
+            let at = place(&metrics, content, physical, selection.orientation);
             // Render size: the placed size scaled from printer to render DPI,
             // in the page's own orientation.
             let ratio = render_dpi as f64 / metrics.dpi_x as f64;
@@ -427,7 +438,7 @@ mod tests {
     #[test]
     fn small_pdf_page_prints_at_true_size_centred() {
         // A5 portrait (5.83 × 8.27 in) fits: no scaling, centred on the sheet.
-        let at = place(&a4(), (5.83, 8.27), true);
+        let at = place(&a4(), (5.83, 8.27), true, Orientation::Automatic);
         assert_eq!(at.scale, 1.0);
         assert!(!at.rotated);
         assert_eq!(at.width, 3498);
@@ -436,23 +447,44 @@ mod tests {
 
     #[test]
     fn full_a4_pdf_page_shrinks_to_the_printable_area() {
-        let at = place(&a4(), (8.27, 11.69), true);
+        let at = place(&a4(), (8.27, 11.69), true, Orientation::Automatic);
         assert!(at.scale < 1.0 && at.scale > 0.95);
         assert!(at.width <= 4761 && at.height <= 6816);
     }
 
     #[test]
     fn landscape_content_turns_on_portrait_paper() {
-        let at = place(&a4(), (11.69, 8.27), true);
+        let at = place(&a4(), (11.69, 8.27), true, Orientation::Automatic);
         assert!(at.rotated);
         assert!(at.height > at.width);
+    }
+
+    #[test]
+    fn landscape_turns_every_page() {
+        // A portrait page asked for landscape: turned with the sheet, and
+        // shrunk to fit the sheet read sideways.
+        let at = place(&a4(), (8.27, 11.69), true, Orientation::Landscape);
+        assert!(at.rotated);
+        assert!(at.width <= 4761 && at.height <= 6816);
+        let at = place(&a4(), (11.69, 8.27), true, Orientation::Landscape);
+        assert!(at.rotated);
+    }
+
+    #[test]
+    fn portrait_keeps_landscape_pages_upright() {
+        // A landscape page asked for portrait is not turned: it fits across
+        // the sheet instead.
+        let at = place(&a4(), (11.69, 8.27), true, Orientation::Portrait);
+        assert!(!at.rotated);
+        assert!(at.width > at.height);
+        assert!(!place(&a4(), (8.27, 11.69), true, Orientation::Portrait).rotated);
     }
 
     #[test]
     fn photos_fill_the_printable_area() {
         // Content size in pixels (no physical size): scaled to fit, so one
         // side fills the printable area and the other fits inside it.
-        let at = place(&a4(), (1000.0, 1500.0), false);
+        let at = place(&a4(), (1000.0, 1500.0), false, Orientation::Automatic);
         assert!(at.width == 4761 || at.height == 6816);
         assert!(at.width <= 4761 && at.height <= 6816);
     }

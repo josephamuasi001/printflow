@@ -164,6 +164,7 @@ export function PrintDocumentDialog({ documentId, name, orderId, orderNumber, ca
       colour: values.colour,
       sides: values.sides,
       copies: values.copies,
+      orientation: settings.orientation ?? null,
     })
       .then((found) => active && setProblems(found))
       .catch((caught: unknown) => active && setProblems([typeof caught === "string" ? caught : "The printer could not be checked."]));
@@ -209,6 +210,8 @@ export function PrintDocumentDialog({ documentId, name, orderId, orderNumber, ca
     const saved = current.settings;
     if (saved?.pages) sent["x-pages"] = saved.pages;
     if (saved?.grey_pages) sent["x-grey-pages"] = saved.grey_pages;
+    // O3: the customer's Portrait or Landscape, as recorded on the attempt.
+    if (saved?.orientation) sent["x-orientation"] = saved.orientation;
     return sent;
   }
 
@@ -346,6 +349,7 @@ export function PrintDocumentDialog({ documentId, name, orderId, orderNumber, ca
                     colour_pages: part ? null : settings.colour_pages,
                     part: part?.key ?? null,
                     pages: part?.pages ?? null,
+                    orientation: settings.orientation ?? null,
                   })}
                 </strong>
                 <span className="muted">
