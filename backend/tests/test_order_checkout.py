@@ -15,7 +15,7 @@ from backend.app.db.session import Database
 from backend.app.services.documents import preparation
 from backend.tests import document_helpers as h
 from backend.tests.auth_helpers import audit_rows, details_of
-from backend.tests.order_helpers import ORDERS, Staff, error_code, move, moved, new_customer, new_order, staff  # noqa: F401
+from backend.tests.order_helpers import ORDERS, Staff, error_code, move, moved, new_customer, new_order, open_shift, staff  # noqa: F401
 from backend.tests.portal_helpers import PHONE, key, portal, submitted  # noqa: F401
 from backend.tests.portal_helpers import printing as portal_prices  # noqa: F401
 from backend.tests.pricing_helpers import a4, ok
@@ -25,6 +25,7 @@ from backend.tests.test_payments import PAYMENTS, pay, printing, priced_order  #
 
 
 def paid(client: TestClient, who: Any, order_id: str, expected: Any, amount: str = "70.00", request_key: str | None = None):
+    open_shift(client, who)
     return client.post(
         f"{PAYMENTS}/orders/{order_id}",
         json={

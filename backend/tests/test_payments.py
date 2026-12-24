@@ -13,7 +13,17 @@ from sqlalchemy.exc import IntegrityError
 from backend.app.db.session import Database
 from backend.app.models.payment import Payment
 from backend.tests.auth_helpers import audit_rows, details_of
-from backend.tests.order_helpers import ORDERS, Staff, error_code, move, moved, new_order, staff  # noqa: F401
+from backend.tests.order_helpers import (  # noqa: F401
+    ORDERS,
+    Staff,
+    error_code,
+    move,
+    moved,
+    new_order,
+    open_shift,
+    payment_body,
+    staff,
+)
 from backend.tests.pricing_helpers import a4, ok, published_printing
 
 PAYMENTS = "/api/v1/payments"
@@ -37,7 +47,7 @@ def priced_order(client: TestClient, staff: Staff, printing: dict[str, Any]) -> 
 def pay(client: TestClient, who: Any, order_id: str, method: str, amount: str):
     return client.post(
         f"{PAYMENTS}/orders/{order_id}",
-        json={"method": method, "amount": amount, "idempotency_key": str(uuid.uuid4())},
+        json=payment_body(client, who, method, amount),
         headers=who.headers,
     )
 
@@ -144,6 +154,7 @@ def test_retried_payment_request_is_idempotent(
 ) -> None:
     key = str(uuid.uuid4())
     body = {"method": "cash", "amount": "5.00", "idempotency_key": key}
+    open_shift(client, staff.cashier)
     path = f"{PAYMENTS}/orders/{priced_order['id']}"
     first = client.post(path, json=body, headers=staff.cashier.headers)
     retry = client.post(path, json=body, headers=staff.cashier.headers)

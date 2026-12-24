@@ -110,3 +110,31 @@ def events(database: Database, order_id: str | None = None) -> list[OrderEvent]:
 
 def details(event: OrderEvent) -> dict[str, Any]:
     return dict(json.loads(event.details)) if event.details else {}
+
+
+CASH_SHIFTS = "/api/v1/cash-shifts"
+
+
+def open_shift(client: TestClient, who: Any, opening_float: str = "0.00") -> None:
+    """T4: cash needs an open shift. Start one for ``who`` unless it is already open."""
+    response = client.post(CASH_SHIFTS, json={"opening_float": opening_float}, headers=who.headers)
+    if response.status_code == 409 and response.json()["error"]["code"] == "shift_open":
+        return
+    if response.status_code == 403:  # not allowed to take money: the payment itself will say so
+        return
+    assert response.status_code == 201, response.text
+
+
+def momo_id() -> str:
+    """T4: a fresh MoMo transaction ID (required and unique)."""
+    return "MM" + uuid.uuid4().hex[:12].upper()
+
+
+def payment_body(client: TestClient, who: Any, method: str, amount: str, **extra: Any) -> dict[str, Any]:
+    """A payment request as staff would send it: a shift for cash, an ID for MoMo."""
+    body: dict[str, Any] = {"method": method, "amount": amount, "idempotency_key": str(uuid.uuid4()), **extra}
+    if method == "cash":
+        open_shift(client, who)
+    elif method == "mobile_money":
+        body.setdefault("transaction_id", momo_id())
+    return body

@@ -15,7 +15,7 @@ from backend.app.db.session import Database
 from backend.app.models.cost_list import CostListVersion
 from backend.app.models.order_line import OrderLine
 from backend.tests.auth_helpers import audit_rows
-from backend.tests.order_helpers import ORDERS, Staff, error_code, new_order, staff  # noqa: F401
+from backend.tests.order_helpers import ORDERS, Staff, error_code, new_order, payment_body, staff  # noqa: F401
 from backend.tests.pricing_helpers import new_service, ok, publish, set_prices, start_draft
 
 COST_LISTS = "/api/v1/cost-lists"
@@ -156,7 +156,7 @@ def test_reports_separate_order_profit_from_cash_and_enforce_admin_permission(
     for order in (active, cancelled):
         payment = client.post(
             f"{PAYMENTS}/orders/{order['id']}",
-            json={"method": "cash", "amount": "3.00", "idempotency_key": str(uuid.uuid4())},
+            json=payment_body(client, staff.owner, "cash", "3.00"),
             headers=staff.owner.headers,
         )
         assert payment.status_code == 201, payment.text
