@@ -10,7 +10,8 @@ Agreed boundaries (Phase 4 review):
 
 - Owner/Admin: full access.
 - Cashier/Front desk: customers, orders, payments, receipts, viewing prices
-  and printing (without document upload or removal).
+  and printing (without document upload or removal). No discounts, no
+  cancelling or deleting orders (owner's decision, T1 anti-theft).
 - Operator: documents, print queue, printing, viewing orders.
 
 Not every print shop has this staff structure. Changing it means editing
@@ -67,6 +68,11 @@ class Permission(StrEnum):
     # operators: all open orders). With it: also collected and cancelled
     # orders, and customers' order histories.
     ORDERS_VIEW_ALL = "orders.view_all"
+    # T1 (owner's decision, anti-theft): once a file of an order was sent to
+    # a printer, its lines (prices, copies, services) are locked. Only holders
+    # of this permission (Owner/Admin) may still change or remove them, and
+    # always with a reason, audited.
+    ORDERS_CORRECT_PRINTED = "orders.correct_printed"
     # Shared by front desk and operators.
     ORDERS_VIEW = "orders.view"
     # Move an order between received, in progress and ready for pickup.
@@ -99,11 +105,11 @@ ROLE_PERMISSIONS: dict[Role, frozenset[Permission]] = {
             Permission.ORDERS_VIEW_ALL,
             Permission.ORDERS_MANAGE,
             Permission.ORDERS_UPDATE_STATUS,
-            Permission.ORDERS_CANCEL,
+            # T1 (owner's decision): no orders.cancel (cancel and delete are
+            # Owner/Admin only) and no orders.adjust (no staff discounts).
             Permission.PAYMENTS_RECORD,
             Permission.RECEIPTS_ISSUE,
             Permission.PRICING_VIEW,
-            Permission.ORDERS_ADJUST,
             # Phase 7: see documents. Uploading (documents.manage) stays
             # separate from Phase 8 printing and is not granted.
             Permission.DOCUMENTS_VIEW,

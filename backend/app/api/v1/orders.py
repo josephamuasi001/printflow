@@ -294,6 +294,7 @@ class AllowedOut(BaseModel):
     statuses: list[StatusOptionOut]
     accept: bool  # a customer portal order this viewer may accept now
     delete: bool = False  # C2: never paid, and this viewer may delete it
+    lines_locked: bool = False  # T1: printed; this viewer can't change prices, copies or lines
 
 
 class NextFileOut(BaseModel):
@@ -733,7 +734,7 @@ def _progress_out(detail: order_service.OrderDetail, permissions: Collection[Per
 
 def _order_out(detail: order_service.OrderDetail, permissions: Collection[Permission]) -> OrderOut:
     order = detail.order
-    allowed = order_service.allowed_actions(order, permissions)
+    allowed = order_service.allowed_actions(order, permissions, was_printed=detail.was_printed)
     lines = sorted(detail.lines, key=lambda line: (line.is_removed, line.line_no))
     out = OrderOut(
         id=order.id,
@@ -769,6 +770,7 @@ def _order_out(detail: order_service.OrderDetail, permissions: Collection[Permis
             ],
             accept=allowed.accept,
             delete=order_service.may_delete(detail, permissions),
+            lines_locked=allowed.lines_locked,
         ),
         progress=_progress_out(detail, permissions),
         notification=(

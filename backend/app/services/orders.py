@@ -61,6 +61,7 @@ from backend.app.db.session import Database
 from backend.app.models.customer import Customer
 from backend.app.models.cost_list import CostListVersion
 from backend.app.models.employee import Employee
+from backend.app.models.print_attempt import PrintAttempt
 from backend.app.models.order import (
     CANCELLED,
     COLLECTED,
@@ -184,6 +185,10 @@ class AllowedActions:
     cancel: bool
     statuses: list[StatusOption]
     accept: bool = False  # a customer portal order waiting to be accepted
+    # T1: a file of this order was sent to a printer, so its lines (prices,
+    # copies, services) are locked for this viewer. Owner/Admin: False, but
+    # every line correction then needs a reason (edit_requires_reason).
+    lines_locked: bool = False
 
 
 def _blocked_until_accepted(order: Order, to_status: str) -> bool:
@@ -208,7 +213,9 @@ def _check_complete(session: Session, order: Order) -> None:
         raise OrderInputError("not_ready_to_complete", "Take full payment before completing this order.", 409)
 
 
-def allowed_actions(order: Order, permissions: Collection[Permission]) -> AllowedActions:
+def allowed_actions(
+    order: Order, permissions: Collection[Permission], *, was_printed: bool = False
+) -> AllowedActions:
     statuses = [
         StatusOption(to, rule.reason_required)
         for (frm, to), rule in TRANSITIONS.items()
@@ -216,10 +223,11 @@ def allowed_actions(order: Order, permissions: Collection[Permission]) -> Allowe
     ]
     return AllowedActions(
         edit=order.is_open and Permission.ORDERS_MANAGE in permissions,
-        edit_requires_reason=order.status in STARTED_STATUSES,
+        edit_requires_reason=order.status in STARTED_STATUSES or was_printed,
         cancel=order.is_open and Permission.ORDERS_CANCEL in permissions,
         statuses=statuses,
         accept=order.awaiting_acceptance and Permission.ORDERS_UPDATE_STATUS in permissions,
+        lines_locked=was_printed and Permission.ORDERS_CORRECT_PRINTED not in permissions,
     )
 
 
@@ -413,6 +421,38 @@ def _active_lines(session: Session, order_id: uuid.UUID) -> list[OrderLine]:
     )
 
 
+def was_printed(session: Session, order_id: uuid.UUID) -> bool:
+    """T1: any file of this order was sent to a printer (submitted, whatever
+    happened next). Print attempts can never be deleted or moved back to
+    'pending' (database triggers), so this cannot be undone by staff."""
+    return (
+        session.scalar(
+            select(PrintAttempt.id)
+            .where(PrintAttempt.order_id == order_id, PrintAttempt.submitted_at.is_not(None))
+            .limit(1)
+        )
+        is not None
+    )
+
+
+def _ensure_printed_correctable(
+    session: Session, order: Order, permissions: Collection[Permission], reason: str | None
+) -> None:
+    """T1 (owner's decision, anti-theft): after printing, only the
+    Owner/Admin may change what the customer pays for, and always with a
+    reason. Call it only for changes that affect the money."""
+    if not was_printed(session, order.id):
+        return
+    if Permission.ORDERS_CORRECT_PRINTED not in permissions:
+        raise OrderInputError(
+            "printed_locks_lines",
+            "Files of this order were already printed, so its lines are locked. Ask the Owner/Admin to correct it.",
+            status=409,
+        )
+    if reason is None:
+        raise OrderInputError("reason_required", "This order was printed: give a reason for this correction.")
+
+
 def _ensure_total_editable(session: Session, order: Order) -> None:
     has_payment = session.scalar(select(Payment.id).where(Payment.order_id == order.id).limit(1))
     if has_payment is not None:
@@ -508,6 +548,7 @@ class OrderDetail:
     progress: order_progress.Progress | None = None  # guided workflow stage (worked out, not stored)
     notification: Notification | None = None  # G5: "SMS sent" since the order became ready
     has_payments: bool = False  # C2: an order with any payment is never deleted
+    was_printed: bool = False  # T1: a file was sent to a printer; lines locked for staff
     deleted_by: Employee | None = None  # C2
 
 
@@ -676,6 +717,7 @@ def _detail(session: Session, order: Order) -> OrderDetail:
         progress=order_progress.progress_of(session, order),
         notification=_notification(session, order),
         has_payments=_has_payments(session, order.id),
+        was_printed=was_printed(session, order.id),
         deleted_by=session.get(Employee, order.deleted_by_employee_id) if order.deleted_by_employee_id else None,
     )
 
@@ -685,7 +727,7 @@ def _has_payments(session: Session, order_id: uuid.UUID) -> bool:
 
 
 def may_delete(detail: OrderDetail, permissions: Collection[Permission]) -> bool:
-    """C2: the Owner and cashiers (orders.cancel) may delete an order that never took a payment."""
+    """C2: the Owner/Admin (orders.cancel; T1: no longer cashiers) may delete an order that never took a payment."""
     return detail.order.deleted_at is None and not detail.has_payments and Permission.ORDERS_CANCEL in permissions
 
 
@@ -1190,6 +1232,7 @@ def update_line(
 
         if details:
             if {"copies", "colour_mode", "priced", "price_changed", "service_changed"} & details.keys():
+                _ensure_printed_correctable(session, order, permissions, clean_reason)
                 _ensure_total_editable(session, order)
             details["line_no"] = line.line_no
             _refresh_totals(session, order)
@@ -1213,6 +1256,7 @@ def remove_line(
             raise OrderInputError(
                 "last_line", "An order needs at least one line. Cancel the order instead.", status=409
             )
+        _ensure_printed_correctable(session, order, permissions, clean_reason)
         _ensure_total_editable(session, order)
         line.removed_at = now
         _refresh_totals(session, order)
