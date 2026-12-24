@@ -1,5 +1,3 @@
-PrintFlow 0.6.2
-- Customers and staff can choose the page orientation for each file: Automatic (as the file is), Portrait or Landscape. It does not change the price.
-- Portrait or Landscape turns every page to match when printing.
-- Landscape files printed double-sided flip on the short edge, so the backs read the right way up.
-- Operators can now open the customer portal QR code to show customers.
+PrintFlow 0.6.3
+- A new PrintFlow icon: a white printer on blue, the same as inside the app.
+- The Owner/Admin can give each employee a profile picture (Employees, then Manage). It shows instead of their initials; only the Owner/Admin can change it.
