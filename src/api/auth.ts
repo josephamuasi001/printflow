@@ -6,7 +6,7 @@
  * body and never stored, logged or kept in state longer than the form needs.
  */
 
-import { apiRequest } from "./client";
+import { apiFile, apiRequest } from "./client";
 
 export interface Employee {
   id: string;
@@ -17,6 +17,8 @@ export interface Employee {
   /** For display decisions only; the backend checks every request itself. */
   permissions: string[];
   must_change_password: boolean;
+  /** I2: changes whenever the Owner/Admin changes your picture; null = initials. */
+  photo_version?: string | null;
 }
 
 export interface SessionInfo {
@@ -88,4 +90,9 @@ export function recoverOwner(body: {
   new_password: string;
 }): Promise<{ recovery_code: string }> {
   return apiRequest("/api/v1/auth/recover", { method: "POST", body });
+}
+
+/** I2: your own picture (set by the Owner/Admin). */
+export function myPicture(): Promise<Blob> {
+  return apiFile("/api/v1/auth/me/picture");
 }

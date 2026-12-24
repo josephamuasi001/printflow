@@ -4305,3 +4305,39 @@ button.topbar__user:hover {
   color: var(--color-muted);
   font-size: 0.85em;
 }
+
+/* I2: employee pictures (set by the Owner/Admin). */
+.avatar--picture {
+  overflow: hidden;
+  padding: 0;
+  background: var(--color-neutral-bg);
+}
+
+.avatar--picture img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.avatar--large {
+  width: 64px;
+  height: 64px;
+  font-size: 20px;
+}
+
+.employee-heading {
+  display: flex;
+  gap: 14px;
+  align-items: center;
+}
+
+.employee-heading h2 {
+  margin: 0;
+}
+
+.picture-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}

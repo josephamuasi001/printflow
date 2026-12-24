@@ -10,7 +10,7 @@
  * after the form is cleared.
  */
 
-import { apiRequest } from "./client";
+import { apiFile, apiRequest, apiUpload } from "./client";
 
 export type RoleName = "admin" | "cashier" | "operator";
 
@@ -35,6 +35,8 @@ export interface EmployeeRecord {
   last_login_at: string | null;
   created_at: string;
   archived_at: string | null;
+  /** I2: changes whenever the picture changes; null = no picture (initials shown). */
+  photo_version?: string | null;
 }
 
 const BASE = "/api/v1/employees";
@@ -68,4 +70,20 @@ export type StatusAction = "deactivate" | "reactivate" | "unlock";
 
 export function changeEmployeeStatus(id: string, action: StatusAction): Promise<EmployeeRecord> {
   return apiRequest(`${BASE}/${encodeURIComponent(id)}/${action}`, { method: "POST" });
+}
+
+/** I2: the picture limit the backend checks again (PNG or JPEG, at most 5 MB). */
+export const PICTURE_MAX_BYTES = 5 * 1024 * 1024;
+
+/** I2: the Owner/Admin sets anyone's picture; it comes back as a 256 × 256 PNG. */
+export function setEmployeePicture(id: string, file: Blob): Promise<EmployeeRecord> {
+  return apiUpload(`${BASE}/${encodeURIComponent(id)}/picture`, file, {}, "PUT");
+}
+
+export function removeEmployeePicture(id: string): Promise<EmployeeRecord> {
+  return apiRequest(`${BASE}/${encodeURIComponent(id)}/picture`, { method: "DELETE" });
+}
+
+export function employeePicture(id: string): Promise<Blob> {
+  return apiFile(`${BASE}/${encodeURIComponent(id)}/picture`);
 }

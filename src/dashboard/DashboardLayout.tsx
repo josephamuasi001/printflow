@@ -21,7 +21,8 @@ import { AuditPage } from "../screens/dashboard/AuditPage";
 import { BackupsPage } from "../screens/dashboard/BackupsPage";
 import { SettingsPage } from "../screens/dashboard/SettingsPage";
 import { PageActionsTarget } from "./PageActions";
-import { initials, TopBarTools } from "./TopBar";
+import { Avatar } from "../components/Avatar";
+import { TopBarTools } from "./TopBar";
 import { canSee, GROUP_LABELS, sectionById, visibleSections, type SectionGroup, type SectionId } from "./sections";
 
 interface Props {
@@ -288,9 +289,7 @@ export function DashboardLayout({ employee, session, versionLabel, refreshMe, on
             <span className="sidebar__status-dot" aria-hidden="true" /> Shop workspace
           </p>
           <button type="button" className="sidebar__user" onClick={() => open("account")}>
-            <span className="avatar avatar--blue" aria-hidden="true">
-              {initials(employee.full_name)}
-            </span>
+            <Avatar name={employee.full_name} photoVersion={employee.photo_version} whose="me" />
             <span className="sidebar__user-text">
               <span className="sidebar__user-name">{employee.full_name}</span>
               <span className="sidebar__user-role">{employee.role_label}</span>

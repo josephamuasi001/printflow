@@ -1,7 +1,7 @@
 import { RefreshCw, UserPlus } from "lucide-react";
 
 import { PageActions } from "../../dashboard/PageActions";
-import { initials } from "../../dashboard/TopBar";
+import { Avatar } from "../../components/Avatar";
 import { useCallback, useEffect, useState } from "react";
 
 import type { Employee } from "../../api/auth";
@@ -166,9 +166,7 @@ export function EmployeesPage({ currentEmployee, refreshMe }: Props) {
                   <tr key={record.id} className={record.is_active ? undefined : "table__row--inactive"}>
                     <td>
                       <span className="avatar-cell">
-                        <span className="avatar avatar--blue" aria-hidden="true">
-                          {initials(record.full_name)}
-                        </span>
+                        <Avatar name={record.full_name} photoVersion={record.photo_version} whose={record.id} />
                         <span>
                           {record.full_name}
                           {record.id === currentEmployee.id && <span className="muted"> (you)</span>}

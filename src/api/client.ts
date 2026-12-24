@@ -172,8 +172,13 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
  * Upload a file as the raw request body (Phase 7 documents and the portal).
  * `headers` adds e.g. X-File-Name; the browser sets Content-Length itself.
  */
-export async function apiUpload<T>(path: string, file: Blob, headers: Record<string, string>): Promise<T> {
-  const response = await send(path, "POST", { "Content-Type": "application/octet-stream", ...headers }, file, undefined);
+export async function apiUpload<T>(
+  path: string,
+  file: Blob,
+  headers: Record<string, string>,
+  method: "POST" | "PUT" = "POST",
+): Promise<T> {
+  const response = await send(path, method, { "Content-Type": "application/octet-stream", ...headers }, file, undefined);
   const text = await response.text();
   return (text ? parseJson(text) : null) as T;
 }

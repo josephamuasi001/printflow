@@ -1,15 +1,19 @@
-import { ArrowLeft } from "lucide-react";
-import { useState, type FormEvent } from "react";
+import { ArrowLeft, ImagePlus, Trash2 } from "lucide-react";
+import { useRef, useState, type ChangeEvent, type FormEvent } from "react";
 
 import {
   changeEmployeeStatus,
+  PICTURE_MAX_BYTES,
+  removeEmployeePicture,
   resetEmployeePassword,
+  setEmployeePicture,
   ROLE_OPTIONS,
   updateEmployee,
   type EmployeeRecord,
   type RoleName,
   type StatusAction,
 } from "../../../api/employees";
+import { Avatar } from "../../../components/Avatar";
 import { Field, FormError, Notice, PASSWORD_HINT, SelectField, type ErrorView } from "../../../components/Form";
 import { formatDateTime } from "../../../utils/format";
 import { StatusBadges } from "./StatusBadges";
@@ -33,10 +37,13 @@ export function EmployeeDetail({ record, isSelf, explain, onUpdated, onBack }: P
       </button>
 
       <section className="panel">
-        <h2>
-          {record.full_name}
-          {isSelf && <span className="muted"> (you)</span>}
-        </h2>
+        <div className="employee-heading">
+          <Avatar name={record.full_name} photoVersion={record.photo_version} whose={record.id} className="avatar avatar--blue avatar--large" />
+          <h2>
+            {record.full_name}
+            {isSelf && <span className="muted"> (you)</span>}
+          </h2>
+        </div>
         <StatusBadges record={record} />
         <dl className="details">
           <dt>Username</dt>
@@ -56,6 +63,7 @@ export function EmployeeDetail({ record, isSelf, explain, onUpdated, onBack }: P
         </dl>
       </section>
 
+      <PicturePanel record={record} explain={explain} onUpdated={onUpdated} />
       <DetailsForm key={record.id} record={record} isSelf={isSelf} explain={explain} onUpdated={onUpdated} />
       {isSelf ? (
         <section className="panel">
@@ -269,6 +277,78 @@ function StatusPanel({ record, isSelf, explain, onUpdated }: SectionProps & { is
       )}
 
       <FormError error={error} />
+    </section>
+  );
+}
+
+/**
+ * I2: only the Owner/Admin sets pictures (this whole screen is theirs). The
+ * backend checks the file again, redraws it as a 256 × 256 square and never
+ * keeps what was sent.
+ */
+function PicturePanel({ record, explain, onUpdated }: SectionProps) {
+  const input = useRef<HTMLInputElement>(null);
+  const [error, setError] = useState<ErrorView | null>(null);
+  const [message, setMessage] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  async function save(change: () => Promise<EmployeeRecord>, done: string) {
+    setBusy(true);
+    setError(null);
+    setMessage(null);
+    try {
+      onUpdated(await change());
+      setMessage(done);
+    } catch (caught) {
+      setError(explain(caught));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function chosen(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    event.target.value = ""; // the same file can be chosen again
+    if (!file) return;
+    setMessage(null);
+    if (!/^image\/(png|jpeg)$/.test(file.type)) {
+      setError({ message: "Choose a PNG or JPEG picture.", items: [] });
+      return;
+    }
+    if (file.size > PICTURE_MAX_BYTES) {
+      setError({ message: "The picture is larger than 5 MB.", items: [] });
+      return;
+    }
+    void save(() => setEmployeePicture(record.id, file), "Picture saved.");
+  }
+
+  return (
+    <section className="panel narrow">
+      <h2>Picture</h2>
+      <p className="muted">
+        Shown on {record.full_name}&apos;s account instead of their initials. Only an Owner/Admin can change it. PNG or JPEG,
+        up to 5 MB; PrintFlow keeps a small square copy, centred.
+      </p>
+      <FormError error={error} />
+      {message && <Notice>{message}</Notice>}
+      <div className="picture-actions">
+        <input ref={input} type="file" accept="image/png,image/jpeg" hidden onChange={chosen} />
+        <button type="button" className="button button--secondary" disabled={busy} onClick={() => input.current?.click()}>
+          <ImagePlus aria-hidden="true" size={16} />
+          {record.photo_version ? "Change picture" : "Add picture"}
+        </button>
+        {record.photo_version && (
+          <button
+            type="button"
+            className="button button--ghost"
+            disabled={busy}
+            onClick={() => void save(() => removeEmployeePicture(record.id), "Picture removed. Their initials are shown again.")}
+          >
+            <Trash2 aria-hidden="true" size={16} />
+            Remove picture
+          </button>
+        )}
+      </div>
     </section>
   );
 }

@@ -3,6 +3,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import type { Employee } from "../api/auth";
 import { listOrders, type OrderSummary } from "../api/orders";
+import { Avatar } from "../components/Avatar";
 
 /**
  * The Figma top bar's right-hand side (UI revamp U4): order search, the bell
@@ -243,14 +244,7 @@ function NotificationBell({ open, toggle, close, onOpenOrder }: { open: boolean;
 // --- user menu ---------------------------------------------------------------------------------------------
 
 /** "Kofi Mensah" -> "KM" (shown in the round avatar). */
-export function initials(name: string): string {
-  return name
-    .trim()
-    .split(/\s+/)
-    .slice(0, 2)
-    .map((part) => part[0]?.toUpperCase() ?? "")
-    .join("");
-}
+export { initials } from "../components/Avatar";
 
 function UserMenu({
   employee,
@@ -274,9 +268,7 @@ function UserMenu({
   return (
     <div className="topbar-menu topbar-menu--user" ref={box}>
       <button type="button" className="topbar__user" aria-expanded={open} aria-label={`${employee.full_name} menu`} onClick={toggle}>
-        <span className="avatar avatar--blue" aria-hidden="true">
-          {initials(employee.full_name)}
-        </span>
+        <Avatar name={employee.full_name} photoVersion={employee.photo_version} whose="me" />
         <span className="topbar__who">
           <strong>{employee.full_name}</strong>
           <span className="topbar__role">{employee.role_label}</span>

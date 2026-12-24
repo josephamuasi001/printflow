@@ -1,6 +1,7 @@
 import { useState } from "react";
 
 import type { Employee, SessionInfo } from "../../api/auth";
+import { Avatar } from "../../components/Avatar";
 import { Notice } from "../../components/Form";
 import { formatDateTime, formatDuration } from "../../utils/format";
 import { ChangePasswordForm } from "../ChangePasswordScreen";
@@ -25,7 +26,10 @@ export function MyAccountPage({ employee, session, refreshMe }: Props) {
   return (
     <>
       <section className="panel">
-        <h2>Your details</h2>
+        <div className="employee-heading">
+          <Avatar name={employee.full_name} photoVersion={employee.photo_version} whose="me" className="avatar avatar--blue avatar--large" />
+          <h2>Your details</h2>
+        </div>
         <dl className="details">
           <dt>Full name</dt>
           <dd>{employee.full_name}</dd>
@@ -34,7 +38,7 @@ export function MyAccountPage({ employee, session, refreshMe }: Props) {
           <dt>Role</dt>
           <dd>{employee.role_label}</dd>
         </dl>
-        <p className="muted">An Owner/Admin can change your name or role from the Employees section.</p>
+        <p className="muted">An Owner/Admin can change your name, role or picture from the Employees section.</p>
       </section>
 
       {session && (
