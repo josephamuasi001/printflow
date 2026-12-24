@@ -5,7 +5,7 @@ from __future__ import annotations
 import uuid
 from datetime import datetime
 
-from sqlalchemy import CheckConstraint, ForeignKey, Index, String, Text
+from sqlalchemy import CheckConstraint, ForeignKey, Index, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from backend.app.db.base import Base
@@ -13,7 +13,13 @@ from backend.app.db.mixins import TimestampMixin, UUIDPrimaryKeyMixin
 from backend.app.db.types import UTCDateTime, UUIDType
 
 PRINT_OUTCOMES = ("pending", "submitted", "printed", "cancelled", "failed")
-PRINT_ATTEMPT_TRIGGERS = frozenset({"trg_print_attempts_no_delete", "trg_print_attempts_state"})
+PRINT_ATTEMPT_TRIGGERS = frozenset(
+    {"trg_print_attempts_no_delete", "trg_print_attempts_state", "trg_print_attempts_record_fixed"}
+)
+# T2 (migration 0017): set when an attempt is reported sent to the printer.
+ORDER_PRINT = "order"  # the first time this file (or this part of it) went to a printer
+REPRINT = "reprint"  # again: free, with a reason, counted apart
+PRINT_KINDS = (ORDER_PRINT, REPRINT)
 
 
 class PrintAttempt(UUIDPrimaryKeyMixin, TimestampMixin, Base):
@@ -31,6 +37,19 @@ class PrintAttempt(UUIDPrimaryKeyMixin, TimestampMixin, Base):
             name="submission_matches_outcome",
         ),
         CheckConstraint("outcome <> 'failed' OR reason IS NOT NULL", name="failed_has_reason"),
+        CheckConstraint("pages IS NULL OR pages >= 1", name="pages_positive"),
+        CheckConstraint("copies IS NULL OR copies BETWEEN 1 AND 10000", name="copies_range"),
+        CheckConstraint(
+            "reprint_reason IS NULL OR length(trim(reprint_reason)) BETWEEN 3 AND 500", name="reprint_reason_length"
+        ),
+        CheckConstraint(
+            "print_kind IS NULL OR (print_kind IN ('order', 'reprint') AND submitted_at IS NOT NULL)",
+            name="print_kind_valid",
+        ),
+        CheckConstraint(
+            "line_value_pesewas IS NULL OR (line_value_pesewas >= 0 AND print_kind = 'order')",
+            name="value_for_order_prints",
+        ),
         Index("ix_print_attempts_document_created", "document_id", "created_at"),
     )
 
@@ -53,3 +72,16 @@ class PrintAttempt(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     # settings matched. Set when the attempt is created.
     requested_settings: Mapped[str | None] = mapped_column(Text, nullable=True)
     settings_confirmed_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
+    # T2 (migration 0017; NULL on attempts made before 0.7.0). Set when the
+    # attempt is made: the line it was printed for, pages per copy of this
+    # job, copies, and (for a reprint) why.
+    order_line_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUIDType, ForeignKey("order_lines.id", ondelete="RESTRICT"), nullable=True, index=True
+    )
+    pages: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    copies: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    reprint_reason: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    # Set together with outcome 'submitted' (trg_print_attempts_record_fixed):
+    # 'order' or 'reprint', and for 'order' the line's price at that moment.
+    print_kind: Mapped[str | None] = mapped_column(String(8), nullable=True)
+    line_value_pesewas: Mapped[int | None] = mapped_column(Integer, nullable=True)
