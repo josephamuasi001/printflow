@@ -107,6 +107,8 @@ class ReceiptOut(_Out):
     balance_before: str
     balance_after_pesewas: int
     balance_after: str
+    # T4: the MoMo transaction ID (or bank reference), so the customer can match it.
+    transaction_id: str | None = None
     created_at: datetime
 
 
@@ -126,8 +128,8 @@ def _entry_out(entry: payments.PaymentEntry) -> PaymentEntryOut:
         balance_after=format_amount(payment.balance_after_pesewas),
         receipt_number=payment.receipt_number,
         employee=EmployeeRef(id=payment.employee_id, full_name=entry.employee_name),
-        created_at=payment.created_at,
         transaction_id=payment.transaction_id,
+        created_at=payment.created_at,
     )
 
 
@@ -226,5 +228,6 @@ def issue_receipt(
         balance_before=format_amount(applied_before),
         balance_after_pesewas=payment.balance_after_pesewas,
         balance_after=format_amount(payment.balance_after_pesewas),
+        transaction_id=payment.transaction_id,
         created_at=payment.created_at,
     )

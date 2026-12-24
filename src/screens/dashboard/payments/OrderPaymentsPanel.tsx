@@ -268,6 +268,9 @@ export function OrderPaymentsPanel({ history, loadError, canIssueReceipt, onUpda
           <p>Date: {formatDateTime(receipt.created_at)}</p>
           <hr />
           <p>Method: {receipt.method_label}</p>
+          {receipt.transaction_id && (
+            <p>{receipt.method === "mobile_money" ? "MoMo transaction ID" : "Reference"}: {receipt.transaction_id}</p>
+          )}
           <p>Amount received: {formatPesewas(receipt.received_pesewas)}</p>
           {receipt.change_pesewas > 0 && <p>Change: {formatPesewas(receipt.change_pesewas)}</p>}
           <p>Applied to order: <strong>{formatPesewas(receipt.applied_pesewas)}</strong></p>

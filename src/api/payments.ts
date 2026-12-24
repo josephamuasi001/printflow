@@ -63,6 +63,8 @@ export interface PaymentReceipt {
   balance_before: string;
   balance_after_pesewas: number;
   balance_after: string;
+  /** T4: the MoMo transaction ID (or bank reference). */
+  transaction_id?: string | null;
   created_at: string;
 }
 

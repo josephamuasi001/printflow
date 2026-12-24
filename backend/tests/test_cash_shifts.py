@@ -130,6 +130,8 @@ def test_mobile_money_needs_a_unique_transaction_id(
     paid = ok(take(client, staff.cashier, order_id, "mobile_money", "5.00", transaction_id=" mp2412 24.1234 "), 201)
     assert paid["payments"][0]["transaction_id"] == "MP241224.1234"
     assert details_of(audit_rows(database, "payment.recorded")[0])["transaction_id"] == "MP241224.1234"
+    receipt = ok(client.post(f"{PAYMENTS}/{paid['payments'][0]['id']}/receipt", headers=staff.cashier.headers))
+    assert receipt["transaction_id"] == "MP241224.1234"  # printed on the customer's receipt
 
     # The same ID again, even typed differently and by someone else, is refused.
     reused = take(client, staff.owner, order_id, "mobile_money", "5.00", transaction_id="mp241224.1234")
