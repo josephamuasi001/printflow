@@ -284,11 +284,9 @@ def test_role_permissions_match_the_agreed_boundaries() -> None:
         "orders.manage",
         "orders.view_all",
         "orders.update_status",
-        "orders.cancel",
         "payments.record",
         "receipts.issue",
         "pricing.view",  # Phase 6: see prices and calculate; never change them
-        "orders.adjust",  # Phase 6 M2: percentage discounts within the cashier limit
         "documents.view",  # Phase 7 M1: see documents (uploading is an open decision)
         "portal.review",  # Phase 7 M3: review customers' portal requests
         "portal.qr",  # show the portal's QR code
@@ -314,6 +312,11 @@ def test_role_permissions_match_the_agreed_boundaries() -> None:
         "audit.view",
         "orders.adjust_unlimited",
         "portal.manage",
+        # T1 (owner's decision, anti-theft): no staff discounts, only the
+        # Owner/Admin cancels or deletes orders or corrects printed ones.
+        "orders.adjust",
+        "orders.cancel",
+        "orders.correct_printed",
     }
     for role in (Role.CASHIER, Role.OPERATOR):
         assert not admin_only & {p.value for p in ROLE_PERMISSIONS[role]}

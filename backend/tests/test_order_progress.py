@@ -255,5 +255,5 @@ def test_the_customer_tracking_page_shows_the_five_steps(
     summaries = ok(client.get(ORDERS, params={"source": "portal", "awaiting_acceptance": "true"}, headers=staff.cashier.headers))
     [waiting] = summaries["orders"]
     waiting = order_of(client, staff.cashier, waiting["id"])
-    ok(client.post(f"{ORDERS}/{waiting['id']}/cancel", json={"version": waiting["version"], "reason": "customer asked"}, headers=staff.cashier.headers))
+    ok(client.post(f"{ORDERS}/{waiting['id']}/cancel", json={"version": waiting["version"], "reason": "customer asked"}, headers=staff.owner.headers))
     assert track(portal, token2)["progress"] == []

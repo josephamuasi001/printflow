@@ -108,14 +108,14 @@ def test_payment_locks_total_edits_and_cancellation_keeps_history(
     adjustment = client.post(
         f"{ORDERS}/{order['id']}/adjustments",
         json={"version": order["version"], "kind": "percent_discount", "percent": "5", "reason": "Correction"},
-        headers=staff.cashier.headers,
+        headers=staff.owner.headers,  # T1: Owner/Admin only
     )
     assert error_code(adjustment) == (409, "payment_locks_price")
 
     cancelled = client.post(
         f"{ORDERS}/{order['id']}/cancel",
         json={"version": order["version"], "reason": "Customer cancelled"},
-        headers=staff.cashier.headers,
+        headers=staff.owner.headers,  # T1: Owner/Admin only
     )
     assert cancelled.status_code == 200, cancelled.text
     history = client.get(f"{PAYMENTS}/orders/{order['id']}", headers=staff.cashier.headers)

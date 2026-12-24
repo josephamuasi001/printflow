@@ -21,6 +21,19 @@ from backend.tests.order_helpers import ORDERS, Person, Staff, error_code, event
 from backend.tests.pricing_helpers import a4, ok, published_printing, set_prices, start_draft, publish
 
 
+@pytest.fixture(autouse=True)
+def cashiers_may_discount(monkeypatch: pytest.MonkeyPatch) -> None:
+    """T1 (owner's decision): by default cashiers may not discount or cancel.
+    The cashier limit still works for a shop that gives cashiers
+    orders.adjust again (ROLE_PERMISSIONS), so these tests grant it, with
+    orders.cancel, as before T1. The default refusal is tested in
+    test_printed_lock.py."""
+    from backend.app.auth.roles import ROLE_PERMISSIONS, Permission, Role
+
+    granted = ROLE_PERMISSIONS[Role.CASHIER] | {Permission.ORDERS_ADJUST, Permission.ORDERS_CANCEL}
+    monkeypatch.setitem(ROLE_PERMISSIONS, Role.CASHIER, granted)
+
+
 def priced_order(client: TestClient, who: Person, service_id: str, pages: int = 100) -> dict[str, Any]:
     """One A4 black-and-white line: ``pages`` x 0.70 (100 pages = 70.00)."""
     line = {

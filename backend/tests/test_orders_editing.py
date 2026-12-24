@@ -362,6 +362,7 @@ def test_operator_cannot_edit(client: TestClient, staff: Staff) -> None:
         "statuses": [{"status": "in_progress", "label": "In progress", "reason_required": False}],
         "accept": False,
         "delete": False,  # C2: operators cannot delete orders
+        "lines_locked": False,
     }
 
 

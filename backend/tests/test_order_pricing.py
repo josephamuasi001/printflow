@@ -101,7 +101,7 @@ def test_priced_line_matches_the_calculator_and_fills_the_totals(
     assert (pricing["subtotal_pesewas"], pricing["adjustments_pesewas"], pricing["tax_pesewas"]) == (1300, 0, 0)
     assert (pricing["total_pesewas"], pricing["total"]) == (1300, "13.00")
     assert pricing["taxes"] == [] and pricing["adjustments"] == []
-    assert pricing["can_adjust"] is True and pricing["adjust_unlimited"] is False
+    assert pricing["can_adjust"] is False and pricing["adjust_unlimited"] is False  # T1: no staff discounts
 
     listed = ok(client.get(ORDERS, headers=staff.cashier.headers))["orders"][0]
     assert (listed["total_pesewas"], listed["total"]) == (1300, "13.00")

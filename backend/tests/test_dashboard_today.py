@@ -71,7 +71,7 @@ def test_operators_get_open_orders_only_and_no_money(
     client: TestClient, staff: Staff, priced_order: dict[str, Any]  # noqa: F811
 ) -> None:
     gone = new_order(client, staff.cashier, lines=WALK_IN, walk_in_name="Yaw Boateng")
-    cancelled(client, staff.cashier, gone)
+    cancelled(client, staff.owner, gone)  # T1: only the Owner/Admin cancels
     assert pay(client, staff.cashier, priced_order["id"], "cash", "20.00").status_code == 201
 
     body = today(client, staff.operator)

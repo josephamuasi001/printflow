@@ -251,7 +251,7 @@ def test_file_is_not_kept_when_recording_fails(
     cancel = client.post(
         f"{ORDERS}/{order['id']}/cancel",
         json={"reason": "Customer changed their mind", "version": order["version"]},
-        headers=staff.cashier.headers,
+        headers=staff.owner.headers,  # T1: only the Owner/Admin cancels
     )
     assert cancel.status_code == 200, cancel.text
     monkeypatch.setattr(records, "check_upload_allowed", lambda *args: None)

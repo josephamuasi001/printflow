@@ -67,7 +67,7 @@ def _collect(client: TestClient, who: Person, order: dict[str, Any]) -> dict[str
 
 def test_operator_sees_open_orders_only(client: TestClient, staff: Staff) -> None:
     open_order = new_order(client, staff.cashier)  # 000001
-    cancelled = _cancel(client, staff.cashier, new_order(client, staff.cashier))  # 000002
+    cancelled = _cancel(client, staff.owner, new_order(client, staff.cashier))  # 000002
     collected = _collect(client, staff.cashier, new_order(client, staff.cashier))  # 000003
 
     assert sorted(_numbers(_list(client, staff.cashier))) == ["000001", "000002", "000003"]
@@ -175,7 +175,7 @@ def test_search(client: TestClient, staff: Staff) -> None:
 def test_customer_order_history(client: TestClient, staff: Staff) -> None:
     ama = new_customer(client, staff.cashier)
     other = new_customer(client, staff.cashier, full_name="Kojo Boateng", phone="020 555 0000")
-    _cancel(client, staff.cashier, new_order(client, staff.cashier, customer_id=ama))
+    _cancel(client, staff.owner, new_order(client, staff.cashier, customer_id=ama))
     new_order(client, staff.cashier, customer_id=ama)
     new_order(client, staff.cashier, customer_id=other)
 

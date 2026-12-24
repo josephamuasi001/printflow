@@ -62,10 +62,11 @@ def test_create_order_with_two_document_lines(client: TestClient, database: Data
     assert order["allowed"] == {
         "edit": True,
         "edit_requires_reason": False,
-        "cancel": True,
+        "cancel": False,  # T1: only the Owner/Admin cancels
         "statuses": [{"status": "in_progress", "label": "In progress", "reason_required": False}],
         "accept": False,
-        "delete": True,  # C2: no payment yet, and cashiers may delete
+        "delete": False,  # T1: only the Owner/Admin deletes
+        "lines_locked": False,
     }
     (created,) = events(database, order["id"])
     assert (created.event_type, created.to_status, created.employee_id) == ("created", "received", staff.cashier.id)
@@ -107,7 +108,8 @@ def test_received_to_collected(client: TestClient, database: Database, staff: St
         "cancel": False,
         "statuses": [],
         "accept": False,
-        "delete": True,
+        "delete": False,  # T1: a cashier's view; only the Owner/Admin deletes
+        "lines_locked": False,
     }
 
     steps = [(e.event_type, e.from_status, e.to_status) for e in events(database, order["id"])]
@@ -209,11 +211,11 @@ def _cancel(client: TestClient, who: Any, order: dict[str, Any], reason: Any = "
 
 def test_cancel_requires_a_reason(client: TestClient, database: Database, staff: Staff) -> None:
     order = moved(client, staff.operator, new_order(client, staff.cashier), "in_progress")
-    assert error_code(_cancel(client, staff.cashier, order, None)) == (422, "validation_error")
-    assert error_code(_cancel(client, staff.cashier, order, "   ")) == (422, "reason_required")
-    assert error_code(_cancel(client, staff.cashier, order, "x")) == (422, "invalid_reason")
+    assert error_code(_cancel(client, staff.owner, order, None)) == (422, "validation_error")
+    assert error_code(_cancel(client, staff.owner, order, "   ")) == (422, "reason_required")
+    assert error_code(_cancel(client, staff.owner, order, "x")) == (422, "invalid_reason")
 
-    response = _cancel(client, staff.cashier, order, "Customer no longer needs it")
+    response = _cancel(client, staff.owner, order, "Customer no longer needs it")
     assert response.status_code == 200
     cancelled = response.json()
     assert (cancelled["status"], cancelled["cancel_reason"]) == ("cancelled", "Customer no longer needs it")
@@ -224,7 +226,8 @@ def test_cancel_requires_a_reason(client: TestClient, database: Database, staff:
         "cancel": False,
         "statuses": [],
         "accept": False,
-        "delete": True,  # C2: a cancelled, unpaid order can be deleted
+        "delete": True,  # C2: a cancelled, unpaid order can be deleted (by the Owner/Admin)
+        "lines_locked": False,
     }
     last = events(database, order["id"])[-1]
     assert (last.event_type, last.from_status, last.to_status, last.reason) == (
@@ -259,7 +262,7 @@ def test_stale_version_is_refused(client: TestClient, staff: Staff) -> None:
     current = get(client, staff.cashier, order).json()
     stale = dict(current, version=current["version"] - 1)
     assert error_code(move(client, staff.cashier, stale, "ready_for_pickup")) == (409, "order_changed")
-    assert error_code(_cancel(client, staff.cashier, stale)) == (409, "order_changed")
+    assert error_code(_cancel(client, staff.owner, stale)) == (409, "order_changed")
     assert get(client, staff.cashier, order).json()["status"] == "in_progress"
 
 

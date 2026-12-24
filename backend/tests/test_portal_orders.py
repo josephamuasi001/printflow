@@ -248,7 +248,7 @@ def test_a_portal_order_must_be_accepted_before_work_starts(
 ) -> None:
     token, _tracked = submitted(portal, key, h.pdf_bytes(1))
     order = the_order(client, staff)
-    assert (order["allowed"]["statuses"], order["allowed"]["cancel"]) == ([], True)
+    assert (order["allowed"]["statuses"], order["allowed"]["cancel"]) == ([], False)  # T1: a cashier's view
     assert error_code(move(client, staff.cashier, order, "in_progress")) == (409, "invalid_transition")
     assert [o["id"] for o in portal_orders(client, staff, awaiting_acceptance=True)] == [order["id"]]
 
@@ -305,7 +305,7 @@ def test_cancelling_shows_a_plain_message_and_a_customer_can_be_linked(
         client.post(
             f"{ORDERS}/{order['id']}/cancel",
             json={"version": edited["version"], "reason": "Customer phoned to cancel"},
-            headers=staff.cashier.headers,
+            headers=staff.owner.headers,  # T1: only the Owner/Admin cancels
         )
     )
     tracked = track(portal, token)
@@ -504,7 +504,7 @@ def test_cancelled_orders_and_legacy_requests_have_no_payment(
         client.post(
             f"{ORDERS}/{order['id']}/cancel",
             json={"version": order["version"], "reason": "Customer phoned to cancel"},
-            headers=staff.cashier.headers,
+            headers=staff.owner.headers,  # T1: only the Owner/Admin cancels
         )
     )
     assert track(portal, token)["payment"] is None
