@@ -151,7 +151,9 @@ def test_cancelled_attempt_can_be_retried_without_reupload(
     assert failed.status_code == 200
     assert failed.json()["reason"] == "Printer reported a paper jam"
 
-    retry = client.post(JOBS, json=attempt_body(client, staff.operator, document["id"]), headers=staff.operator.headers)
+    # T2: it was sent to the printer once, so printing again is a reprint and needs a reason.
+    retry_body = {**attempt_body(client, staff.operator, document["id"]), "reprint_reason": "Paper jam, printing again"}
+    retry = client.post(JOBS, json=retry_body, headers=staff.operator.headers)
     assert retry.status_code == 201
     assert retry.json()["id"] not in {first["id"], second.json()["id"]}
     queue = client.get(JOBS, headers=staff.operator.headers).json()["documents"]
