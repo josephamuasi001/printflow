@@ -63,7 +63,7 @@ def test_every_route_has_exactly_one_access_marker(settings: Settings) -> None:
         rules = _rules(dependant)
         assert len(rules) == 1, f"{sorted(methods)} {path} has {len(rules)} access markers"
     # Existing routes, Phase 9/10, Phase 11 audit/backup routes, G5 customer-notified, U2 dashboard/today, U3 reports/summary Portal P3 working-copy/prepared-pdf, R2 price-from-choices, S1 shop details, S4 getting-started, M3 move-off, C2 order delete and P7 edit in Word.
-    assert len(routes) == 134  # I2: three picture routes for the admin, one for your own
+    assert len(routes) == 144  # T4: cash shifts, printer counters, staff report
 
 
 def test_marker_check_detects_unmarked_and_double_marked_routes(settings: Settings) -> None:
@@ -114,6 +114,7 @@ def test_route_access_table(settings: Settings) -> None:
     pricing_manage = AccessRule("permission", permission=Permission.PRICING_MANAGE)
     documents_view = AccessRule("permission", permission=Permission.DOCUMENTS_VIEW)
     documents_manage = AccessRule("permission", permission=Permission.DOCUMENTS_MANAGE)
+    documents_attach = AccessRule("permission", permission=Permission.DOCUMENTS_ATTACH)
     portal_review = AccessRule("permission", permission=Permission.PORTAL_REVIEW)
     portal_manage = AccessRule("permission", permission=Permission.PORTAL_MANAGE)
     portal_qr = AccessRule("permission", permission=Permission.PORTAL_QR)
@@ -161,11 +162,13 @@ def test_route_access_table(settings: Settings) -> None:
         ("POST", "/api/v1/orders/{order_id}/lines"): orders_manage,
         ("PATCH", "/api/v1/orders/{order_id}/lines/{line_id}"): orders_manage,
         ("POST", "/api/v1/orders/{order_id}/lines/{line_id}/remove"): orders_manage,
+        ("POST", "/api/v1/orders/{order_id}/lines/{line_id}/price-from-files"): orders_manage,  # T3
         ("POST", "/api/v1/orders/{order_id}/status"): orders_status,
         ("POST", "/api/v1/orders/{order_id}/accept"): orders_status,
         ("POST", "/api/v1/orders/{order_id}/customer-notified"): orders_status,
         ("POST", "/api/v1/orders/{order_id}/cancel"): orders_cancel,
         ("POST", "/api/v1/orders/{order_id}/delete"): orders_cancel,
+        ("POST", "/api/v1/orders/{order_id}/reject"): portal_review,
         ("GET", "/api/v1/orders/{order_id}/history"): orders_view,
         ("POST", "/api/v1/orders/{order_id}/adjustments"): orders_adjust,
         ("POST", "/api/v1/orders/{order_id}/adjustments/{adjustment_id}/void"): orders_adjust,
@@ -175,6 +178,14 @@ def test_route_access_table(settings: Settings) -> None:
         ("GET", "/api/v1/payments/orders/{order_id}"): payments_record,
         ("POST", "/api/v1/payments/orders/{order_id}"): payments_record,
         ("POST", "/api/v1/payments/{payment_id}/receipt"): receipts_issue,
+        # T4: cash shifts (closing someone else's needs reports.view too, checked in the service).
+        ("GET", "/api/v1/cash-shifts/current"): payments_record,
+        ("POST", "/api/v1/cash-shifts"): payments_record,
+        ("POST", "/api/v1/cash-shifts/{shift_id}/close"): payments_record,
+        ("GET", "/api/v1/cash-shifts"): reports_view,
+        ("GET", "/api/v1/printer-counters/latest"): printing_run,
+        ("POST", "/api/v1/printer-counters"): printing_run,
+        ("GET", "/api/v1/printer-counters"): reports_view,
         # Phase 10: private cost lists and Owner/Admin reports.
         ("GET", "/api/v1/cost-lists"): pricing_manage,
         ("GET", "/api/v1/cost-lists/current"): pricing_manage,
@@ -186,6 +197,7 @@ def test_route_access_table(settings: Settings) -> None:
         ("GET", "/api/v1/cost-lists/{version_id}"): pricing_manage,
         ("GET", "/api/v1/reports/orders"): reports_view,
         ("GET", "/api/v1/reports/cash"): reports_view,
+        ("GET", "/api/v1/reports/staff"): reports_view,  # T4
         ("GET", "/api/v1/reports/summary"): reports_view,
         # Phase 11: Owner/Admin-only audit and backup operations.
         ("GET", "/api/v1/audit"): audit_view,
@@ -231,7 +243,7 @@ def test_route_access_table(settings: Settings) -> None:
         ("POST", "/api/v1/pricing/starter-catalogue"): pricing_manage,
         # Phase 7 M1: documents
         ("GET", "/api/v1/documents"): documents_view,
-        ("POST", "/api/v1/documents"): documents_manage,
+        ("POST", "/api/v1/documents"): documents_attach,  # T3: cashiers attach pen-drive files
         ("GET", "/api/v1/documents/{document_id}"): documents_view,
         ("GET", "/api/v1/documents/{document_id}/file"): documents_view,
         ("POST", "/api/v1/documents/{document_id}/verify"): documents_view,
@@ -287,7 +299,8 @@ def test_role_permissions_match_the_agreed_boundaries() -> None:
         "payments.record",
         "receipts.issue",
         "pricing.view",  # Phase 6: see prices and calculate; never change them
-        "documents.view",  # Phase 7 M1: see documents (uploading is an open decision)
+        "documents.view",  # Phase 7 M1: see documents
+        "documents.attach",  # T3: attach files to desk orders they made (no removing)
         "portal.review",  # Phase 7 M3: review customers' portal requests
         "portal.qr",  # show the portal's QR code
         "printing.run",  # Phase 8: print, without upload or removal permission
@@ -297,6 +310,7 @@ def test_role_permissions_match_the_agreed_boundaries() -> None:
         "orders.view",
         "orders.update_status",
         "documents.view",
+        "documents.attach",
         "documents.manage",
         "print_queue.manage",
         "printing.run",

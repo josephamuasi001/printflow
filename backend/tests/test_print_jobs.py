@@ -195,14 +195,16 @@ def test_unprepared_or_changed_documents_cannot_be_printed(
     assert item["attempts"][0]["outcome"] == "failed"
 
 
-def test_cashier_can_print_but_cannot_upload_or_remove(
+def test_cashier_can_print_but_cannot_upload_to_others_orders_or_remove(
     client: TestClient,
     staff: Staff,  # noqa: F811
     order: dict[str, Any],
 ) -> None:
     document = uploaded(client, staff.operator, order["id"], "staff.pdf", h.pdf_bytes())
+    # T3: cashiers attach files only to desk orders they made; not to an order someone else made.
+    owners = new_order(client, staff.owner)
     response = client.post(
-        f"{DOCS}?order_id={order['id']}",
+        f"{DOCS}?order_id={owners['id']}&order_line_id={owners['lines'][0]['id']}",
         content=h.pdf_bytes(),
         headers={**staff.cashier.headers, "X-File-Name": "cashier.pdf"},
     )

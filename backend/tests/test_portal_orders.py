@@ -23,7 +23,7 @@ from backend.app.services.portal import requests as portal_requests
 from backend.tests import document_helpers as h
 from backend.tests.auth_helpers import audit_rows
 from backend.tests.db_helpers import HEAD, raw_query, revision_of
-from backend.tests.order_helpers import ORDERS, Staff, details, error_code, events, move, new_customer, new_order, staff  # noqa: F401
+from backend.tests.order_helpers import ORDERS, Staff, details, error_code, events, move, new_customer, new_order, payment_body, staff  # noqa: F401
 from backend.tests.portal_helpers import (  # noqa: F401
     NAME,
     PHONE,
@@ -238,6 +238,46 @@ def test_an_empty_request_cannot_be_sent(portal: TestClient, key: str, printing:
 # --- accepting a portal order -------------------------------------------------------------------------
 
 
+def _reject(client: TestClient, who: Any, order: dict[str, Any], reason: str = "Files are unreadable") -> Any:
+    return client.post(f"{ORDERS}/{order['id']}/reject", json={"version": order["version"], "reason": reason}, headers=who.headers)
+
+
+def test_a_cashier_rejects_an_untouched_portal_order(
+    client: TestClient,
+    staff: Staff,  # noqa: F811
+    portal: TestClient,  # noqa: F811
+    key: str,  # noqa: F811
+    printing: dict[str, Any],  # noqa: F811
+    database: Database,
+) -> None:
+    """Owner's decision after T1: cancelling is Owner/Admin only, but cashiers
+    may still reject a customer's portal order nobody accepted yet."""
+    token, _tracked = submitted(portal, key, h.pdf_bytes(1))
+    order = the_order(client, staff)
+    assert (order["allowed"]["cancel"], order["allowed"]["reject"]) == (False, True)
+    assert error_code(_reject(client, staff.operator, order)) == (403, "forbidden")
+    assert error_code(_reject(client, staff.cashier, order, "  ")) == (422, "reason_required")
+
+    rejected = ok(_reject(client, staff.cashier, order))
+    assert (rejected["status"], rejected["cancel_reason"]) == ("cancelled", "Files are unreadable")
+    assert rejected["allowed"]["reject"] is False
+    last = events(database, order["id"])[-1]
+    assert (last.event_type, last.employee_id, details(last)) == ("cancelled", staff.cashier.id, {"rejected": True})
+    assert track(portal, token)["order_status"] == "Cancelled"
+    assert error_code(_reject(client, staff.cashier, rejected)) == (409, "not_rejectable")
+
+    # An accepted portal order, or a desk order, is cancelled by the Owner/Admin only.
+    submitted(portal, key, h.pdf_bytes(1))
+    second = next(o for o in portal_orders(client, staff, awaiting_acceptance=True))
+    second = ok(client.get(f"{ORDERS}/{second['id']}", headers=staff.cashier.headers))
+    accepted = ok(accept(client, staff.cashier, second))
+    assert accepted["allowed"]["reject"] is False
+    assert error_code(_reject(client, staff.cashier, accepted)) == (409, "not_rejectable")
+    desk = new_order(client, staff.cashier)
+    assert desk["allowed"]["reject"] is False
+    assert error_code(_reject(client, staff.cashier, desk)) == (409, "not_rejectable")
+
+
 def test_a_portal_order_must_be_accepted_before_work_starts(
     client: TestClient,
     staff: Staff,  # noqa: F811
@@ -426,7 +466,7 @@ def set_momo(client: TestClient, who: Any, number: str | None, name: str | None)
 
 
 def record_payment(client: TestClient, who: Any, order_id: str, amount: str, method: str = "cash") -> Any:
-    body = {"method": method, "amount": amount, "idempotency_key": str(uuid.uuid4())}
+    body = payment_body(client, who, method, amount)
     return client.post(f"/api/v1/payments/orders/{order_id}", json=body, headers=who.headers)
 
 

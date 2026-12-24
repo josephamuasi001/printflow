@@ -67,6 +67,7 @@ def test_create_order_with_two_document_lines(client: TestClient, database: Data
         "accept": False,
         "delete": False,  # T1: only the Owner/Admin deletes
         "lines_locked": False,
+        "reject": False,
     }
     (created,) = events(database, order["id"])
     assert (created.event_type, created.to_status, created.employee_id) == ("created", "received", staff.cashier.id)
@@ -110,6 +111,7 @@ def test_received_to_collected(client: TestClient, database: Database, staff: St
         "accept": False,
         "delete": False,  # T1: a cashier's view; only the Owner/Admin deletes
         "lines_locked": False,
+        "reject": False,
     }
 
     steps = [(e.event_type, e.from_status, e.to_status) for e in events(database, order["id"])]
@@ -228,6 +230,7 @@ def test_cancel_requires_a_reason(client: TestClient, database: Database, staff:
         "accept": False,
         "delete": True,  # C2: a cancelled, unpaid order can be deleted (by the Owner/Admin)
         "lines_locked": False,
+        "reject": False,
     }
     last = events(database, order["id"])[-1]
     assert (last.event_type, last.from_status, last.to_status, last.reason) == (

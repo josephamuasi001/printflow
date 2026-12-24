@@ -263,12 +263,14 @@ def test_file_is_not_kept_when_recording_fails(
 # --- permissions and visibility ----------------------------------------------------------------------
 
 
-def test_cashiers_view_but_cannot_upload_or_remove(
+def test_cashiers_view_but_cannot_upload_to_others_orders_or_remove(
     client: TestClient, staff: Staff, order: dict[str, Any], database: Database  # noqa: F811
 ) -> None:
-    response = upload(client, staff.cashier, order["id"], "a.pdf", h.pdf_bytes(1))
+    # T3: a cashier may attach files only to desk orders they made (see
+    # test_pen_drive_files.py); an order someone else made stays closed to them.
+    owners = new_order(client, staff.owner)
+    response = upload(client, staff.cashier, owners["id"], "a.pdf", h.pdf_bytes(1))
     assert error_code(response) == (403, "forbidden")
-    assert details_of(audit_rows(database, "auth.permission_denied")[-1])["permission"] == "documents.manage"
 
     body = uploaded(client, staff.operator, order["id"], "a.pdf", h.pdf_bytes(1))
     listed = client.get(DOCS, params={"order_id": order["id"]}, headers=staff.cashier.headers)

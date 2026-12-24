@@ -363,6 +363,7 @@ def test_operator_cannot_edit(client: TestClient, staff: Staff) -> None:
         "accept": False,
         "delete": False,  # C2: operators cannot delete orders
         "lines_locked": False,
+        "reject": False,
     }
 
 
