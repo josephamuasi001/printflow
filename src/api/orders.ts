@@ -206,6 +206,8 @@ export interface AllowedActions {
   accept: boolean;
   /** C2: the order never took a payment and this employee may delete it. */
   delete?: boolean;
+  /** T1: a file was printed, so this employee can't change or remove lines (only the Owner/Admin can, with a reason). */
+  lines_locked?: boolean;
 }
 
 /** C2: a deleted order (hidden from lists; nothing erased). */

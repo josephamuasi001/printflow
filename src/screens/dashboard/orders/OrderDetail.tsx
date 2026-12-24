@@ -730,6 +730,9 @@ function LinesPanel({ order, apply, pricing, financialLocked }: { order: Order; 
   const [action, setAction] = useState<LineAction>(null);
   const activeCount = order.lines.filter((line) => line.removed_at === null).length;
   const canEdit = order.allowed.edit;
+  // T1: after printing, only the Owner/Admin may change or remove lines.
+  const linesLocked = order.allowed.lines_locked === true;
+  const canChangeLines = canEdit && !linesLocked;
   const showPrices = order.pricing !== undefined;
 
   return (
@@ -749,7 +752,7 @@ function LinesPanel({ order, apply, pricing, financialLocked }: { order: Order; 
                   Price
                 </th>
               )}
-              {canEdit && (
+              {canChangeLines && (
                 <th scope="col">
                   <span className="visually-hidden">Actions</span>
                 </th>
@@ -790,7 +793,7 @@ function LinesPanel({ order, apply, pricing, financialLocked }: { order: Order; 
                       <LinePriceCell line={line} />
                     </td>
                   )}
-                  {canEdit && (
+                  {canChangeLines && (
                     <td className="table__actions">
                       {!removed && (
                         <span className="button-row button-row--tight">
@@ -813,6 +816,9 @@ function LinesPanel({ order, apply, pricing, financialLocked }: { order: Order; 
         </table>
       </div>
 
+      {canEdit && linesLocked && (
+        <p className="muted">Files of this order were printed, so its lines are locked. Only the Owner/Admin can correct them.</p>
+      )}
       {canEdit && !financialLocked && action === null && activeCount < LIMITS.maxLines && (
         <button type="button" className="button button--secondary button--icon lines-add" onClick={() => setAction({ kind: "add" })}>
           <Plus aria-hidden="true" size={16} />
