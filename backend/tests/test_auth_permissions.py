@@ -63,7 +63,7 @@ def test_every_route_has_exactly_one_access_marker(settings: Settings) -> None:
         rules = _rules(dependant)
         assert len(rules) == 1, f"{sorted(methods)} {path} has {len(rules)} access markers"
     # Existing routes, Phase 9/10, Phase 11 audit/backup routes, G5 customer-notified, U2 dashboard/today, U3 reports/summary Portal P3 working-copy/prepared-pdf, R2 price-from-choices, S1 shop details, S4 getting-started, M3 move-off, C2 order delete and P7 edit in Word.
-    assert len(routes) == 130
+    assert len(routes) == 134  # I2: three picture routes for the admin, one for your own
 
 
 def test_marker_check_detects_unmarked_and_double_marked_routes(settings: Settings) -> None:
@@ -131,6 +131,7 @@ def test_route_access_table(settings: Settings) -> None:
         ("POST", "/api/v1/auth/login"): public,
         ("POST", "/api/v1/auth/logout"): signed_in_any,
         ("GET", "/api/v1/auth/me"): signed_in_any,
+        ("GET", "/api/v1/auth/me/picture"): signed_in_any,  # I2: your own picture
         ("POST", "/api/v1/auth/session/heartbeat"): signed_in_any,
         ("POST", "/api/v1/auth/password"): signed_in_any,
         ("POST", "/api/v1/auth/recover"): public,
@@ -141,6 +142,10 @@ def test_route_access_table(settings: Settings) -> None:
         ("POST", "/api/v1/employees/{employee_id}/deactivate"): manage,
         ("POST", "/api/v1/employees/{employee_id}/reactivate"): manage,
         ("POST", "/api/v1/employees/{employee_id}/unlock"): manage,
+        # I2: only the Owner/Admin sets, shows and removes pictures.
+        ("PUT", "/api/v1/employees/{employee_id}/picture"): manage,
+        ("GET", "/api/v1/employees/{employee_id}/picture"): manage,
+        ("DELETE", "/api/v1/employees/{employee_id}/picture"): manage,
         ("GET", "/api/v1/customers"): customers_view,
         ("POST", "/api/v1/customers"): customers_manage,
         ("GET", "/api/v1/customers/{customer_id}"): customers_view,

@@ -61,7 +61,7 @@ def test_admin_creates_employee_who_must_change_password(client: TestClient, dat
     assert body["username"] == "ama" and body["role"] == "cashier" and body["must_change_password"] is True
     assert set(body) == {
         "id", "username", "full_name", "role", "role_label", "is_active", "is_locked",
-        "locked_until", "must_change_password", "last_login_at", "created_at", "archived_at",
+        "locked_until", "must_change_password", "last_login_at", "created_at", "archived_at", "photo_version",
     }  # never a hash or token
 
     token = login_token(client, "ama", TEMP)
@@ -146,12 +146,12 @@ def test_role_change_applies_on_the_next_request(client: TestClient, database: D
     created = _create(client, owner, "kojo", role="operator").json()
     token = login_token(client, "kojo", TEMP)
     perms = client.get("/api/v1/auth/me", headers=session_headers(token)).json()["employee"]["permissions"]
-    assert "printing.run" in perms and "payments.record" not in perms
+    assert "print_queue.manage" in perms and "payments.record" not in perms
 
     response = client.patch(f"/api/v1/employees/{created['id']}", json={"role": "cashier"}, headers=_h(owner))
     assert response.status_code == 200
     perms = client.get("/api/v1/auth/me", headers=session_headers(token)).json()["employee"]["permissions"]
-    assert "payments.record" in perms and "printing.run" not in perms
+    assert "payments.record" in perms and "print_queue.manage" not in perms
     row = audit_rows(database, "employee.updated")[-1]
     assert details_of(row) == {"from_role": "operator", "to_role": "cashier"}
 
