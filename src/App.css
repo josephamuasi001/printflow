@@ -2069,6 +2069,16 @@ body {
   border-radius: var(--radius);
 }
 
+/* T2: the reason for printing a file again. */
+.print-reprint {
+  align-items: flex-start;
+}
+
+.print-reprint .field {
+  flex: 1;
+  margin: 0;
+}
+
 .queue-error {
   display: flex;
   align-items: center;

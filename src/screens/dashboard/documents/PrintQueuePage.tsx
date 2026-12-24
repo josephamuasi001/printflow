@@ -281,6 +281,9 @@ function QueueDetail({
                 <strong>{attempt.outcome}</strong> · {formatDateTime(attempt.created_at)} · {attempt.employee.full_name ?? "Staff"}
                 {attempt.printer_name ? ` · ${attempt.printer_name}` : ""}
                 {attempt.reason ? ` · ${attempt.reason}` : ""}
+                {(attempt.print_kind === "reprint" || attempt.reprint_reason) && (
+                  <span className="badge badge--small">Free reprint{attempt.reprint_reason ? `: ${attempt.reprint_reason}` : ""}</span>
+                )}
                 <br />
                 <span className="muted">
                   {attempt.settings

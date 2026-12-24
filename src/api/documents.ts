@@ -80,6 +80,8 @@ export interface RequestedSettings {
   missing: SettingName[];
   /** K4: empty for ordinary files. */
   parts?: PrintPart[];
+  /** T2 (print settings only): jobs already sent to a printer: "file", or a part key. Printing one again is a reprint. */
+  already_sent?: string[];
 }
 
 export interface ConfirmedSettings {
@@ -146,6 +148,11 @@ export interface PrintAttempt {
   /** What staff confirmed before printing; null for attempts made before Phase 12 M5. */
   settings: SavedSettings | null;
   settings_confirmed_at: string | null;
+  /** T2: "order" the first time this file (or part) was sent to a printer, "reprint" after; null before sending or before 0.7.0. */
+  print_kind?: "order" | "reprint" | null;
+  reprint_reason?: string | null;
+  pages?: number | null;
+  copies?: number | null;
 }
 
 export interface PrintQueueItem {
@@ -312,8 +319,10 @@ export function getPrintSettings(documentId: string): Promise<RequestedSettings>
 }
 
 /** Creates the attempt only with a confirmation that matches the file's line. */
-export function createPrintAttempt(documentId: string, confirmed: ConfirmedSettings): Promise<PrintAttempt> {
-  return apiRequest(PRINT_JOBS, { method: "POST", body: { document_id: documentId, confirmed } });
+/** T2: ``reprintReason`` is required when this file (or this part) was already printed. */
+export function createPrintAttempt(documentId: string, confirmed: ConfirmedSettings, reprintReason: string | null = null): Promise<PrintAttempt> {
+  const body = reprintReason === null ? { document_id: documentId, confirmed } : { document_id: documentId, confirmed, reprint_reason: reprintReason };
+  return apiRequest(PRINT_JOBS, { method: "POST", body });
 }
 
 export function downloadAttemptFile(attemptId: string): Promise<Blob> {

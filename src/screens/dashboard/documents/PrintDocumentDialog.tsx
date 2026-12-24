@@ -59,7 +59,11 @@ interface PrinterList {
 }
 
 /** Answers that mean the request changed: look at the settings again. */
-const RECHECK_CODES = new Set(["settings_changed", "line_removed", "line_required", "pages_mismatch", "part_required"]);
+const RECHECK_CODES = new Set(["settings_changed", "line_removed", "line_required", "pages_mismatch", "part_required", "reprint_reason_required"]);
+/** T2: the job key of an ordinary file (a file with some pages in colour uses its part keys). */
+const WHOLE_FILE = "file";
+const REPRINT_REASON_MIN = 3;
+const REPRINT_REASON_MAX = 500;
 
 function pagesText(count: number): string {
   return `${count} ${count === 1 ? "page" : "pages"}`;
@@ -101,6 +105,9 @@ export function PrintDocumentDialog({ documentId, name, orderId, orderNumber, ca
   /** K4: the job being printed now, and the jobs recorded as printed in this window. */
   const [partKey, setPartKey] = useState<PrintPartKey | null>(null);
   const [donePart, setDonePart] = useState<PrintPartKey[]>([]);
+  /** T2: jobs sent to a printer in this window (the loaded settings know the earlier ones), and why it is printed again. */
+  const [sentHere, setSentHere] = useState<string[]>([]);
+  const [reprintReason, setReprintReason] = useState("");
   /** The verified print file of the current attempt, kept for a retry. */
   const fileRef = useRef<Uint8Array | null>(null);
 
@@ -143,6 +150,10 @@ export function PrintDocumentDialog({ documentId, name, orderId, orderNumber, ca
     sides: settings?.sides ?? sides,
     copies: settings?.copies ?? 1,
   };
+  // T2: printing a job that was already sent is a free reprint, recorded with a reason.
+  const jobKey = part ? part.key : WHOLE_FILE;
+  const isReprint = settings !== null && ((requested?.already_sent ?? []).includes(jobKey) || sentHere.includes(jobKey));
+  const reasonOk = !isReprint || reprintReason.trim().length >= REPRINT_REASON_MIN;
   const complete =
     Boolean(values.paper) &&
     values.paper.length <= PAPER_MAX_LENGTH &&
@@ -185,7 +196,7 @@ export function PrintDocumentDialog({ documentId, name, orderId, orderNumber, ca
       part: part ? part.key : null,
     };
     try {
-      const created = await createPrintAttempt(documentId, confirmed);
+      const created = await createPrintAttempt(documentId, confirmed, isReprint ? reprintReason.trim() : null);
       setAttempt(created);
       const file = new Uint8Array(await (await downloadAttemptFile(created.id)).arrayBuffer());
       fileRef.current = file;
@@ -219,6 +230,9 @@ export function PrintDocumentDialog({ documentId, name, orderId, orderNumber, ca
     fileRef.current = null;
     try {
       setAttempt(await reportPrintSubmission(current.id, printed.printer, false));
+      const sentKey = current.settings?.part ?? WHOLE_FILE;
+      setSentHere((sent) => (sent.includes(sentKey) ? sent : [...sent, sentKey]));
+      setReprintReason("");
       const pages = `${printed.pages_per_copy} ${printed.pages_per_copy === 1 ? "page" : "pages"}`;
       const copies = `${printed.copies} ${printed.copies === 1 ? "copy" : "copies"}`;
       setMessage(`Sent ${pages} × ${copies} to ${printed.printer}. Check the pages, then confirm below.`);
@@ -289,7 +303,7 @@ export function PrintDocumentDialog({ documentId, name, orderId, orderNumber, ca
   const choosing = !attempt || attempt.outcome === "pending";
   /** Once a print is under way its settings are recorded: they stay as they are. */
   const locked = busy !== null || attempt !== null;
-  const canPrint = choosing && complete && Boolean(printer) && problems !== null && problems.length === 0 && !busy;
+  const canPrint = choosing && complete && reasonOk && Boolean(printer) && problems !== null && problems.length === 0 && !busy;
   return createPortal(
     <div className="print-document-overlay" role="dialog" aria-modal="true" aria-labelledby="print-dialog-title">
       <div className="print-document-dialog">
@@ -435,6 +449,26 @@ export function PrintDocumentDialog({ documentId, name, orderId, orderNumber, ca
               </div>
             )}
 
+            {isReprint && (
+              <div className="print-settings__extra print-reprint" role="note">
+                <AlertTriangle aria-hidden="true" size={16} />
+                <div className="field">
+                  <label htmlFor="print-reprint-reason">
+                    {part ? "These pages were" : "This file was"} already printed. Printing again is recorded as a free reprint, with your name. Why
+                    is it printed again?
+                  </label>
+                  <input
+                    id="print-reprint-reason"
+                    value={reprintReason}
+                    maxLength={REPRINT_REASON_MAX}
+                    placeholder="e.g. paper jam on page 3"
+                    disabled={locked}
+                    onChange={(event) => setReprintReason(event.target.value)}
+                  />
+                </div>
+              </div>
+            )}
+
             <div className="field print-plan__printer">
               <label htmlFor="print-printer">Printer</label>
               <select
@@ -491,7 +525,7 @@ export function PrintDocumentDialog({ documentId, name, orderId, orderNumber, ca
               <button
                 type="button"
                 className="button button--secondary"
-                disabled={!complete || !printer || busy !== null}
+                disabled={!complete || !reasonOk || !printer || busy !== null}
                 onClick={() => void print(true)}
               >
                 {busy === "dialog" ? "Windows print dialog open…" : "Use the Windows print dialog"}
