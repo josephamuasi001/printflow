@@ -8,6 +8,7 @@ import {
   Clock,
   Inbox,
   PackageCheck,
+  TriangleAlert,
   Printer,
   RefreshCw,
   Wallet,
@@ -17,7 +18,7 @@ import {
 import { useCallback, useEffect, useState } from "react";
 
 import type { Employee } from "../../api/auth";
-import { getToday, type TodayActivity, type TodayOverview, type TodayPayment } from "../../api/dashboard";
+import { getToday, type PrintedUnpaid, type TodayActivity, type TodayOverview, type TodayPayment } from "../../api/dashboard";
 import { STATUS_LABELS } from "../../api/orders";
 import { ChartPanel, Donut, Empty, MoneyBars, StatCard, statusSlices, type Tone } from "../../components/Charts";
 import { PageActions } from "../../dashboard/PageActions";
@@ -108,6 +109,9 @@ function Overview({
   const showTotals = today.recent_orders.some((o) => o.total_pesewas !== null);
   return (
     <>
+      {today.printed_unpaid && today.printed_unpaid.length > 0 && (
+        <PrintedUnpaidWarning rows={today.printed_unpaid} onOpenOrder={onOpenOrder} />
+      )}
       <ul className="stat-grid" aria-label="Today in numbers">
         {money && (
           <StatCard
@@ -287,5 +291,35 @@ function ActivityList({
         </li>
       ))}
     </ol>
+  );
+}
+
+/** T4: printed work that has not been fully paid for (any day, until it is paid). */
+function PrintedUnpaidWarning({ rows, onOpenOrder }: { rows: PrintedUnpaid[]; onOpenOrder: (orderId: string) => void }) {
+  const owed = rows.reduce((sum, row) => sum + (row.balance_pesewas ?? 0), 0);
+  const shown = rows.slice(0, 5);
+  return (
+    <section className="printed-unpaid" aria-label="Printed but not paid">
+      <TriangleAlert size={18} aria-hidden="true" className="printed-unpaid__icon" />
+      <div>
+        <p className="printed-unpaid__title">
+          {rows.length === 1 ? "1 order was printed but is not fully paid" : `${rows.length} orders were printed but are not fully paid`}
+          {owed > 0 && <> · {formatPesewas(owed)} to collect</>}
+        </p>
+        <ul className="printed-unpaid__list">
+          {shown.map((row) => (
+            <li key={row.order_id}>
+              <button type="button" className="inline-link" onClick={() => onOpenOrder(row.order_id)}>
+                {row.order_number}
+              </button>{" "}
+              <span className="muted">
+                {row.balance_pesewas === null ? "not priced yet" : `${formatPesewas(row.balance_pesewas)} due`}
+              </span>
+            </li>
+          ))}
+          {rows.length > shown.length && <li className="muted">and {rows.length - shown.length} more</li>}
+        </ul>
+      </div>
+    </section>
   );
 }

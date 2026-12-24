@@ -7,10 +7,12 @@ import {
   type PaymentMethod,
   type PaymentReceipt,
 } from "../../../api/payments";
+import { ApiError } from "../../../api/client";
 import { getShop, type ShopProfile } from "../../../api/shop";
 import { FormError, Notice, type ErrorView } from "../../../components/Form";
 import { formatDateTime } from "../../../utils/format";
 import { formatPesewas } from "../../../utils/money";
+import { CashShiftPanel } from "./CashShiftPanel";
 
 interface Props {
   history: PaymentHistory | null;
@@ -30,6 +32,9 @@ const METHOD_OPTIONS: { value: PaymentMethod; label: string }[] = [
 export function OrderPaymentsPanel({ history, loadError, canIssueReceipt, onUpdated, onChanged, explain }: Props) {
   const [method, setMethod] = useState<PaymentMethod>("cash");
   const [amount, setAmount] = useState("");
+  const [transactionId, setTransactionId] = useState("");
+  // T4: cash was refused because no cash shift is open: offer to start one here.
+  const [needsShift, setNeedsShift] = useState(false);
   const [error, setError] = useState<ErrorView | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -52,14 +57,19 @@ export function OrderPaymentsPanel({ history, loadError, canIssueReceipt, onUpda
     setMessage(null);
     try {
       requestKey.current ??= crypto.randomUUID();
-      const updated = await recordPayment(history.order.order_id, method, amount.trim(), requestKey.current);
+      const updated = await recordPayment(history.order.order_id, method, amount.trim(), requestKey.current, {
+        transactionId: method === "cash" ? undefined : transactionId,
+      });
       requestKey.current = null;
       onUpdated(updated);
       setAmount("");
+      setTransactionId("");
+      setNeedsShift(false);
       setReceipt(null);
       setMessage("Payment recorded. Issue the receipt when ready; printing is never automatic.");
       onChanged();
     } catch (caught) {
+      setNeedsShift(caught instanceof ApiError && caught.code === "shift_required");
       setError(explain(caught));
     } finally {
       setBusy(false);
@@ -111,6 +121,18 @@ export function OrderPaymentsPanel({ history, loadError, canIssueReceipt, onUpda
         )}
         {message && <Notice>{message}</Notice>}
         <FormError error={error} />
+        {needsShift && (
+          <CashShiftPanel
+            compact
+            explain={explain}
+            onChanged={(shift) => {
+              if (shift) {
+                setNeedsShift(false);
+                setError(null);
+              }
+            }}
+          />
+        )}
 
         {order.total_pesewas === null && <p className="warning">Price every line before recording a payment.</p>}
         {order.status !== "cancelled" && balance !== null && balance > 0 && (
@@ -151,7 +173,34 @@ export function OrderPaymentsPanel({ history, loadError, canIssueReceipt, onUpda
                   : "This payment cannot exceed the remaining balance."}
               </p>
             </div>
-            <button type="submit" className="button" disabled={busy || !amount.trim()}>
+            {method !== "cash" && (
+              <div className="field field--short">
+                <label htmlFor="payment_transaction_id">
+                  {method === "mobile_money" ? "MoMo transaction ID" : "Transfer reference (optional)"}
+                </label>
+                <input
+                  id="payment_transaction_id"
+                  value={transactionId}
+                  disabled={busy}
+                  onChange={(event) => {
+                    requestKey.current = null;
+                    setTransactionId(event.target.value);
+                  }}
+                  maxLength={60}
+                  autoComplete="off"
+                  spellCheck={false}
+                  placeholder={method === "mobile_money" ? "From the MoMo message" : ""}
+                />
+                {method === "mobile_money" && (
+                  <p className="field__hint">Type the transaction ID from the Mobile Money message. Each ID can be used once.</p>
+                )}
+              </div>
+            )}
+            <button
+              type="submit"
+              className="button"
+              disabled={busy || !amount.trim() || (method === "mobile_money" && !transactionId.trim())}
+            >
               {busy ? "Saving…" : "Record payment"}
             </button>
           </form>
@@ -179,7 +228,10 @@ export function OrderPaymentsPanel({ history, loadError, canIssueReceipt, onUpda
                 {history.payments.map((payment) => (
                   <tr key={payment.id}>
                     <td>{formatDateTime(payment.created_at)}<span className="muted">{payment.employee.full_name}</span></td>
-                    <td>{payment.method_label}</td>
+                    <td>
+                      {payment.method_label}
+                      {payment.transaction_id && <span className="muted"> · {payment.transaction_id}</span>}
+                    </td>
                     <td className="table__amount">{formatPesewas(payment.received_pesewas)}</td>
                     <td className="table__amount">{formatPesewas(payment.change_pesewas)}</td>
                     <td className="table__amount">{formatPesewas(payment.applied_pesewas)}</td>

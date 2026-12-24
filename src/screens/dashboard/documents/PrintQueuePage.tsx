@@ -1,4 +1,4 @@
-import { AlertTriangle, ChevronRight, Eye, FileText, Printer, RefreshCw } from "lucide-react";
+import { AlertTriangle, ChevronRight, Eye, FileText, Gauge, Printer, RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 
 import type { Employee } from "../../../api/auth";
@@ -19,6 +19,7 @@ import { describeError, FormError, type ErrorView } from "../../../components/Fo
 import { PageActions } from "../../../dashboard/PageActions";
 import { DocumentPreview } from "./DocumentPreview";
 import { PrintDocumentDialog } from "./PrintDocumentDialog";
+import { PrinterCounterPanel } from "./PrinterCounterPanel";
 import { formatBytes } from "../../../utils/files";
 import { formatDateTime, plural } from "../../../utils/format";
 
@@ -52,6 +53,8 @@ export function PrintQueuePage({ currentEmployee, refreshMe, mode }: Props) {
   const [printing, setPrinting] = useState<PrintQueueItem | null>(null);
   const [reloadCount, setReloadCount] = useState(0);
   const [chosen, setChosen] = useState<string | null>(null);
+  // T4: type in the printer's page counter.
+  const [counterOpen, setCounterOpen] = useState(false);
 
   const explain = useCallback(
     (error: unknown): ErrorView => {
@@ -89,12 +92,19 @@ export function PrintQueuePage({ currentEmployee, refreshMe, mode }: Props) {
   return (
     <>
       <PageActions>
+        {canPrint && mode === "print-queue" && (
+          <button type="button" className="button button--secondary" aria-expanded={counterOpen} onClick={() => setCounterOpen((open) => !open)}>
+            <Gauge aria-hidden="true" size={16} />
+            Printer counter
+          </button>
+        )}
         <button type="button" className="button button--secondary" onClick={() => setReloadCount((count) => count + 1)}>
           <RefreshCw aria-hidden="true" size={16} />
           Refresh
         </button>
       </PageActions>
       {loadError && <FormError error={loadError} />}
+      {counterOpen && canPrint && <PrinterCounterPanel explain={explain} onClose={() => setCounterOpen(false)} />}
 
       <div className="workspace">
         <section className="panel panel--flush">

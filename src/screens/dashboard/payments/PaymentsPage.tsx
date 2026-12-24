@@ -8,6 +8,7 @@ import { ChartPanel, Empty } from "../../../components/Charts";
 import { describeError, FormError, type ErrorView } from "../../../components/Form";
 import { PageActions } from "../../../dashboard/PageActions";
 import { formatPesewas } from "../../../utils/money";
+import { CashShiftPanel } from "./CashShiftPanel";
 import { OrderPaymentsPanel } from "./OrderPaymentsPanel";
 
 interface Props {
@@ -102,6 +103,7 @@ export function PaymentsPage({ refreshMe, onOpenOrder, canIssueReceipt }: Props)
         </button>
       </PageActions>
       <FormError error={error} />
+      <CashShiftPanel explain={explain} refreshKey={reload} />
 
       <div className="workspace">
         <section className="panel panel--flush">

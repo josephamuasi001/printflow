@@ -25,6 +25,8 @@ export interface PaymentRecord {
   balance_after_pesewas: number;
   balance_after: string;
   receipt_number: string;
+  /** T4: the Mobile Money transaction ID (a bank transfer may carry its reference). */
+  transaction_id: string | null;
   employee: { id: string; full_name: string | null };
   created_at: string;
 }
@@ -76,20 +78,27 @@ export function getOrderPayments(orderId: string): Promise<PaymentHistory> {
   return apiRequest(`${BASE}/orders/${encodeURIComponent(orderId)}`);
 }
 
-/**
- * ``expectedBalancePesewas`` (G5 "Paid"): the balance the screen showed. If
- * the balance changed meanwhile the backend records nothing and answers 409
- * ``balance_changed``.
- */
+export interface PaymentOptions {
+  /**
+   * G5 "Paid": the balance the screen showed. If the balance changed
+   * meanwhile the backend records nothing and answers 409 ``balance_changed``.
+   */
+  expectedBalancePesewas?: number;
+  /** T4: required for Mobile Money, unique; optional for a bank transfer; none for cash. */
+  transactionId?: string;
+}
+
+/** Cash needs the person's open cash shift (409 ``shift_required``). */
 export function recordPayment(
   orderId: string,
   method: PaymentMethod,
   amount: string,
   idempotencyKey: string,
-  expectedBalancePesewas?: number,
+  options: PaymentOptions = {},
 ): Promise<PaymentHistory> {
   const body: Record<string, unknown> = { method, amount, idempotency_key: idempotencyKey };
-  if (expectedBalancePesewas !== undefined) body.expected_balance_pesewas = expectedBalancePesewas;
+  if (options.expectedBalancePesewas !== undefined) body.expected_balance_pesewas = options.expectedBalancePesewas;
+  if (method !== "cash" && options.transactionId?.trim()) body.transaction_id = options.transactionId.trim();
   return apiRequest(`${BASE}/orders/${encodeURIComponent(orderId)}`, { method: "POST", body });
 }
 

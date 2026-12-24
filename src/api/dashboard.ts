@@ -56,6 +56,18 @@ export interface TodayOverview {
   recent_orders: TodayOrder[];
   activity: TodayActivity[];
   payments: TodayPayment[] | null;
+  /** T4: printed but not fully paid; null for people who take no money. */
+  printed_unpaid?: PrintedUnpaid[] | null;
+}
+
+export interface PrintedUnpaid {
+  order_id: string;
+  order_number: string;
+  status: string;
+  first_printed_at: string;
+  total_pesewas: number | null;
+  paid_pesewas: number;
+  balance_pesewas: number | null;
 }
 
 export function getToday(): Promise<TodayOverview> {

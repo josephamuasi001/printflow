@@ -18,13 +18,14 @@ import { describeError, FormError, type ErrorView } from "../../../components/Fo
 import { saveFile } from "../../../utils/files";
 import { formatDate, formatDateTime, todayIso } from "../../../utils/format";
 import { formatPesewas } from "../../../utils/money";
+import { StaffActivity } from "./StaffActivity";
 
 interface Props {
   refreshMe: () => Promise<void>;
 }
 
 type Period = "all" | "month" | "week" | "day";
-type DetailTab = "orders" | "cash";
+type DetailTab = "orders" | "cash" | "staff";
 
 const PERIOD_LABELS: Record<Period, string> = {
   all: "All time",
@@ -127,7 +128,7 @@ export function ReportsPage({ refreshMe }: Props) {
 
   // The detailed reports follow the summary's dates (for "All time": from the first record).
   useEffect(() => {
-    if (!summary) return;
+    if (!summary || tab === "staff") return;
     let active = true;
     const request =
       tab === "orders"
@@ -223,10 +224,21 @@ export function ReportsPage({ refreshMe }: Props) {
           <button type="button" role="tab" aria-selected={tab === "cash"} className={tab === "cash" ? "tabs__tab tabs__tab--active" : "tabs__tab"} onClick={() => setTab("cash")}>
             Cash received
           </button>
+          <button type="button" role="tab" aria-selected={tab === "staff"} className={tab === "staff" ? "tabs__tab tabs__tab--active" : "tabs__tab"} onClick={() => setTab("staff")}>
+            Staff
+          </button>
         </div>
         <div className="panel__body">
           {tab === "orders" && (orders ? <OrderProfit report={orders} /> : <p className="muted">Loading…</p>)}
           {tab === "cash" && (cash ? <CashActivity report={cash} /> : <p className="muted">Loading…</p>)}
+          {tab === "staff" && summary && (
+            // The staff report covers at most a year: "All time" shows the latest 366 days.
+            <StaffActivity
+              dateFrom={summary.date_from < shiftDay(summary.date_to, -365) ? shiftDay(summary.date_to, -365) : summary.date_from}
+              dateTo={summary.date_to}
+              explain={explain}
+            />
+          )}
         </div>
       </section>
     </>

@@ -22,7 +22,7 @@ import {
 } from "../../../api/documents";
 import {
   acceptOrder,
-  cancelOrder,
+  rejectPortalOrder,
   changeOrderStatus,
   getOrder,
   LIMITS,
@@ -39,6 +39,7 @@ import { DocumentPreview } from "../documents/DocumentPreview";
 import { OfficePreparation } from "../documents/DocumentsPanel";
 import { attachEditedPdf, openInOffice, type OfficeResult } from "../documents/officeFiles";
 import { CustomerNotice } from "./OrderCheckout";
+import { CashShiftPanel } from "../payments/CashShiftPanel";
 
 /**
  * R1: the order, one step at a time.
@@ -230,7 +231,7 @@ export function OrderStepPanel(props: StepPanelProps) {
           >
             {busy ? "Accepting…" : "Accept order"}
           </button>
-          {order.allowed.cancel && <RejectOrder order={order} apply={apply} disabled={busy} />}
+          {order.allowed.reject && <RejectOrder order={order} apply={apply} disabled={busy} />}
         </>
       ) : (
         <p className="muted">Waiting for a staff member to accept this order.</p>
@@ -398,7 +399,7 @@ function RejectOrder({ order, apply, disabled }: { order: Order; apply: Apply; d
     event.preventDefault();
     setBusy(true);
     setError(null);
-    const problem = await apply((version) => cancelOrder(order.id, { version, reason }), "The order was rejected.");
+    const problem = await apply((version) => rejectPortalOrder(order.id, { version, reason }), "The order was rejected.");
     setBusy(false);
     if (problem) setError(problem);
   }
@@ -857,6 +858,9 @@ function AcceptPayment({ order, explain, onPaid, onMessage, onOtherAmount }: Acc
   const [method, setMethod] = useState<PaymentMethod>(order.payment_choice === "mobile_money" ? "mobile_money" : "cash");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<ErrorView | null>(null);
+  // T4: the MoMo transaction ID; cash needs an open cash shift.
+  const [transactionId, setTransactionId] = useState("");
+  const [needsShift, setNeedsShift] = useState(false);
   const requestKey = useRef<string | null>(null);
   // A double click reaches this twice before the button disables: run once.
   const running = useRef(false);
@@ -871,8 +875,12 @@ function AcceptPayment({ order, explain, onPaid, onMessage, onOtherAmount }: Acc
     requestKey.current ??= crypto.randomUUID();
     let history: PaymentHistory;
     try {
-      history = await recordPayment(order.id, method, amount, requestKey.current, balance);
+      history = await recordPayment(order.id, method, amount, requestKey.current, {
+        expectedBalancePesewas: balance,
+        transactionId: method === "mobile_money" ? transactionId : undefined,
+      });
     } catch (caught) {
+      setNeedsShift(caught instanceof ApiError && caught.code === "shift_required");
       setError(explain(caught));
       if (caught instanceof ApiError && caught.code === "balance_changed") {
         requestKey.current = null;
@@ -916,8 +924,27 @@ function AcceptPayment({ order, explain, onPaid, onMessage, onOtherAmount }: Acc
             }. When it has arrived, accept the payment.`
           : `Cash: take ${formatPesewas(balance)} from the customer, then accept the payment.`}
       </p>
+      {momo && (
+        <div className="field field--short">
+          <label htmlFor="step_transaction_id">MoMo transaction ID</label>
+          <input
+            id="step_transaction_id"
+            value={transactionId}
+            disabled={busy}
+            onChange={(event) => {
+              requestKey.current = null;
+              setTransactionId(event.target.value);
+            }}
+            maxLength={60}
+            autoComplete="off"
+            spellCheck={false}
+            placeholder="From the MoMo message"
+          />
+          <p className="field__hint">Each transaction ID can be used once.</p>
+        </div>
+      )}
       <div className="button-row">
-        <button type="button" className="button" disabled={busy} onClick={() => void accept()}>
+        <button type="button" className="button" disabled={busy || (momo && !transactionId.trim())} onClick={() => void accept()}>
           {busy ? "Saving…" : momo ? "Accept MoMo payment" : "Accept cash payment"}
         </button>
       </div>
@@ -939,6 +966,18 @@ function AcceptPayment({ order, explain, onPaid, onMessage, onOtherAmount }: Acc
         </button>
       </p>
       <FormError error={error} />
+      {needsShift && (
+        <CashShiftPanel
+          compact
+          explain={explain}
+          onChanged={(shift) => {
+            if (shift) {
+              setNeedsShift(false);
+              setError(null);
+            }
+          }}
+        />
+      )}
     </div>
   );
 }

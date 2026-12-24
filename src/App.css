@@ -1275,6 +1275,23 @@ body {
   font-weight: 600;
 }
 
+/* T3: a line made from a customer's file (pen drive, this PC). */
+.line-file {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 8px;
+}
+
+.lines-editor__files {
+  margin-left: 8px;
+}
+
+.line-pricing__from-file {
+  align-self: end;
+  margin: 0;
+}
+
 .lines-editor__list {
   margin: 12px 0;
   padding: 0;
@@ -4350,4 +4367,109 @@ button.topbar__user:hover {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
+}
+
+/* --- T4: cash shifts, printer counters, printed-but-unpaid, staff report --- */
+.cash-shift,
+.counter-panel {
+  display: grid;
+  gap: 8px;
+}
+
+.cash-shift p,
+.counter-panel p {
+  margin: 0;
+}
+
+.cash-shift--compact {
+  margin-top: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+}
+
+.cash-shift__head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--color-primary);
+}
+
+.cash-shift__title {
+  margin: 0;
+  font-size: 1rem;
+  color: var(--color-text, inherit);
+}
+
+.cash-shift__form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 12px;
+}
+
+.cash-shift__form .field {
+  margin: 0;
+}
+
+.printed-unpaid {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  margin: 0 0 16px;
+  padding: 12px 14px;
+  background: var(--color-warn-bg);
+  border-left: 4px solid var(--color-warn);
+  border-radius: 4px;
+  color: var(--color-warn-ink);
+}
+
+.printed-unpaid__icon {
+  flex: none;
+  margin-top: 2px;
+}
+
+.printed-unpaid__title {
+  margin: 0 0 4px;
+  font-weight: 600;
+}
+
+.printed-unpaid__list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.staff-report h3 {
+  margin: 20px 0 8px;
+}
+
+.staff-report h3:first-of-type {
+  margin-top: 0;
+}
+
+.staff-report .table th > .muted,
+.staff-report .table td > .muted {
+  display: block;
+  font-size: 0.8rem;
+  font-weight: 400;
+}
+
+.staff-report__list {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding-left: 18px;
+}
+
+.staff-report__list .muted {
+  display: block;
+}
+
+.staff-report__short {
+  color: var(--color-error);
+  font-weight: 600;
 }
