@@ -39,6 +39,7 @@ from backend.app.models.order import COLLECTED, OPEN_STATUSES, ORDER_STATUSES, O
 from backend.app.models.order_event import OrderEvent
 from backend.app.models.payment import Payment
 from backend.app.services import orders as order_service
+from backend.app.services import staff_report
 
 BLOCK_HOURS = 4
 BLOCKS = 24 // BLOCK_HOURS
@@ -92,6 +93,8 @@ class TodayOverview:
     recent_orders: list[TodayOrder]
     activity: list[TodayActivity]
     payments: list[TodayPayment] | None
+    # T4: orders already printed but not fully paid (people who take money see them).
+    printed_unpaid: list[staff_report.UnpaidRow] | None = None
 
 
 def _visible(permissions: Collection[Permission]) -> ColumnElement[bool]:
@@ -182,7 +185,9 @@ def today_overview(database: Database, actor: AuthContext, *, now: datetime | No
         blocks: list[int] | None = None
         payment_count: int | None = None
         payments: list[TodayPayment] | None = None
+        printed_unpaid: list[staff_report.UnpaidRow] | None = None
         if Permission.PAYMENTS_RECORD in permissions:
+            printed_unpaid = staff_report.printed_unpaid(session)
             rows = session.execute(
                 select(Payment.applied_pesewas, Payment.method, Payment.created_at, Order.id, Order.order_number)
                 .join(Order, Order.id == Payment.order_id)
@@ -216,4 +221,5 @@ def today_overview(database: Database, actor: AuthContext, *, now: datetime | No
         recent_orders=recent_orders,
         activity=activity,
         payments=payments,
+        printed_unpaid=printed_unpaid,
     )

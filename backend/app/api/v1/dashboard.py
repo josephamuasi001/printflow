@@ -58,6 +58,16 @@ class TodayPaymentOut(BaseModel):
     occurred_at: datetime
 
 
+class PrintedUnpaidOut(BaseModel):
+    order_id: uuid.UUID
+    order_number: str
+    status: str
+    first_printed_at: datetime
+    total_pesewas: int | None
+    paid_pesewas: int
+    balance_pesewas: int | None
+
+
 class TodayOut(BaseModel):
     day: date
     orders_today: int
@@ -70,6 +80,8 @@ class TodayOut(BaseModel):
     recent_orders: list[TodayOrderOut]
     activity: list[TodayActivityOut]
     payments: list[TodayPaymentOut] | None
+    # T4: printed but not fully paid (for people who take money; else null).
+    printed_unpaid: list[PrintedUnpaidOut] | None = None
 
 
 def _database(request: Request) -> Database:
@@ -122,5 +134,19 @@ def get_today(
                 occurred_at=p.occurred_at,
             )
             for p in today.payments
+        ],
+        printed_unpaid=None
+        if today.printed_unpaid is None
+        else [
+            PrintedUnpaidOut(
+                order_id=row.order_id,
+                order_number=row.order_number,
+                status=row.status,
+                first_printed_at=row.first_printed_at,
+                total_pesewas=row.total_pesewas,
+                paid_pesewas=row.paid_pesewas,
+                balance_pesewas=row.balance_pesewas,
+            )
+            for row in today.printed_unpaid
         ],
     )

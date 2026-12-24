@@ -58,6 +58,9 @@ class PaymentEntryOut(_Out):
     receipt_number: str
     employee: EmployeeRef
     created_at: datetime
+    # T4: the Mobile Money transaction ID (or bank reference); null for cash
+    # and for payments recorded before 0.7.0.
+    transaction_id: str | None = None
 
 
 class PaymentHistoryOut(_Out):
@@ -80,6 +83,8 @@ class RecordPaymentBody(BaseModel):
     idempotency_key: uuid.UUID
     # G5: the balance the screen showed; a different current balance gives 409.
     expected_balance_pesewas: Annotated[int, Field(strict=True, ge=0, le=10**12)] | None = None
+    # T4: required for Mobile Money (from the MoMo message), optional for bank transfers.
+    transaction_id: Annotated[str, Field(max_length=60)] | None = None
 
 
 class ReceiptOut(_Out):
@@ -122,6 +127,7 @@ def _entry_out(entry: payments.PaymentEntry) -> PaymentEntryOut:
         receipt_number=payment.receipt_number,
         employee=EmployeeRef(id=payment.employee_id, full_name=entry.employee_name),
         created_at=payment.created_at,
+        transaction_id=payment.transaction_id,
     )
 
 
@@ -183,6 +189,7 @@ def record_payment(
             amount=body.amount,
             idempotency_key=body.idempotency_key,
             expected_balance_pesewas=body.expected_balance_pesewas,
+            transaction_id=body.transaction_id,
         )
     return _history_out(result)
 

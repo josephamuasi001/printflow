@@ -1,4 +1,13 @@
-"""Staff-recorded payments and audited, in-app receipts (Phase 9)."""
+"""Staff-recorded payments and audited, in-app receipts (Phase 9).
+
+T4 (owner's decisions, anti-theft):
+
+- Mobile Money needs the transaction ID from the MoMo message; the same ID
+  is never accepted twice (database: unique index). Bank transfers may give
+  a reference; cash never has one.
+- Cash is taken in the person's open cash shift (services/cash_shifts.py),
+  so their drawer can be counted against what they took.
+"""
 
 from __future__ import annotations
 
@@ -18,7 +27,10 @@ from backend.app.models.employee import Employee
 from backend.app.models.order import CANCELLED, OPEN_STATUSES, Order
 from backend.app.models.payment import PAYMENT_METHODS, Payment
 from backend.app.services import audit, money, orders as order_service
+from backend.app.services import cash_shifts
 
+TRANSACTION_ID_MIN = 4
+TRANSACTION_ID_MAX = 40
 DEFAULT_PAGE_SIZE = 50
 MAX_PAGE_SIZE = 100
 SEARCH_MAX_LENGTH = 100
@@ -184,6 +196,30 @@ def list_orders_due(
         )
 
 
+def clean_transaction_id(method: str, raw: str | None) -> str | None:
+    """T4: the MoMo transaction ID as staff typed it, without spaces, in
+    capitals (letters, digits, dots and dashes; its format differs between
+    networks, so only its shape is checked)."""
+    text = "".join((raw or "").split()).upper()
+    if method == "cash":
+        if text:
+            raise PaymentError("invalid_transaction_id", "Cash payments have no transaction ID.", 422)
+        return None
+    if not text:
+        if method == "mobile_money":
+            raise PaymentError(
+                "transaction_id_required", "Type the transaction ID from the Mobile Money message.", 422
+            )
+        return None
+    if not TRANSACTION_ID_MIN <= len(text) <= TRANSACTION_ID_MAX or not all(c.isalnum() or c in ".-" for c in text):
+        raise PaymentError(
+            "invalid_transaction_id",
+            f"The transaction ID must be {TRANSACTION_ID_MIN}-{TRANSACTION_ID_MAX} letters or digits.",
+            422,
+        )
+    return text
+
+
 def record_payment(
     database: Database,
     actor: AuthContext,
@@ -193,6 +229,7 @@ def record_payment(
     amount: object,
     idempotency_key: uuid.UUID,
     expected_balance_pesewas: int | None = None,
+    transaction_id: str | None = None,
 ) -> PaymentHistory:
     """``expected_balance_pesewas`` (G5, the one-tap "Paid" button): the
     balance the screen showed. If it no longer matches, nothing is recorded
@@ -203,6 +240,7 @@ def record_payment(
     received = money.parse_amount(amount, what="payment amount")
     if received <= 0:
         raise PaymentError("invalid_amount", "The payment must be more than GH₵0.00.", 422)
+    reference = clean_transaction_id(method, transaction_id)
 
     with database.transaction() as session:
         acting, order = _visible_order_for(session, actor, order_id)
@@ -213,6 +251,7 @@ def record_payment(
                 or existing.employee_id != acting.id
                 or existing.method != method
                 or existing.received_pesewas != received
+                or existing.transaction_id != reference
             ):
                 raise PaymentError(
                     "idempotency_conflict",
@@ -238,6 +277,18 @@ def record_payment(
                 "noncash_overpayment",
                 "Mobile Money and bank-transfer payments cannot exceed the remaining balance.",
             )
+        shift = cash_shifts.open_shift_of(session, acting.id) if method == "cash" else None
+        if method == "cash" and shift is None:
+            raise PaymentError(
+                "shift_required", "Start your cash shift (count the cash in the drawer) before taking cash."
+            )
+        if reference is not None and session.scalar(
+            select(Payment.id).where(Payment.method == method, Payment.transaction_id == reference).limit(1)
+        ):
+            raise PaymentError(
+                "transaction_id_used",
+                "This transaction ID was already recorded for another payment. Check the Mobile Money message.",
+            )
         applied = min(received, balance)
         change = received - applied
         payment_id = new_id()
@@ -253,6 +304,8 @@ def record_payment(
             receipt_number=f"PF-R-{payment_id.hex.upper()}",
             idempotency_key=idempotency_key,
             created_at=clock.utc_now(),
+            transaction_id=reference,
+            cash_shift_id=shift.id if shift is not None else None,
         )
         session.add(payment)
         session.flush()
@@ -270,6 +323,8 @@ def record_payment(
                 "change_pesewas": change,
                 "applied_pesewas": applied,
                 "balance_after_pesewas": payment.balance_after_pesewas,
+                "transaction_id": reference,
+                "cash_shift_id": str(shift.id) if shift is not None else None,
             },
         )
         return _payment_history(session, order)

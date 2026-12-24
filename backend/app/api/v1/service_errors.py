@@ -24,7 +24,9 @@ from backend.app.services.documents import records as document_records
 from backend.app.services.documents import storage as document_storage
 from backend.app.services import print_settings as print_settings_service
 from backend.app.services import printing as printing_service
+from backend.app.services import cash_shifts as cash_shift_service
 from backend.app.services import payments as payment_service
+from backend.app.services import printer_counters as printer_counter_service
 from backend.app.services import reports as report_service
 from backend.app.services import shop as shop_service
 from backend.app.services import shop_transfer
@@ -212,6 +214,10 @@ def translate_service_errors() -> Iterator[None]:
         raise ApiError(error.status, error.message, code=error.code) from None
     # --- payments and receipts ---
     except payment_service.PaymentError as error:
+        raise ApiError(error.status, error.message, code=error.code) from None
+    except cash_shift_service.ShiftError as error:
+        raise ApiError(error.status, error.message, code=error.code) from None
+    except printer_counter_service.CounterError as error:
         raise ApiError(error.status, error.message, code=error.code) from None
     except report_service.ReportInputError as error:
         raise ApiError(422, error.message, code="invalid_date_range") from None
