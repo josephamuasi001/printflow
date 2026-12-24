@@ -1,3 +1,9 @@
-PrintFlow 0.6.3
-- A new PrintFlow icon: a white printer on blue, the same as inside the app.
-- The Owner/Admin can give each employee a profile picture (Employees, then Manage). It shows instead of their initials; only the Owner/Admin can change it.
+PrintFlow 0.7.0: protection against lost money and free prints
+- Only the Owner/Admin can cancel or delete orders and give discounts. Cashiers can still turn away portal requests nobody has started.
+- Once a file has been printed, its order's copies, colour and price are locked.
+- Printing a file again needs a reason; reprints are free but recorded.
+- Pen-drive walk-ins: add the files to the order and PrintFlow counts the pages and sets the price.
+- Cash needs an open cash shift: count the drawer to start, count it again to close. The difference is recorded.
+- Mobile Money payments need the transaction ID (each ID once). It is printed on the receipt.
+- New Staff report (Reports, Staff): prints, reprints, money taken, MoMo IDs, cash differences and printer counters per person.
+- The dashboard warns about orders printed but not fully paid.
