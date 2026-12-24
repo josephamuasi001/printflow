@@ -12,6 +12,7 @@ import {
   LIMITS,
   OPEN_STATUSES,
   PAYMENT_CHOICE_LABELS,
+  priceLineFromFiles,
   removeOrderLine,
   updateOrder,
   updateOrderLine,
@@ -27,7 +28,7 @@ import { colourSummary } from "../../../utils/colourPages";
 import { formatPesewas } from "../../../utils/money";
 import { CustomerPicker, type CustomerChoice } from "./CustomerPicker";
 import { emptyPricing, pricingFromLine, toPricingInput } from "./LinePricingFields";
-import { emptyLine, LineFields, toLineInput, type DraftLine, type PricingContext } from "./OrderLinesEditor";
+import { emptyLine, LineFields, toFileLineInput, toLineInput, type DraftLine, type PricingContext } from "./OrderLinesEditor";
 import { DocumentsPanel } from "../documents/DocumentsPanel";
 import { PrintDocumentDialog } from "../documents/PrintDocumentDialog";
 import { OrderStepHeader, OrderStepPanel } from "./OrderStages";
@@ -52,7 +53,8 @@ interface Props {
   /** Present when this employee may price lines (pricing.view). */
   pricing?: PricingContext;
   /** Phase 7/8: documents.view plus separate manage and print capabilities. */
-  documents?: { canManage: boolean; canPrint: boolean };
+  /** canAttach (T3): documents.attach; without canManage only for desk orders `me` made. */
+  documents?: { canManage: boolean; canPrint: boolean; canAttach?: boolean; me?: string };
   /** Phase 9: payment ledger and receipt permissions. */
   payments?: { canIssueReceipt: boolean };
 }
@@ -417,6 +419,10 @@ export function OrderDetail({ orderId, message: initialMessage = null, canAddCus
               orderNumber={order.order_number}
               orderIsOpen={OPEN_STATUSES.includes(order.status)}
               canManage={documents.canManage}
+              canAttach={
+                documents.canManage ||
+                (Boolean(documents.canAttach) && order.source === "desk" && order.created_by !== null && order.created_by.id === documents.me)
+              }
               canPrint={documents.canPrint}
               lines={order.lines}
               explain={explain}
@@ -865,12 +871,24 @@ function LineForm({ order, action, apply, pricing, onDone }: { order: Order; act
   const [busy, setBusy] = useState(false);
   const needsReason = order.allowed.edit_requires_reason;
   const withReason = needsReason ? reason : null;
+  /** T3: price this line with the pages counted from its files (e.g. a Word file converted after the order was saved). */
+  const [fromFiles, setFromFiles] = useState(false);
 
   async function submit(event: FormEvent) {
     event.preventDefault();
     let change: (version: number) => Promise<Order>;
     let message: string | ((updated: Order) => string);
-    if (action.kind === "remove") {
+    if (action.kind === "edit" && fromFiles) {
+      const built = toFileLineInput(draft, "Line", pricing?.services);
+      if (typeof built === "string" || built.pricing === null) {
+        setError({ message: typeof built === "string" ? built : "Choose the service to price this line with.", items: [] });
+        return;
+      }
+      const choices = built.pricing;
+      const line = action.line;
+      change = (version) => priceLineFromFiles(order.id, line.id, { version, pricing: choices, reason: withReason });
+      message = (updated) => savedText(`Line ${line.line_no} priced from its files`, updated.lines.find((candidate) => candidate.id === line.id), null);
+    } else if (action.kind === "remove") {
       change = (version) => removeOrderLine(order.id, action.line.id, { version, reason: withReason });
       message = `Line ${action.line.line_no} removed.`;
     } else {
@@ -935,7 +953,14 @@ function LineForm({ order, action, apply, pricing, onDone }: { order: Order; act
           allowUnpriced={action.kind === "add" || !action.line.price}
           originalVersionNo={action.kind === "edit" ? action.line.price?.price_list_version_no : null}
           onEstimate={(estimate) => setDraft((current) => ({ ...current, estimate }))}
+          pagesFromFile={fromFiles}
         />
+      )}
+      {action.kind === "edit" && pricing && (
+        <label className="checkbox">
+          <input type="checkbox" checked={fromFiles} onChange={(event) => setFromFiles(event.target.checked)} />
+          Count the pages from this line's files (only the service and its choices are saved)
+        </label>
       )}
       {needsReason && (
         <>

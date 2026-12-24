@@ -79,6 +79,8 @@ export function OrdersPage({ currentEmployee, refreshMe, request, onOpenCustomer
   const canSeePrices = permissions.includes("pricing.view");
   const canSeeDocuments = permissions.includes("documents.view");
   const canManageDocuments = permissions.includes("documents.manage");
+  // T3: attach files (pen drive); cashiers only to desk orders they made (the backend checks).
+  const canAttachFiles = permissions.includes("documents.attach");
   const canPrint = permissions.includes("printing.run");
   const canRecordPayments = permissions.includes("payments.record");
   const canIssueReceipts = permissions.includes("receipts.issue");
@@ -207,6 +209,7 @@ export function OrdersPage({ currentEmployee, refreshMe, request, onOpenCustomer
         canAddCustomers={canAddCustomers}
         explain={explain}
         pricing={pricing}
+        canAttachFiles={canAttachFiles}
         onCreated={(order, priceNotice) => {
           reload();
           const created = `Order ${order.order_number} created. Write this number on the customer's slip.`;
@@ -229,7 +232,7 @@ export function OrdersPage({ currentEmployee, refreshMe, request, onOpenCustomer
         onChanged={reload}
         onBack={() => setView({ kind: "list" })}
         pricing={pricing}
-        documents={canSeeDocuments ? { canManage: canManageDocuments, canPrint } : undefined}
+        documents={canSeeDocuments ? { canManage: canManageDocuments, canPrint, canAttach: canAttachFiles, me: currentEmployee.id } : undefined}
         payments={canRecordPayments ? { canIssueReceipt: canIssueReceipts } : undefined}
       />
     );

@@ -90,10 +90,11 @@ const WHOLE = /^\d+$/;
  * shape is checked here (a whole page count, something typed for sizes); the
  * backend checks every rule again and explains anything else.
  */
-export function toPricingInput(draft: PricingDraft, service: ServiceRecord, label: string): LinePricingInput | string {
+export function toPricingInput(draft: PricingDraft, service: ServiceRecord, label: string, pagesFromFile = false): LinePricingInput | string {
   const method = service.pricing_method;
   const input: LinePricingInput = { service_id: service.id, selections: draft.selections, addons: [] };
-  if (method === "printing" || method === "tiered") {
+  // T3: a line made from a file gets its pages from the file (counted by the backend).
+  if ((method === "printing" || method === "tiered") && !pagesFromFile) {
     if (!WHOLE.test(draft.pages.trim()) || Number(draft.pages.trim()) < 1) return `${label}: enter the number of pages (a whole number).`;
     input.pages = Number(draft.pages.trim());
   }
@@ -159,15 +160,18 @@ interface Props {
   explain: (error: unknown) => ErrorView;
   /** The backend's estimate (pesewas), or null when there is none. */
   onEstimate?: (subtotalPesewas: number | null) => void;
+  /** T3: the line is made from a file: its pages are counted by the backend, never typed. */
+  pagesFromFile?: boolean;
 }
 
 /** Service, its options, pages/size/quantity, extras, and the backend's estimate. */
-export function LinePricingFields({ idPrefix, services, draft, onChange, copies, allowUnpriced, originalVersionNo, explain, onEstimate }: Props) {
+export function LinePricingFields({ idPrefix, services, draft, onChange, copies, allowUnpriced, originalVersionNo, explain, onEstimate, pagesFromFile = false }: Props) {
   const service = services.find((candidate) => candidate.id === draft.serviceId);
   const [estimate, setEstimate] = useState<Estimate>({ kind: "none" });
 
-  const built = service ? toPricingInput(draft, service, "This line") : null;
-  const request = built && typeof built !== "string" ? estimateRequest(built, copies) : null;
+  const built = service ? toPricingInput(draft, service, "This line", pagesFromFile) : null;
+  // T3: no estimate before the backend has counted the file's pages.
+  const request = built && typeof built !== "string" && !pagesFromFile ? estimateRequest(built, copies) : null;
   const requestKey = request ? JSON.stringify(request) : "";
   const incomplete = typeof built === "string" ? built : null;
 
@@ -281,7 +285,10 @@ export function LinePricingFields({ idPrefix, services, draft, onChange, copies,
               />
             </div>
           )}
-          {(service.pricing_method === "printing" || service.pricing_method === "tiered") && (
+          {(service.pricing_method === "printing" || service.pricing_method === "tiered") && pagesFromFile && (
+            <p className="field field--short line-pricing__from-file muted">Pages: counted from the file. The price is shown once the order is saved.</p>
+          )}
+          {(service.pricing_method === "printing" || service.pricing_method === "tiered") && !pagesFromFile && (
             <div className="field field--short">
               <label htmlFor={`${idPrefix}_pages`}>{service.pricing_method === "printing" ? "Pages per copy" : "Pages per document"}</label>
               <input

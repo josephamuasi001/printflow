@@ -1,11 +1,13 @@
 import { useState, type FormEvent } from "react";
 
-import { createOrder, LIMITS, type LineInput, type Order } from "../../../api/orders";
+import { ApiError } from "../../../api/client";
+import { getDocument, uploadDocument } from "../../../api/documents";
+import { createOrder, getOrder, LIMITS, priceLineFromFiles, type LineInput, type LinePricingInput, type Order } from "../../../api/orders";
 import { FormError, type ErrorView } from "../../../components/Form";
 import { todayIso } from "../../../utils/format";
 import { formatPesewas } from "../../../utils/money";
 import { CustomerPicker, type CustomerChoice } from "./CustomerPicker";
-import { emptyLine, OrderLinesEditor, toLineInput, type DraftLine, type PricingContext } from "./OrderLinesEditor";
+import { emptyLine, OrderLinesEditor, toFileLineInput, toLineInput, type DraftLine, type PricingContext } from "./OrderLinesEditor";
 
 interface Props {
   /** Start with this customer chosen (from a customer's page). */
@@ -14,6 +16,8 @@ interface Props {
   explain: (error: unknown) => ErrorView;
   /** Present when this employee may price lines. */
   pricing?: PricingContext;
+  /** T3: may attach the customer's files (pen drive, this PC), one line per file. */
+  canAttachFiles?: boolean;
   /** `priceNotice`: lines whose saved price differs from the estimate shown. */
   onCreated: (order: Order, priceNotice: string | null) => void;
   onCancel: () => void;
@@ -21,12 +25,16 @@ interface Props {
 
 type CustomerMode = "customer" | "walk_in";
 
+/** T3: how long to wait for an Office file's pages to be counted (converted), and how often to look. */
+const COUNT_WAIT_MS = 90_000;
+const COUNT_POLL_MS = 2_000;
+
 /**
  * Register a new order: who it is for, one line per document, and an
  * optional collection date. The order number is given by the backend when
  * the order is saved.
  */
-export function NewOrderForm({ initialCustomer = null, canAddCustomers, explain, pricing, onCreated, onCancel }: Props) {
+export function NewOrderForm({ initialCustomer = null, canAddCustomers, explain, pricing, canAttachFiles = false, onCreated, onCancel }: Props) {
   const [mode, setMode] = useState<CustomerMode>("customer");
   const [customer, setCustomer] = useState<CustomerChoice | null>(initialCustomer);
   const [walkInName, setWalkInName] = useState("");
@@ -37,6 +45,7 @@ export function NewOrderForm({ initialCustomer = null, canAddCustomers, explain,
   const [notes, setNotes] = useState("");
   const [error, setError] = useState<ErrorView | null>(null);
   const [busy, setBusy] = useState(false);
+  const [progress, setProgress] = useState<string | null>(null);
 
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -49,8 +58,19 @@ export function NewOrderForm({ initialCustomer = null, canAddCustomers, explain,
       return;
     }
     const inputs: LineInput[] = [];
+    // T3: per line index, the file to attach and the choices to price it with once its pages are counted.
+    const files = new Map<number, { file: File; pricing: LinePricingInput | null }>();
     const problems: string[] = [];
     lines.forEach((line, index) => {
+      if (line.file) {
+        const result = toFileLineInput(line, `Line ${index + 1}`, pricing?.services);
+        if (typeof result === "string") problems.push(result);
+        else {
+          inputs.push(result.line);
+          files.set(index, { file: line.file, pricing: result.pricing });
+        }
+        return;
+      }
       const result = toLineInput(line, `Line ${index + 1}`, pricing?.services);
       if (typeof result === "string") problems.push(result);
       else inputs.push(result);
@@ -71,10 +91,73 @@ export function NewOrderForm({ initialCustomer = null, canAddCustomers, explain,
         is_urgent: urgent,
         lines: inputs,
       });
-      onCreated(order, priceChanges(lines, order));
+      const fileNotes = files.size > 0 ? await attachFiles(order, files) : [];
+      const latest = files.size > 0 ? await getOrder(order.id) : order;
+      const notice = [priceChanges(lines, latest), ...fileNotes].filter(Boolean).join(" ");
+      onCreated(latest, notice || null);
     } catch (caught) {
       setError(explain(caught));
       setBusy(false);
+      setProgress(null);
+    }
+  }
+
+  /**
+   * T3: attach each file to its line, then price the line with the pages the
+   * backend counted. Office files are counted once converted: wait a while.
+   * Whatever could not be done is said, and can be finished on the order.
+   */
+  async function attachFiles(order: Order, files: Map<number, { file: File; pricing: LinePricingInput | null }>): Promise<string[]> {
+    const notes: string[] = [];
+    const attached: { index: number; documentId: string; pricing: LinePricingInput | null }[] = [];
+    let done = 0;
+    for (const [index, item] of files) {
+      done += 1;
+      setProgress(`Attaching file ${done} of ${files.size}…`);
+      const line = order.lines[index];
+      try {
+        const document = await uploadDocument(order.id, line.id, item.file);
+        attached.push({ index, documentId: document.id, pricing: item.pricing });
+      } catch (caught) {
+        notes.push(`Line ${index + 1}: the file was not attached (${explain(caught).message}) Attach it on the order.`);
+      }
+    }
+    let version = order.version;
+    for (const item of attached) {
+      if (!item.pricing) continue;
+      setProgress(`Counting the pages of line ${item.index + 1}…`);
+      const priced = await priceWhenCounted(order.id, order.lines[item.index].id, item.documentId, item.pricing, version);
+      if (typeof priced === "string") notes.push(`Line ${item.index + 1}: ${priced}`);
+      else version = priced.version;
+    }
+    return notes;
+  }
+
+  async function priceWhenCounted(
+    orderId: string,
+    lineId: string,
+    documentId: string,
+    choices: LinePricingInput,
+    version: number,
+  ): Promise<Order | string> {
+    const deadline = Date.now() + COUNT_WAIT_MS;
+    for (;;) {
+      try {
+        return await priceLineFromFiles(orderId, lineId, { version, pricing: choices });
+      } catch (caught) {
+        if (caught instanceof ApiError && caught.code === "order_changed") {
+          version = (await getOrder(orderId)).version;
+          continue;
+        }
+        if (!(caught instanceof ApiError && caught.code === "pages_not_counted")) {
+          return `not priced (${explain(caught).message}) Price it on the order.`;
+        }
+        const document = await getDocument(documentId);
+        if (document.status === "conversion_failed" || Date.now() > deadline) {
+          return "its pages are not counted yet (the file is still being converted). Price it on the order once it is ready.";
+        }
+        await new Promise((resolve) => window.setTimeout(resolve, COUNT_POLL_MS));
+      }
     }
   }
 
@@ -132,7 +215,7 @@ export function NewOrderForm({ initialCustomer = null, canAddCustomers, explain,
       </section>
 
       <form className="panel" onSubmit={submit} noValidate>
-        <OrderLinesEditor lines={lines} onChange={setLines} pricing={pricing} />
+        <OrderLinesEditor lines={lines} onChange={setLines} pricing={pricing} canAddFiles={canAttachFiles} />
 
         <div className="form-grid">
           <div className="field">
@@ -164,7 +247,7 @@ export function NewOrderForm({ initialCustomer = null, canAddCustomers, explain,
         <FormError error={error} />
         <div className="button-row">
           <button type="submit" className="button" disabled={busy}>
-            {busy ? "Saving…" : "Create order"}
+            {busy ? (progress ?? "Saving…") : "Create order"}
           </button>
           <button type="button" className="button button--secondary" onClick={onCancel} disabled={busy}>
             Cancel

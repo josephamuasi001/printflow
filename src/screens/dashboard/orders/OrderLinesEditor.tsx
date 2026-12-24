@@ -1,7 +1,8 @@
-import { Plus, Trash2 } from "lucide-react";
+import { FileText, Plus, Trash2, Upload } from "lucide-react";
 
-import { COLOUR_MODE_OPTIONS, LIMITS, type ColourMode, type LineInput } from "../../../api/orders";
-import type { ServiceRecord } from "../../../api/pricing";
+import { ACCEPTED_EXTENSIONS } from "../../../api/documents";
+import { COLOUR_MODE_OPTIONS, LIMITS, type ColourMode, type LineInput, type LinePricingInput } from "../../../api/orders";
+import { COLOUR, type ServiceRecord } from "../../../api/pricing";
 import type { ErrorView } from "../../../components/Form";
 import { emptyPricing, LinePricingFields, toPricingInput, type PricingDraft } from "./LinePricingFields";
 
@@ -16,12 +17,46 @@ export interface DraftLine {
   pricing: PricingDraft;
   /** The backend's latest estimate for this line, to notice a price change on save. */
   estimate: number | null;
+  /** T3: the customer's file (pen drive or this PC): attached when the order is saved, its pages counted by the backend. */
+  file?: File;
 }
 
 let nextKey = 1;
 
 export function emptyLine(): DraftLine {
   return { key: nextKey++, description: "", copies: "1", colour_mode: "black_white", notes: "", pricing: emptyPricing(), estimate: null };
+}
+
+/** T3: a line for one file; its name is the description (without the extension). */
+export function fileLine(file: File): DraftLine {
+  const dot = file.name.lastIndexOf(".");
+  const name = (dot > 0 ? file.name.slice(0, dot) : file.name).trim() || file.name;
+  return { ...emptyLine(), description: name.slice(0, LIMITS.descriptionMax), file };
+}
+
+/**
+ * T3: a file line is saved unpriced (with the colour chosen), its file is
+ * attached, then the backend prices it with the pages it counted. Returns
+ * the line, and the price choices to send once the file is attached (null:
+ * not priced here).
+ */
+export function toFileLineInput(
+  draft: DraftLine,
+  label: string,
+  services: ServiceRecord[] = [],
+): { line: LineInput; pricing: LinePricingInput | null } | string {
+  const copies = draft.copies.trim();
+  if (!/^\d+$/.test(copies) || Number(copies) < 1 || Number(copies) > LIMITS.maxCopies) {
+    return `${label}: copies must be a whole number from 1 to ${LIMITS.maxCopies.toLocaleString()}.`;
+  }
+  const base = { description: draft.description, copies: Number(copies), notes: draft.notes.trim() ? draft.notes : null };
+  if (!draft.pricing.serviceId) return { line: { ...base, colour_mode: draft.colour_mode }, pricing: null };
+  const service = services.find((candidate) => candidate.id === draft.pricing.serviceId);
+  if (!service) return `${label}: the chosen service is no longer available. Choose another one.`;
+  const pricing = toPricingInput(draft.pricing, service, label, true);
+  if (typeof pricing === "string") return pricing;
+  const colour: ColourMode = draft.pricing.selections[COLOUR] === "colour" || draft.pricing.colourPages !== null ? "colour" : "black_white";
+  return { line: { ...base, colour_mode: colour }, pricing };
 }
 
 /** The services a line may be priced with, and how to explain errors (absent: no prices shown). */
@@ -62,13 +97,23 @@ interface FieldsProps {
   originalVersionNo?: number | null;
   /** The backend's estimate arrived (applied as an update of the latest line, not this render's copy). */
   onEstimate?: (estimate: number | null) => void;
+  /** T3: price with the pages counted from the line's files (default: the line carries a file). */
+  pagesFromFile?: boolean;
 }
 
 /** Description, copies, notes, and either a service with its choices or (unpriced) the colour. */
-export function LineFields({ idPrefix, line, onChange, autoFocus, pricing, allowUnpriced = true, originalVersionNo, onEstimate }: FieldsProps) {
+export function LineFields({ idPrefix, line, onChange, autoFocus, pricing, allowUnpriced = true, originalVersionNo, onEstimate, pagesFromFile = line.file !== undefined }: FieldsProps) {
   const priced = pricing !== undefined && line.pricing.serviceId !== "";
   return (
     <>
+    {line.file && (
+      <p className="line-file">
+        <FileText aria-hidden="true" size={16} />
+        <span>
+          {line.file.name} <span className="muted">· attached when the order is saved; its pages are counted from the file</span>
+        </span>
+      </p>
+    )}
     <div className="line-fields">
       <div className="field line-fields__description">
         <label htmlFor={`${idPrefix}_description`}>Document or work</label>
@@ -134,6 +179,7 @@ export function LineFields({ idPrefix, line, onChange, autoFocus, pricing, allow
         originalVersionNo={originalVersionNo}
         explain={pricing.explain}
         onEstimate={onEstimate}
+        pagesFromFile={pagesFromFile}
       />
     )}
     </>
@@ -144,10 +190,20 @@ interface EditorProps {
   lines: DraftLine[];
   onChange: (update: (lines: DraftLine[]) => DraftLine[]) => void;
   pricing?: PricingContext;
+  /** T3: this employee may attach files (pen drive, this PC): one line per file. */
+  canAddFiles?: boolean;
 }
 
 /** The list of lines on a new order: at least one, at most 100. */
-export function OrderLinesEditor({ lines, onChange, pricing }: EditorProps) {
+export function OrderLinesEditor({ lines, onChange, pricing, canAddFiles = false }: EditorProps) {
+  function addFiles(files: FileList) {
+    const added = Array.from(files).map(fileLine);
+    // An untouched first line is replaced by the files.
+    onChange((current) => {
+      const blank = current.length === 1 && !current[0].file && current[0].description.trim() === "" && current[0].pricing.serviceId === "";
+      return [...(blank ? [] : current), ...added].slice(0, LIMITS.maxLines);
+    });
+  }
   // Functional updates: a late estimate must not overwrite what was typed meanwhile.
   function update(key: number, change: (line: DraftLine) => DraftLine) {
     onChange((current) => current.map((item) => (item.key === key ? change(item) : item)));
@@ -198,6 +254,30 @@ export function OrderLinesEditor({ lines, onChange, pricing }: EditorProps) {
         <Plus aria-hidden="true" size={16} />
         Add another line
       </button>
+      {canAddFiles && (
+        <>
+          <input
+            id="new_order_files"
+            className="visually-hidden"
+            type="file"
+            multiple
+            accept={ACCEPTED_EXTENSIONS}
+            disabled={lines.length >= LIMITS.maxLines}
+            onChange={(event) => {
+              if (event.target.files?.length) addFiles(event.target.files);
+              event.target.value = "";
+            }}
+          />
+          <label htmlFor="new_order_files" className="button button--secondary button--icon lines-editor__files">
+            <Upload aria-hidden="true" size={16} />
+            Files from this PC or pen drive
+          </label>
+          <p className="field__hint">
+            One line per file. The pages are counted from each file, so they are never typed. Word, Excel and PowerPoint
+            files are counted once they are converted.
+          </p>
+        </>
+      )}
     </fieldset>
   );
 }

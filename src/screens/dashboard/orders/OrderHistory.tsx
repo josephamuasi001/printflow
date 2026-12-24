@@ -124,6 +124,7 @@ export function describe(event: OrderEvent): string {
         changes.push(`orientation ${named(orientation.from)} → ${named(orientation.to)}`);
       }
       if (d.notes_changed === true) changes.push("notes");
+      if (d.pages_from_files === true) changes.push("priced with the pages counted from its files");
       return `Line ${String(d.line_no)} changed: ${changes.join(", ")}.`;
     }
     case "line_removed":
@@ -131,7 +132,9 @@ export function describe(event: OrderEvent): string {
     case "status_changed":
       return `Status: ${statusLabel(event.from_status)} → ${statusLabel(event.to_status)}.`;
     case "cancelled":
-      return `Order cancelled (was ${statusLabel(event.from_status)}).`;
+      return d.rejected === true
+        ? "Customer's order rejected before it was accepted."
+        : `Order cancelled (was ${statusLabel(event.from_status)}).`;
     case "accepted":
       return "Customer's order accepted: work can start.";
     default:

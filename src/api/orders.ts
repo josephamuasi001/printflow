@@ -208,6 +208,8 @@ export interface AllowedActions {
   delete?: boolean;
   /** T1: a file was printed, so this employee can't change or remove lines (only the Owner/Admin can, with a reason). */
   lines_locked?: boolean;
+  /** An untouched portal order (not accepted, no payment, nothing printed) this employee may reject. */
+  reject?: boolean;
 }
 
 /** C2: a deleted order (hidden from lists; nothing erased). */
@@ -474,6 +476,11 @@ export function updateOrderLine(id: string, lineId: string, body: Partial<LineIn
   return apiRequest(orderUrl(id, `/lines/${encodeURIComponent(lineId)}`), { method: "PATCH", body });
 }
 
+/** T3: price a line with the pages the backend counts from its files (never typed). */
+export function priceLineFromFiles(id: string, lineId: string, body: Versioned & { pricing: LinePricingInput }): Promise<Order> {
+  return apiRequest(orderUrl(id, `/lines/${encodeURIComponent(lineId)}/price-from-files`), { method: "POST", body });
+}
+
 export function removeOrderLine(id: string, lineId: string, body: Versioned): Promise<Order> {
   return apiRequest(orderUrl(id, `/lines/${encodeURIComponent(lineId)}/remove`), { method: "POST", body });
 }
@@ -499,6 +506,11 @@ export function deleteOrder(id: string, body: { version: number; reason: string 
 
 export function cancelOrder(id: string, body: { version: number; reason: string }): Promise<Order> {
   return apiRequest(orderUrl(id, "/cancel"), { method: "POST", body });
+}
+
+/** Reject a customer's portal order nobody accepted yet (cashiers too; no payment, nothing printed). */
+export function rejectPortalOrder(id: string, body: { version: number; reason: string }): Promise<Order> {
+  return apiRequest(orderUrl(id, "/reject"), { method: "POST", body });
 }
 
 /**

@@ -36,6 +36,8 @@ interface Props {
   orderIsOpen: boolean;
   /** documents.manage: upload, remove, retry preparation. */
   canManage: boolean;
+  /** T3: may add files to this order (documents.manage, or a cashier on their own desk order). */
+  canAttach?: boolean;
   canPrint: boolean;
   /** The order's lines: every new file is linked to the active line it is printed for. */
   lines: OrderLine[];
@@ -69,7 +71,7 @@ const STATUS_BADGES: Record<string, string> = {
  * PowerPoint (the original never changes); staff save it as PDF and attach
  * that PDF, which becomes its print file. Printing still happens here.
  */
-export function DocumentsPanel({ orderId, orderNumber, orderIsOpen, canManage, canPrint, lines, explain, onChanged, refreshKey = 0 }: Props) {
+export function DocumentsPanel({ orderId, orderNumber, orderIsOpen, canManage, canAttach = canManage, canPrint, lines, explain, onChanged, refreshKey = 0 }: Props) {
   const [documents, setDocuments] = useState<DocumentRecord[] | null>(null);
   const [showRemoved, setShowRemoved] = useState(false);
   const [error, setError] = useState<ErrorView | null>(null);
@@ -196,7 +198,7 @@ export function DocumentsPanel({ orderId, orderNumber, orderIsOpen, canManage, c
     <section className="panel">
       <div className="section-heading">
         <h2>Documents</h2>
-        {canManage && orderIsOpen && (
+        {canAttach && orderIsOpen && (
           <div className="document-upload">
             <div className="field">
               <label htmlFor={`upload-line-${orderId}`}>For line</label>
