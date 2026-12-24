@@ -60,3 +60,18 @@ def test_photos_print_and_preview_the_right_way_up(tmp_path: Path, orientation: 
             assert _colour(pix.pixel(pix.width // 2, int(pix.height * 0.3))) == top
         if left:
             assert _colour(pix.pixel(int(pix.width * 0.3), pix.height // 2)) == left
+
+
+# Employee pictures: the 256 x 256 square is cut from the upright photo.
+PICTURE_EXPECTED = {1: ("left", "red"), 3: ("left", "blue"), 6: ("top", "red"), 8: ("top", "blue")}
+
+
+@pytest.mark.parametrize("orientation", sorted(PICTURE_EXPECTED))
+def test_employee_pictures_are_the_right_way_up(tmp_path: Path, orientation: int) -> None:
+    from backend.app.services import employee_photos
+
+    side, colour = PICTURE_EXPECTED[orientation]
+    photo = employee_photos.make_photo(_photo(tmp_path, orientation).read_bytes())
+    pix = pymupdf.Pixmap(photo.png)
+    point = (pix.width // 2, 20) if side == "top" else (20, pix.height // 2)
+    assert _colour(pix.pixel(*point)) == colour
