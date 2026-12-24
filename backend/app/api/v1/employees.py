@@ -3,6 +3,12 @@
 Every route requires ``employees.manage``. The service layer checks the
 acting admin again inside each transaction (see services/employees.py).
 Responses never contain password hashes, tokens or recovery codes.
+
+I2 pictures: the Owner/Admin sets, shows and removes anyone's picture
+(PUT/GET/DELETE /employees/{id}/picture). The upload is the raw PNG or
+JPEG (Content-Length required, at most 5 MB); it is redrawn as a 256 x 256
+PNG and never stored as sent. Employees see their own picture through
+/auth/me/picture.
 """
 
 from __future__ import annotations
@@ -11,8 +17,10 @@ import uuid
 from datetime import datetime
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Request
+import anyio
+from fastapi import APIRouter, Request, Response
 from pydantic import BaseModel, Field, SecretStr
+from starlette.requests import ClientDisconnect
 
 from backend.app.api.v1.service_errors import translate_service_errors
 from backend.app.auth import policy
@@ -23,6 +31,7 @@ from backend.app.core.errors import ApiError
 from backend.app.db import clock
 from backend.app.db.session import Database
 from backend.app.models.employee import Employee
+from backend.app.services import employee_photos
 from backend.app.services import employees as employee_service
 
 router = APIRouter(prefix="/employees", tags=["employees"])
@@ -44,6 +53,8 @@ class EmployeeAdminOut(BaseModel):
     last_login_at: datetime | None
     created_at: datetime
     archived_at: datetime | None
+    # I2: a short fingerprint of the picture (null: no picture, initials shown).
+    photo_version: str | None = None
 
 
 class EmployeeListResponse(BaseModel):
@@ -66,7 +77,7 @@ class ResetPasswordRequest(BaseModel):
     temporary_password: Password
 
 
-def _out(employee: Employee) -> EmployeeAdminOut:
+def _out(employee: Employee, photo_version: str | None = None) -> EmployeeAdminOut:
     now = clock.utc_now()
     return EmployeeAdminOut(
         id=employee.id,
@@ -81,6 +92,7 @@ def _out(employee: Employee) -> EmployeeAdminOut:
         last_login_at=employee.last_login_at,
         created_at=employee.created_at,
         archived_at=employee.archived_at,
+        photo_version=photo_version,
     )
 
 
@@ -96,7 +108,9 @@ MANAGE = Permission.EMPLOYEES_MANAGE
 
 @router.get("", response_model=EmployeeListResponse)
 def list_employees(request: Request, auth: AuthContext = require(MANAGE)) -> EmployeeListResponse:
-    return EmployeeListResponse(employees=[_out(e) for e in employee_service.list_employees(_database(request))])
+    database = _database(request)
+    versions = employee_photos.photo_versions(database)
+    return EmployeeListResponse(employees=[_out(e, versions.get(e.id)) for e in employee_service.list_employees(database)])
 
 
 @router.post("", response_model=EmployeeAdminOut, status_code=201)
@@ -112,7 +126,7 @@ def create_employee(
             role=body.role,
             temporary_password=body.temporary_password.get_secret_value(),
         )
-    return _out(employee)
+    return _with_version(_database(request), employee)
 
 
 @router.patch("/{employee_id}", response_model=EmployeeAdminOut)
@@ -123,7 +137,7 @@ def update_employee(
         employee = employee_service.update_employee(
             _database(request), auth, employee_id, full_name=body.full_name, role=body.role
         )
-    return _out(employee)
+    return _with_version(_database(request), employee)
 
 
 @router.post("/{employee_id}/reset-password", response_model=EmployeeAdminOut)
@@ -134,22 +148,82 @@ def reset_password(
         employee = employee_service.reset_password(
             _database(request), auth, employee_id, temporary_password=body.temporary_password.get_secret_value()
         )
-    return _out(employee)
+    return _with_version(_database(request), employee)
 
 
 @router.post("/{employee_id}/deactivate", response_model=EmployeeAdminOut)
 def deactivate(employee_id: uuid.UUID, request: Request, auth: AuthContext = require(MANAGE)) -> EmployeeAdminOut:
     with translate_service_errors():
-        return _out(employee_service.deactivate(_database(request), auth, employee_id))
+        return _with_version(_database(request), employee_service.deactivate(_database(request), auth, employee_id))
 
 
 @router.post("/{employee_id}/reactivate", response_model=EmployeeAdminOut)
 def reactivate(employee_id: uuid.UUID, request: Request, auth: AuthContext = require(MANAGE)) -> EmployeeAdminOut:
     with translate_service_errors():
-        return _out(employee_service.reactivate(_database(request), auth, employee_id))
+        return _with_version(_database(request), employee_service.reactivate(_database(request), auth, employee_id))
 
 
 @router.post("/{employee_id}/unlock", response_model=EmployeeAdminOut)
 def unlock(employee_id: uuid.UUID, request: Request, auth: AuthContext = require(MANAGE)) -> EmployeeAdminOut:
     with translate_service_errors():
-        return _out(employee_service.unlock(_database(request), auth, employee_id))
+        return _with_version(_database(request), employee_service.unlock(_database(request), auth, employee_id))
+
+
+# --- I2: pictures ---------------------------------------------------------------------------------
+
+
+async def _picture_body(request: Request) -> bytes:
+    """The raw picture, at most 5 MB, with its exact size announced."""
+    raw = request.headers.get("content-length")
+    if "transfer-encoding" in request.headers or raw is None or not raw.isascii() or not raw.isdigit():
+        raise ApiError(411, "Send the picture with its exact size (Content-Length).", code="length_required")
+    size = int(raw)
+    if size == 0:
+        raise ApiError(422, "The picture is empty.", code="empty_file")
+    if size > employee_photos.UPLOAD_MAX_BYTES:
+        raise ApiError(413, "The picture is larger than 5 MB.", code="file_too_large")
+    body = bytearray()
+    try:
+        async for chunk in request.stream():
+            body.extend(chunk)
+            if len(body) > size:
+                raise ApiError(400, "The picture is larger than announced.", code="size_mismatch")
+    except ClientDisconnect:
+        raise ApiError(400, "The upload was interrupted.", code="upload_interrupted") from None
+    if len(body) != size:
+        raise ApiError(400, "The upload was incomplete.", code="upload_interrupted")
+    return bytes(body)
+
+
+def _picture_response(png: bytes | None) -> Response:
+    if png is None:
+        raise ApiError(404, "No picture.", code="not_found")
+    return Response(content=png, media_type="image/png", headers={"Cache-Control": "no-store"})
+
+
+def _with_version(database: Database, employee: Employee) -> EmployeeAdminOut:
+    with database.read() as session:
+        return _out(employee, employee_photos.photo_version(session, employee.id))
+
+
+@router.put("/{employee_id}/picture", response_model=EmployeeAdminOut)
+async def set_picture(employee_id: uuid.UUID, request: Request, auth: AuthContext = require(MANAGE)) -> EmployeeAdminOut:
+    data = await _picture_body(request)
+    database = _database(request)
+    with translate_service_errors():
+        # Redrawing the picture takes a moment: off the event loop.
+        employee = await anyio.to_thread.run_sync(employee_photos.set_photo, database, auth, employee_id, data)
+    return _with_version(database, employee)
+
+
+@router.get("/{employee_id}/picture")
+def get_picture(employee_id: uuid.UUID, request: Request, auth: AuthContext = require(MANAGE)) -> Response:
+    return _picture_response(employee_photos.read_photo(_database(request), employee_id))
+
+
+@router.delete("/{employee_id}/picture", response_model=EmployeeAdminOut)
+def remove_picture(employee_id: uuid.UUID, request: Request, auth: AuthContext = require(MANAGE)) -> EmployeeAdminOut:
+    database = _database(request)
+    with translate_service_errors():
+        employee = employee_photos.remove_photo(database, auth, employee_id)
+    return _with_version(database, employee)

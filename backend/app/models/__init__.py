@@ -11,6 +11,7 @@ from backend.app.models.customer import Customer
 from backend.app.models.cost_list import COST_LIST_TRIGGERS, CostListServiceTerms, CostListVersion, CostRate
 from backend.app.models.document import DOCUMENT_TRIGGERS, Document
 from backend.app.models.employee import Employee
+from backend.app.models.employee_photo import EmployeePhoto
 from backend.app.models.employee_session import EmployeeSession
 from backend.app.models.order import ORDER_TRIGGERS, Order
 from backend.app.models.order_adjustment import ORDER_ADJUSTMENT_TRIGGERS, OrderAdjustment
@@ -67,6 +68,7 @@ __all__ = [
     "CostRate",
     "Document",
     "Employee",
+    "EmployeePhoto",
     "EmployeeSession",
     "Order",
     "OrderAdjustment",

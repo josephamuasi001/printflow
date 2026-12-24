@@ -27,6 +27,7 @@ from backend.app.auth.sessions import AuthContext
 from backend.app.core.errors import ApiError
 from backend.app.db.session import Database
 from backend.app.services import auth as auth_service
+from backend.app.services import employee_photos
 from backend.app.services import order_numbers
 from backend.app.services import shop as shop_service
 
@@ -102,6 +103,8 @@ class EmployeeOut(BaseModel):
     role_label: str
     permissions: list[str]
     must_change_password: bool
+    # I2: a short fingerprint of the picture the Owner/Admin set (null: initials).
+    photo_version: str | None = None
 
 
 class SessionInfo(BaseModel):
@@ -123,7 +126,7 @@ class SetupResponse(SignInResponse):
     recovery_code: str
 
 
-def _employee_out(context: AuthContext) -> EmployeeOut:
+def _employee_out(context: AuthContext, database: Database | None = None) -> EmployeeOut:
     try:
         label = ROLE_LABELS[Role(context.role)]
     except ValueError:
@@ -136,7 +139,13 @@ def _employee_out(context: AuthContext) -> EmployeeOut:
         role_label=label,
         permissions=sorted(p.value for p in context.permissions),
         must_change_password=context.must_change_password,
+        photo_version=_photo_version(database, context) if database is not None else None,
     )
+
+
+def _photo_version(database: Database, context: AuthContext) -> str | None:
+    with database.read() as session:
+        return employee_photos.photo_version(session, context.employee_id)
 
 
 def _session_info(context: AuthContext) -> SessionInfo:
@@ -213,7 +222,7 @@ def login(body: LoginRequest, request: Request, response: Response) -> SignInRes
         )
     return SignInResponse(
         session_token=signed_in.token,
-        employee=_employee_out(signed_in.context),
+        employee=_employee_out(signed_in.context, _database(request)),
         session=_session_info(signed_in.context),
     )
 
@@ -225,9 +234,20 @@ def logout(request: Request, auth: AuthContext = authenticated(allow_password_ch
 
 
 @router.get("/me", response_model=MeResponse)
-def me(response: Response, auth: AuthContext = authenticated(allow_password_change_pending=True)) -> MeResponse:
+def me(
+    request: Request, response: Response, auth: AuthContext = authenticated(allow_password_change_pending=True)
+) -> MeResponse:
     _no_store(response)
-    return MeResponse(employee=_employee_out(auth), session=_session_info(auth))
+    return MeResponse(employee=_employee_out(auth, _database(request)), session=_session_info(auth))
+
+
+@router.get("/me/picture")
+def my_picture(request: Request, auth: AuthContext = authenticated(allow_password_change_pending=True)) -> Response:
+    """I2: your own picture (only the Owner/Admin can change it)."""
+    png = employee_photos.read_photo(_database(request), auth.employee_id)
+    if png is None:
+        raise ApiError(404, "No picture.", code="not_found")
+    return Response(content=png, media_type="image/png", headers={"Cache-Control": "no-store"})
 
 
 @router.post("/session/heartbeat", response_model=SessionInfo)

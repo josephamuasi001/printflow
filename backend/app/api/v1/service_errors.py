@@ -17,6 +17,7 @@ from backend.app.services import customers as customer_service
 from backend.app.services import employees as employee_service
 from backend.app.services import order_numbers
 from backend.app.services import page_sets
+from backend.app.services import employee_photos
 from backend.app.services import orders as order_service
 from backend.app.services.documents import detect as document_detect
 from backend.app.services.documents import records as document_records
@@ -94,6 +95,8 @@ def translate_service_errors() -> Iterator[None]:
         raise ApiError(422, str(error), code="invalid_role") from None
     except employee_service.NotPermittedError:
         raise ApiError(403, "You do not have permission to do this.", code="forbidden") from None
+    except employee_photos.PhotoError as error:
+        raise ApiError(error.status, error.message, code=error.code) from None
     # --- customers ---
     except customer_service.CustomerNotFoundError:
         raise ApiError(404, "Customer not found.", code="not_found") from None
