@@ -6,6 +6,15 @@ created only with a confirmation that matches the request, and saves the
 confirmed settings and the time in the same transaction; a trigger keeps
 them unchanged afterwards. Every reprint is a new attempt with a new
 confirmation. Nothing is ever printed automatically.
+
+T2 (owner's decision, anti-theft): every attempt records the order line,
+pages per copy and copies. When the same file (or the same part of a file
+with some pages in colour) was already sent to a printer, the new attempt is
+a REPRINT: free, and only with a reason. Staff never choose this: the
+service decides from the history, again when the attempt is reported sent
+(the kind is fixed then), so two attempts started at once still count once.
+The first sending records the line's price at that moment, for the owner's
+reports; nothing here returns prices.
 """
 
 from __future__ import annotations
@@ -26,13 +35,17 @@ from backend.app.models import document as doc
 from backend.app.models.document import Document
 from backend.app.models.employee import Employee
 from backend.app.models.order import OPEN_STATUSES, Order
-from backend.app.models.print_attempt import PRINT_OUTCOMES, PrintAttempt
+from backend.app.models.order_line import OrderLine
+from backend.app.models.print_attempt import ORDER_PRINT, PRINT_OUTCOMES, REPRINT, PrintAttempt
 from backend.app.services import audit
 from backend.app.services import orders as order_service
 from backend.app.services import print_settings
 from backend.app.services.documents import records, storage
 
 FINAL_OUTCOMES = set(PRINT_OUTCOMES) - {"pending", "submitted"}
+WHOLE_FILE = "file"  # the job key of an ordinary file (K4 parts use their part key)
+REPRINT_REASON_MIN = 3
+REPRINT_REASON_MAX = 500
 
 
 class PrintJobError(Exception):
@@ -120,8 +133,49 @@ def list_queue(database: Database, actor: AuthContext) -> list[QueueItem]:
         ]
 
 
-def requested_settings(database: Database, actor: AuthContext, document_id: uuid.UUID) -> print_settings.Requested:
-    """What the file should be printed with, for the confirmation checklist."""
+@dataclass(frozen=True)
+class PrintRequest:
+    requested: print_settings.Requested
+    # T2: jobs of this file already sent to a printer ("file", or K4 part
+    # keys). Printing one of them again is a reprint and needs a reason.
+    already_sent: frozenset[str]
+
+
+def _job_key(saved: dict[str, object] | None) -> str:
+    part = (saved or {}).get("part")
+    return str(part) if part else WHOLE_FILE
+
+
+def sent_jobs(session: Session, document_id: uuid.UUID, *, excluding: uuid.UUID | None = None) -> frozenset[str]:
+    """T2: the jobs of a file that were sent to a printer (whatever happened next)."""
+    query = select(PrintAttempt.requested_settings).where(
+        PrintAttempt.document_id == document_id, PrintAttempt.submitted_at.is_not(None)
+    )
+    if excluding is not None:
+        query = query.where(PrintAttempt.id != excluding)
+    return frozenset(_job_key(print_settings.from_json(text)) for text in session.scalars(query))
+
+
+def _clean_reprint_reason(raw: str | None) -> str:
+    text = " ".join((raw or "").split())
+    if not text:
+        raise PrintJobError(
+            "reprint_reason_required",
+            "This file was already printed. Give a reason for printing it again (it is recorded as a free reprint).",
+            422,
+        )
+    if not REPRINT_REASON_MIN <= len(text) <= REPRINT_REASON_MAX:
+        raise PrintJobError(
+            "invalid_reprint_reason",
+            f"The reprint reason must be {REPRINT_REASON_MIN}-{REPRINT_REASON_MAX} characters.",
+            422,
+        )
+    return text
+
+
+def requested_settings(database: Database, actor: AuthContext, document_id: uuid.UUID) -> PrintRequest:
+    """What the file should be printed with, for the confirmation checklist,
+    and which of its jobs were already printed (T2)."""
     with database.read() as session:
         _acting, permissions = order_service._fresh_actor(session, actor, Permission.PRINTING_RUN)
         document = records._visible_document(session, document_id, permissions)
@@ -129,7 +183,7 @@ def requested_settings(database: Database, actor: AuthContext, document_id: uuid
             raise records.DocumentRemovedError()
         if document.order_id is None:
             raise records.DocumentNotFoundError()
-        return print_settings.requested_for(session, document)
+        return PrintRequest(print_settings.requested_for(session, document), sent_jobs(session, document.id))
 
 
 def create_attempt(
@@ -138,6 +192,8 @@ def create_attempt(
     documents_dir: Path,
     document_id: uuid.UUID,
     confirmed: print_settings.Confirmed,
+    *,
+    reprint_reason: str | None = None,
 ) -> PrintAttempt:
     with database.read() as session:
         _acting, document = _get_actor_and_document(session, actor, document_id)
@@ -150,7 +206,11 @@ def create_attempt(
     with database.transaction() as session:
         acting, document = _get_actor_and_document(session, actor, document_id)
         # Checked again here: the order may have changed meanwhile.
-        settings = print_settings.check_confirmation(print_settings.requested_for(session, document), confirmed)
+        requested = print_settings.requested_for(session, document)
+        settings = print_settings.check_confirmation(requested, confirmed)
+        key = _job_key(settings)
+        reason = _clean_reprint_reason(reprint_reason) if key in sent_jobs(session, document.id) else None
+        part_pages = [len(part.pages) for part in requested.parts if part.key == settings.get("part")]
         attempt = PrintAttempt(
             document_id=document.id,
             order_id=document.order_id,
@@ -158,6 +218,10 @@ def create_attempt(
             outcome="pending",
             requested_settings=print_settings.to_json(settings),
             settings_confirmed_at=clock.utc_now(),
+            order_line_id=requested.line.id if requested.line else None,
+            pages=part_pages[0] if part_pages else document.page_count,
+            copies=settings["copies"],
+            reprint_reason=reason,
         )
         session.add(attempt)
         session.flush()
@@ -187,6 +251,9 @@ def create_attempt(
                     else {}
                 ),
                 **({"orientation": settings["orientation"]} if settings.get("orientation") else {}),
+                "pages_per_copy": attempt.pages,
+                # T2: a reprint and why (shortened: audit values are at most 200 characters).
+                **({"reprint": True, "reprint_reason": _short(reason)} if reason else {}),
             },
         )
         return attempt
@@ -255,9 +322,15 @@ def report_submission(
         acting, attempt = _visible_attempt(session, actor, attempt_id)
         if attempt.outcome != "pending":
             raise PrintJobError("print_attempt_closed", "This print attempt is no longer waiting for printing.")
+        # T2: decided now, from what was already sent, and fixed from then on.
+        sent_before = sent_jobs(session, attempt.document_id, excluding=attempt.id)
+        kind = REPRINT if _job_key(print_settings.from_json(attempt.requested_settings)) in sent_before else ORDER_PRINT
+        line = session.get(OrderLine, attempt.order_line_id) if attempt.order_line_id else None
         attempt.outcome = "submitted"
         attempt.printer_name = printer
         attempt.submitted_at = clock.utc_now()
+        attempt.print_kind = kind
+        attempt.line_value_pesewas = line.subtotal_pesewas if kind == ORDER_PRINT and line is not None else None
         audit.record(
             session,
             action="print_job.submitted",
@@ -270,6 +343,7 @@ def report_submission(
                 "order_id": str(attempt.order_id),
                 "printer": printer,
                 "manually_confirmed": manually_confirmed,
+                "print_kind": kind,
             },
         )
         session.flush()

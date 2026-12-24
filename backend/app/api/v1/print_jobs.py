@@ -3,6 +3,10 @@
 Phase 12 M5: ``GET /print-jobs/settings/{document_id}`` gives the settings the
 file's order line asks for; ``POST /print-jobs`` needs staff's confirmation
 of them and saves it on the attempt. No prices are ever returned here.
+
+T2: the settings say which jobs of the file were already sent to a printer;
+printing one again is a reprint and needs ``reprint_reason``. Each attempt
+shows whether it was the order's print or a (free) reprint.
 """
 
 from __future__ import annotations
@@ -67,6 +71,18 @@ class PrintAttemptOut(BaseModel):
     # What staff confirmed before printing (Phase 12 M5); empty for older attempts.
     settings: ConfirmedSettingsOut | None
     settings_confirmed_at: datetime | None
+    # T2 (null on attempts made before 0.7.0): "order" or "reprint" once sent
+    # to the printer, why it was printed again, pages per copy and copies.
+    print_kind: Literal["order", "reprint"] | None = None
+    reprint_reason: str | None = None
+    pages: int | None = None
+    copies: int | None = None
+
+
+class PrintRequestOut(RequestedSettingsOut):
+    # T2: jobs already sent to a printer: "file", or "colour" / "black_white"
+    # for a file with some pages in colour. Printing one again is a reprint.
+    already_sent: list[str] = []
 
 
 class QueueItemOut(BaseModel):
@@ -100,6 +116,8 @@ class CreateAttemptBody(BaseModel):
 
     document_id: uuid.UUID
     confirmed: ConfirmedSettingsBody
+    # T2: required when this file (or this part of it) was already printed.
+    reprint_reason: Annotated[str | None, Field(max_length=printing.REPRINT_REASON_MAX)] = None
 
 
 class SubmissionBody(BaseModel):
@@ -130,6 +148,10 @@ def _attempt_out(attempt: PrintAttempt, full_name: str | None = None) -> PrintAt
         created_at=attempt.created_at,
         settings=_settings_out(attempt),
         settings_confirmed_at=attempt.settings_confirmed_at,
+        print_kind=attempt.print_kind,  # type: ignore[arg-type]
+        reprint_reason=attempt.reprint_reason,
+        pages=attempt.pages,
+        copies=attempt.copies,
     )
 
 
@@ -198,23 +220,24 @@ def create_print_attempt(
                 chosen_by_staff=list(body.confirmed.chosen_by_staff),
                 part=body.confirmed.part,
             ),
+            reprint_reason=body.reprint_reason,
         )
     return _attempt_out(attempt)
 
 
-@router.get("/settings/{document_id}", response_model=RequestedSettingsOut)
+@router.get("/settings/{document_id}", response_model=PrintRequestOut)
 def get_print_settings(
     document_id: Annotated[uuid.UUID, Path_()],
     request: Request,
     response: Response,
     auth: AuthContext = require(Permission.PRINTING_RUN),
-) -> RequestedSettingsOut:
+) -> PrintRequestOut:
     _no_store(response)
     with translate_service_errors():
-        requested = printing.requested_settings(_database(request), auth, document_id)
-    out = requested_out(requested)
+        found = printing.requested_settings(_database(request), auth, document_id)
+    out = requested_out(found.requested)
     assert out is not None
-    return out
+    return PrintRequestOut(**out.model_dump(), already_sent=sorted(found.already_sent))
 
 
 @router.get("/{attempt_id}/file")
