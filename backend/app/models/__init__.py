@@ -7,6 +7,7 @@ Base.metadata. Alembic compares that metadata with the migrations
 
 from backend.app.models.app_metadata import PROTECTION_TRIGGERS, AppMetadata
 from backend.app.models.audit_log import AUDIT_LOG_TRIGGERS, AuditLog
+from backend.app.models.cash_shift import CASH_SHIFT_TRIGGERS, CashShift
 from backend.app.models.customer import Customer
 from backend.app.models.cost_list import COST_LIST_TRIGGERS, CostListServiceTerms, CostListVersion, CostRate
 from backend.app.models.document import DOCUMENT_TRIGGERS, Document
@@ -21,6 +22,7 @@ from backend.app.models.order_number_sequence import OrderNumberSequence
 from backend.app.models.payment import PAYMENT_TRIGGERS, Payment
 from backend.app.models.portal import PORTAL_TRIGGERS, PortalSubmission, PortalSubmissionItem
 from backend.app.models.print_attempt import PRINT_ATTEMPT_TRIGGERS, PrintAttempt
+from backend.app.models.printer_counter import PRINTER_COUNTER_TRIGGERS, PrinterCounterReading
 from backend.app.models.price_list import (
     PRICE_LIST_TRIGGERS,
     PriceListServiceTerms,
@@ -54,6 +56,8 @@ PROTECTED_TABLE_TRIGGERS: dict[str, frozenset[str]] = {
     "print_attempts": PRINT_ATTEMPT_TRIGGERS,
     # Phase 9: payments are append-only; corrections happen outside the ledger.
     "payments": PAYMENT_TRIGGERS,
+    "cash_shifts": CASH_SHIFT_TRIGGERS,
+    "printer_counter_readings": PRINTER_COUNTER_TRIGGERS,
     # Phase 10: published internal cost lists are immutable.
     **COST_LIST_TRIGGERS,
 }
@@ -62,6 +66,7 @@ __all__ = [
     "PROTECTED_TABLE_TRIGGERS",
     "AppMetadata",
     "AuditLog",
+    "CashShift",
     "Customer",
     "CostListServiceTerms",
     "CostListVersion",
@@ -79,6 +84,7 @@ __all__ = [
     "PortalSubmission",
     "PortalSubmissionItem",
     "PrintAttempt",
+    "PrinterCounterReading",
     "PriceListServiceTerms",
     "PriceListTax",
     "PriceListVersion",
