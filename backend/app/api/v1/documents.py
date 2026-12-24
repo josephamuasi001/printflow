@@ -3,7 +3,7 @@
 | Route                                  | Permission        |
 |----------------------------------------|-------------------|
 | GET    /documents?order_id=...         | documents.view    |
-| POST   /documents?order_id=...&order_line_id=... | documents.manage |
+| POST   /documents?order_id=...&order_line_id=... | documents.attach |
 | GET    /documents/{id}                 | documents.view    |
 | GET    /documents/{id}/file            | documents.view    |
 | POST   /documents/{id}/verify          | documents.view    |
@@ -407,7 +407,7 @@ async def upload_document(
     response: Response,
     order_id: Annotated[uuid.UUID, Query()],
     order_line_id: Annotated[uuid.UUID, Query()],
-    auth: AuthContext = require(Permission.DOCUMENTS_MANAGE),
+    auth: AuthContext = require(Permission.DOCUMENTS_ATTACH),
 ) -> DocumentOut:
     _no_store(response)
     database = _database(request)

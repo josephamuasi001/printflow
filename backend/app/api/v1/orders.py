@@ -9,10 +9,12 @@
 | POST   /orders/{id}/lines                     | orders.manage         |
 | PATCH  /orders/{id}/lines/{line_id}           | orders.manage         |
 | POST   /orders/{id}/lines/{line_id}/remove    | orders.manage         |
+| POST   /orders/{id}/lines/{line_id}/price-from-files | orders.manage    |
 | POST   /orders/{id}/status                    | orders.update_status  |
 | POST   /orders/{id}/accept                    | orders.update_status  |
 | POST   /orders/{id}/customer-notified         | orders.update_status  |
 | POST   /orders/{id}/cancel                    | orders.cancel         |
+| POST   /orders/{id}/reject                    | portal.review         |
 | GET    /orders/{id}/history                   | orders.view           |
 | POST   /orders/{id}/adjustments               | orders.adjust         |
 | POST   /orders/{id}/adjustments/{adj}/void    | orders.adjust         |
@@ -178,6 +180,15 @@ class UpdateLineRequest(_Request):
     pricing: LinePricingIn | None = None
 
 
+class PriceFromFilesRequest(_Request):
+    """T3: the service and its choices; the pages are counted from the files
+    (any ``pages`` sent is ignored)."""
+
+    version: Version
+    reason: ShortText | None = None
+    pricing: LinePricingIn
+
+
 class VersionedRequest(_Request):
     version: Version
     reason: ShortText | None = None
@@ -295,6 +306,7 @@ class AllowedOut(BaseModel):
     accept: bool  # a customer portal order this viewer may accept now
     delete: bool = False  # C2: never paid, and this viewer may delete it
     lines_locked: bool = False  # T1: printed; this viewer can't change prices, copies or lines
+    reject: bool = False  # an untouched portal order this viewer may reject
 
 
 class NextFileOut(BaseModel):
@@ -734,7 +746,9 @@ def _progress_out(detail: order_service.OrderDetail, permissions: Collection[Per
 
 def _order_out(detail: order_service.OrderDetail, permissions: Collection[Permission]) -> OrderOut:
     order = detail.order
-    allowed = order_service.allowed_actions(order, permissions, was_printed=detail.was_printed)
+    allowed = order_service.allowed_actions(
+        order, permissions, was_printed=detail.was_printed, has_payments=detail.has_payments
+    )
     lines = sorted(detail.lines, key=lambda line: (line.is_removed, line.line_no))
     out = OrderOut(
         id=order.id,
@@ -771,6 +785,7 @@ def _order_out(detail: order_service.OrderDetail, permissions: Collection[Permis
             accept=allowed.accept,
             delete=order_service.may_delete(detail, permissions),
             lines_locked=allowed.lines_locked,
+            reject=allowed.reject,
         ),
         progress=_progress_out(detail, permissions),
         notification=(
@@ -1002,6 +1017,28 @@ def update_line(
     return _order_out(detail, auth.permissions)
 
 
+@router.post(
+    "/{order_id}/lines/{line_id}/price-from-files", response_model=OrderOut, response_model_exclude_unset=True
+)
+def price_line_from_files(
+    order_id: uuid.UUID,
+    line_id: uuid.UUID,
+    body: PriceFromFilesRequest,
+    request: Request,
+    response: Response,
+    auth: AuthContext = require(Permission.ORDERS_MANAGE),
+) -> OrderOut:
+    """T3: price a line with the pages counted from its files (pen drive or this PC), never typed."""
+    _no_store(response)
+    pricing = _line_pricing(body.pricing)
+    assert pricing is not None
+    with translate_service_errors():
+        detail = order_service.price_line_from_files(
+            _database(request), auth, order_id, line_id, version=body.version, reason=body.reason, pricing=pricing
+        )
+    return _order_out(detail, auth.permissions)
+
+
 @router.post("/{order_id}/lines/{line_id}/remove", response_model=OrderOut, response_model_exclude_unset=True)
 def remove_line(
     order_id: uuid.UUID,
@@ -1077,6 +1114,23 @@ def cancel_order(
     _no_store(response)
     with translate_service_errors():
         detail = order_service.cancel_order(
+            _database(request), auth, order_id, version=body.version, reason=body.reason
+        )
+    return _order_out(detail, auth.permissions)
+
+
+@router.post("/{order_id}/reject", response_model=OrderOut, response_model_exclude_unset=True)
+def reject_portal_order(
+    order_id: uuid.UUID,
+    body: CancelRequest,
+    request: Request,
+    response: Response,
+    auth: AuthContext = require(Permission.PORTAL_REVIEW),
+) -> OrderOut:
+    """Reject a customer's portal order nobody accepted yet (no payment, nothing printed)."""
+    _no_store(response)
+    with translate_service_errors():
+        detail = order_service.reject_portal_order(
             _database(request), auth, order_id, version=body.version, reason=body.reason
         )
     return _order_out(detail, auth.permissions)

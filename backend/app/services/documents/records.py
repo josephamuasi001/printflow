@@ -48,7 +48,7 @@ from backend.app.db.types import new_id
 from backend.app.models import document as doc
 from backend.app.models.document import Document
 from backend.app.models.employee import Employee
-from backend.app.models.order import Order
+from backend.app.models.order import DESK, Order
 from backend.app.models.order_line import OrderLine
 from backend.app.models.portal import PortalSubmissionItem
 from backend.app.services import audit, order_pricing
@@ -219,14 +219,25 @@ def fingerprint(path: Path) -> tuple[int, str]:
 # --- upload ------------------------------------------------------------------------------------
 
 
+def _uploader_order(session: Session, actor: AuthContext, order_id: uuid.UUID) -> tuple[Employee, frozenset[Permission], Order]:
+    """T3: documents.attach uploads; without documents.manage (cashiers) only
+    to a desk order the employee made themselves."""
+    acting, permissions = order_service._fresh_actor(session, actor, Permission.DOCUMENTS_ATTACH)
+    order = _open_order(session, order_id, permissions)
+    if Permission.DOCUMENTS_MANAGE not in permissions and (
+        order.source != DESK or order.created_by_employee_id != acting.id
+    ):
+        raise order_service.NotPermittedError()
+    return acting, permissions, order
+
+
 def check_upload_allowed(
     database: Database, actor: AuthContext, order_id: uuid.UUID, order_line_id: uuid.UUID
 ) -> None:
     """Before receiving any bytes: may this employee upload to this order and
     line now? Checked again in the transaction that records the document."""
     with database.read() as session:
-        _acting, permissions = order_service._fresh_actor(session, actor, Permission.DOCUMENTS_MANAGE)
-        order = _open_order(session, order_id, permissions)
+        _acting, _permissions, order = _uploader_order(session, actor, order_id)
         _active_line(session, order, order_line_id)
 
 
@@ -289,8 +300,7 @@ def record_upload(
     stored = storage.path_of(documents_dir, key)
     try:
         with database.transaction() as session:
-            acting, permissions = order_service._fresh_actor(session, actor, Permission.DOCUMENTS_MANAGE)
-            order = _open_order(session, order_id, permissions)
+            acting, _permissions, order = _uploader_order(session, actor, order_id)
             line = _active_line(session, order, order_line_id)
             row = Document(
                 id=document_id,

@@ -89,6 +89,11 @@ class Permission(StrEnum):
     # operators too, so any staff member can show it to a customer). It does
     # not show customers' requests.
     PORTAL_QR = "portal.qr"
+    # T3 (owner's decision): attach a file to an order line, e.g. from a
+    # customer's pen drive. Without documents.manage (cashiers): only to desk
+    # orders the employee made themselves. Removing files stays
+    # documents.manage.
+    DOCUMENTS_ATTACH = "documents.attach"
     # Production
     DOCUMENTS_MANAGE = "documents.manage"
     PRINT_QUEUE_MANAGE = "print_queue.manage"
@@ -113,6 +118,8 @@ ROLE_PERMISSIONS: dict[Role, frozenset[Permission]] = {
             # Phase 7: see documents. Uploading (documents.manage) stays
             # separate from Phase 8 printing and is not granted.
             Permission.DOCUMENTS_VIEW,
+            # T3: attach files (pen drive) to desk orders they made; no removing.
+            Permission.DOCUMENTS_ATTACH,
             # Phase 7 M3 (owner's decision): cashiers review portal requests.
             Permission.PORTAL_REVIEW,
             Permission.PORTAL_QR,
@@ -124,6 +131,7 @@ ROLE_PERMISSIONS: dict[Role, frozenset[Permission]] = {
             Permission.ORDERS_VIEW,
             Permission.ORDERS_UPDATE_STATUS,
             Permission.DOCUMENTS_VIEW,
+            Permission.DOCUMENTS_ATTACH,
             Permission.DOCUMENTS_MANAGE,
             Permission.PRINT_QUEUE_MANAGE,
             Permission.PRINTING_RUN,

@@ -43,6 +43,7 @@ BEGIN IMMEDIATE transaction.
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import re
 import uuid
@@ -60,6 +61,8 @@ from backend.app.db import clock
 from backend.app.db.session import Database
 from backend.app.models.customer import Customer
 from backend.app.models.cost_list import CostListVersion
+from backend.app.models import document as document_model
+from backend.app.models.document import Document
 from backend.app.models.employee import Employee
 from backend.app.models.print_attempt import PrintAttempt
 from backend.app.models.order import (
@@ -189,6 +192,10 @@ class AllowedActions:
     # copies, services) are locked for this viewer. Owner/Admin: False, but
     # every line correction then needs a reason (edit_requires_reason).
     lines_locked: bool = False
+    # Owner's decision (after T1): cashiers may still REJECT a customer's
+    # portal order nobody accepted yet (portal.review), if it took no payment
+    # and nothing of it was printed. Cancelling stays Owner/Admin only.
+    reject: bool = False
 
 
 def _blocked_until_accepted(order: Order, to_status: str) -> bool:
@@ -214,7 +221,7 @@ def _check_complete(session: Session, order: Order) -> None:
 
 
 def allowed_actions(
-    order: Order, permissions: Collection[Permission], *, was_printed: bool = False
+    order: Order, permissions: Collection[Permission], *, was_printed: bool = False, has_payments: bool = False
 ) -> AllowedActions:
     statuses = [
         StatusOption(to, rule.reason_required)
@@ -228,6 +235,10 @@ def allowed_actions(
         statuses=statuses,
         accept=order.awaiting_acceptance and Permission.ORDERS_UPDATE_STATUS in permissions,
         lines_locked=was_printed and Permission.ORDERS_CORRECT_PRINTED not in permissions,
+        reject=order.awaiting_acceptance
+        and not was_printed
+        and not has_payments
+        and Permission.PORTAL_REVIEW in permissions,
     )
 
 
@@ -1131,6 +1142,7 @@ def update_line(
     colour_mode: str | None = None,
     notes: str | None = _UNSET,
     pricing: LinePricingInput | None = None,
+    pages_from_files: bool = False,
 ) -> OrderDetail:
     """Correct a line. Prices (owner's decision): a correction on the SAME
     service keeps the line's original price list; choosing another service
@@ -1154,8 +1166,13 @@ def update_line(
         clean_reason = _correction_reason(order, reason)
         _check_version(order, version)
         line = _line_of(session, order, line_id)
+        if pages_from_files:
+            # T3: the pages are counted from the line's files, never typed.
+            if pricing is None:
+                raise OrderInputError("pricing_required", "Choose the service to price this line with.")
+            pricing = dataclasses.replace(pricing, pages=_pages_of_files(session, line))
 
-        details: dict[str, Any] = {}
+        details: dict[str, Any] = {"pages_from_files": True} if pages_from_files else {}
         target_copies = new_copies if new_copies is not None else line.copies
 
         priced: PricedLine | None = None
@@ -1229,6 +1246,8 @@ def update_line(
                         )
         if not details.get("service_changed"):
             details.pop("service_changed", None)
+        if set(details) == {"pages_from_files"}:
+            details = {}  # nothing changed
 
         if details:
             if {"copies", "colour_mode", "priced", "price_changed", "service_changed"} & details.keys():
@@ -1240,6 +1259,49 @@ def update_line(
             _event(session, order, acting, "line_changed", now, reason=clean_reason, details=details)
             session.flush()
         return _detail(session, order)
+
+
+def _pages_of_files(session: Session, line: OrderLine) -> int:
+    """T3: the pages per copy of a line = the counted pages of its files (a
+    picture prints on one page). Refused while a file is still being
+    counted (Office files are counted when they are prepared)."""
+    files = list(
+        session.scalars(select(Document).where(Document.order_line_id == line.id, Document.removed_at.is_(None)))
+    )
+    if not files:
+        raise OrderInputError("no_files", "This line has no file to count its pages from. Attach the file first.", 409)
+    total = 0
+    for file in files:
+        if file.page_count is not None:
+            total += file.page_count
+        elif file.detected_type in (document_model.JPEG, document_model.PNG):
+            total += 1
+        else:
+            raise OrderInputError(
+                "pages_not_counted",
+                "The pages of a file on this line are still being counted. Try again in a moment.",
+                409,
+            )
+    return total
+
+
+def price_line_from_files(
+    database: Database,
+    actor: AuthContext,
+    order_id: uuid.UUID,
+    line_id: uuid.UUID,
+    *,
+    version: int,
+    pricing: LinePricingInput,
+    reason: str | None = None,
+) -> OrderDetail:
+    """T3 (owner's decision, anti-theft): price a line with the pages counted
+    from its files (a customer's pen drive, a file from this PC). Every rule
+    of a line correction applies (T1 lock, payment lock, reason after work
+    started); the order history says the pages came from the files."""
+    return update_line(
+        database, actor, order_id, line_id, version=version, reason=reason, pricing=pricing, pages_from_files=True
+    )
 
 
 def remove_line(
@@ -1386,6 +1448,50 @@ def cancel_order(
         order.cancel_reason = clean_reason
         _bump(order)
         _event(session, order, acting, "cancelled", now, from_status=from_status, to_status=CANCELLED, reason=clean_reason)
+        session.flush()
+        return _detail(session, order)
+
+
+def reject_portal_order(
+    database: Database, actor: AuthContext, order_id: uuid.UUID, *, version: int, reason: str | None
+) -> OrderDetail:
+    """Reject a customer's portal order nobody accepted yet (owner's
+    decision: cashiers may, with portal.review). Only while untouched: no
+    payment and nothing printed. It is cancelled with the reason, and the
+    history marks it a rejection."""
+    clean_reason = _clean_reason(reason, required=True)
+    now = clock.utc_now()
+    with database.transaction() as session:
+        acting, permissions = _fresh_actor(session, actor, Permission.PORTAL_REVIEW)
+        order = _visible_order(session, order_id, permissions)
+        _check_version(order, version)
+        if not order.awaiting_acceptance:
+            raise OrderInputError(
+                "not_rejectable", "Only a customer's portal order that nobody accepted yet can be rejected.", status=409
+            )
+        if _has_payments(session, order.id) or was_printed(session, order.id):
+            raise OrderInputError(
+                "not_rejectable",
+                "This order took a payment or was printed, so it can't be rejected. Ask the Owner/Admin to cancel it.",
+                status=409,
+            )
+        from_status = order.status
+        order.status = CANCELLED
+        order.status_changed_at = now
+        order.cancelled_at = now
+        order.cancel_reason = clean_reason
+        _bump(order)
+        _event(
+            session,
+            order,
+            acting,
+            "cancelled",
+            now,
+            from_status=from_status,
+            to_status=CANCELLED,
+            reason=clean_reason,
+            details={"rejected": True},
+        )
         session.flush()
         return _detail(session, order)
 
