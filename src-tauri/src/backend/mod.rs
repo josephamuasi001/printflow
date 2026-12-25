@@ -209,6 +209,15 @@ impl BackendManager {
         lock(&self.inner).shop_id.clone()
     }
 
+    /// V3: the backend as the one-time print watch setup helper, and the file
+    /// it writes its result to (in the open shop's data folder, where the
+    /// running backend picks it up). The caller starts it as administrator.
+    pub fn print_watch_setup_command(&self) -> Result<(Command, PathBuf), String> {
+        let result = self.data_dir().join("data").join("print-watch-setup.json");
+        let command = helper_command(&self.resource_dir, &[std::ffi::OsStr::new("--print-watch-setup"), result.as_os_str()])?;
+        Ok((command, result))
+    }
+
     pub fn info(&self) -> BackendInfo {
         let inner = lock(&self.inner);
         let token = match inner.status {

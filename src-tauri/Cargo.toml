@@ -18,7 +18,10 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-tauri = { version = "2", features = [] }
+# tray-icon (V3): PrintFlow keeps running beside the clock when its window is
+# closed, so the print watch never stops. tray-icon and muda are Tauri's own
+# crates, already in Cargo.lock: no new third-party code.
+tauri = { version = "2", features = ["tray-icon"] }
 tauri-plugin-opener = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -28,6 +31,9 @@ tauri-plugin-updater = "2"
 # Job Objects (kill the whole backend process tree with PrintFlow), ToolHelp +
 # Threading (resume the backend after placing it in the job), Cryptography
 # (secure random API token) and SystemInformation (log timestamps).
+# V3 (print watch): Registry (start with Windows), Shell (the one-time setup
+# with Windows' "run as administrator" prompt), WindowsAndMessaging (only one
+# PrintFlow: a second start hands the foreground to the first).
 # This exact version is already in Cargo.lock through Tauri, so no new
 # third-party code is introduced.
 [target.'cfg(windows)'.dependencies]
@@ -37,9 +43,12 @@ windows-sys = { version = "0.61", features = [
     "Win32_Security_Cryptography",
     "Win32_System_Diagnostics_ToolHelp",
     "Win32_System_JobObjects",
+    "Win32_System_Registry",
     "Win32_System_SystemInformation",
     "Win32_System_Threading",
     "Win32_Graphics_Printing",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
 ] }
 
 # Native printing (Guided workflow G1 spike, see src/native_print): the system
