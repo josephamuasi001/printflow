@@ -23,6 +23,7 @@ from backend.app.models.payment import PAYMENT_TRIGGERS, Payment
 from backend.app.models.portal import PORTAL_TRIGGERS, PortalSubmission, PortalSubmissionItem
 from backend.app.models.print_attempt import PRINT_ATTEMPT_TRIGGERS, PrintAttempt
 from backend.app.models.printer_counter import PRINTER_COUNTER_TRIGGERS, PrinterCounterReading
+from backend.app.models.print_watch import PRINT_WATCH_TRIGGERS, OutsidePrintExplanation, PrintWatchEvent, WatchedPrint
 from backend.app.models.price_list import (
     PRICE_LIST_TRIGGERS,
     PriceListServiceTerms,
@@ -58,6 +59,9 @@ PROTECTED_TABLE_TRIGGERS: dict[str, frozenset[str]] = {
     "payments": PAYMENT_TRIGGERS,
     "cash_shifts": CASH_SHIFT_TRIGGERS,
     "printer_counter_readings": PRINTER_COUNTER_TRIGGERS,
+    # V-series: every print the watch saw, explanations and watch events are
+    # never changed or deleted.
+    **PRINT_WATCH_TRIGGERS,
     # Phase 10: published internal cost lists are immutable.
     **COST_LIST_TRIGGERS,
 }
@@ -85,6 +89,9 @@ __all__ = [
     "PortalSubmissionItem",
     "PrintAttempt",
     "PrinterCounterReading",
+    "OutsidePrintExplanation",
+    "PrintWatchEvent",
+    "WatchedPrint",
     "PriceListServiceTerms",
     "PriceListTax",
     "PriceListVersion",
