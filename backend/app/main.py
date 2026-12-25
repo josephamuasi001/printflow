@@ -54,6 +54,7 @@ def create_app(settings: Settings, *, token: str, port: int, database: Database 
     app.state.portal_server = None
     app.state.online_server = None  # W-series
     app.state.tunnel = None  # W2
+    app.state.print_watch = None  # V-series
 
     register_error_handlers(app)
 

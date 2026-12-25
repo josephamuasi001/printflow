@@ -50,6 +50,7 @@ from backend.app.services import audit, backups
 from backend.app.services.documents.checker import CHECK_FILE_FLAG
 from backend.app.services.documents.preparation import PreparationWorker
 from backend.app.services.documents.storage import clean_incoming, clean_work
+from backend.app.services.print_watch.watcher import PrintWatcher
 from sqlalchemy.exc import SQLAlchemyError
 
 HANDSHAKE_PREFIX = "PRINTFLOW_READY"
@@ -255,6 +256,11 @@ def main() -> int:
         tunnel = TunnelManager(database, online.set_test_hostname)
         app.state.tunnel = tunnel
         tunnel.apply()
+        # V-series: every print on this PC's queues is recorded, PrintFlow's
+        # own and any other (the Owner/Admin sees the outside ones).
+        print_watch = PrintWatcher(database)
+        app.state.print_watch = print_watch
+        print_watch.start()
         config = uvicorn.Config(
             app,
             log_config=None,  # keep our logging setup
@@ -274,6 +280,8 @@ def main() -> int:
         return EXIT_UNEXPECTED
     finally:
         sock.close()
+        if "print_watch" in locals():
+            print_watch.stop()
         if "tunnel" in locals():
             tunnel.stop()
         if "online" in locals():
