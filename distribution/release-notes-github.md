@@ -1,23 +1,24 @@
-## PrintFlow 0.8.0
+## PrintFlow 0.9.0
 
 **Download:** `PrintFlow-Setup.exe` below (Windows 10 or 11, 64-bit). Already using PrintFlow 0.6.0 or later? It updates itself from **Settings → Updates**.
 
-### New: online ordering
-- **Orders from anywhere:** customers open the shop's link or QR code, upload files, choose the settings and see the price. The Wi-Fi portal is unchanged and still works without internet.
-- **Test mode:** a free temporary address (it changes whenever PrintFlow restarts), for trying it out.
-- **Live mode:** the shop's own address, for example `order.myshop.com`, through a free Cloudflare account. The tunnel token is encrypted on this PC and never shown again.
-- **MoMo before printing:** online customers pay by Mobile Money and type the transaction ID on their tracking page. Staff check it in the MoMo statement; the payment form is filled in. An online order can only be printed once it is fully paid.
-- **Online order badge** on the order lists and dashboard.
-- **Limits online:** 3 new requests per customer per hour, at most 20 online orders waiting, 90 MB per file.
+### New: outside prints (nobody prints behind PrintFlow's back)
+- **Every print on this PC is noted:** prints made from Word, PDF readers, browsers or any other program, with the file name, pages and copies, colour or black and white (read from the print settings, the printer driver or the pages themselves), paper, printer, Windows user, who was signed in to PrintFlow, and an estimated price from the current price list. A print whose colour cannot be found is priced as colour.
+- **Business → Outside prints** (Owner/Admin only): day by day, with totals, the times nobody was watching, and a once-only explanation for each print (the shop's own use, a test page, part of an order, something else).
+- **Always watching:** PrintFlow starts with Windows and stays beside the clock; closing the window only hides it. Only one PrintFlow runs at a time. If PrintFlow was closed or the PC switched off, that time is recorded.
+- **One-time Windows setup:** press **Set up Windows** on the Outside prints page. With an administrator's approval it turns on Windows' own print log (prints made while PrintFlow was closed are caught up), writes real document names into it, and makes this PC's printers keep printed documents long enough to read their colour.
+- **Interference is recorded:** the Windows print log turned off or cleared, "keep printed documents" turned off, the print service not answering.
+- **Dashboard warning** and a new **Outside prints** column in the staff report.
 
 ### After updating
-- Set the shop's MoMo number in Customer portal → Ordering and payments; online ordering stays closed without it.
-- Turn it on in Customer portal → Online ordering (Owner/Admin).
-- The PC must be on, with PrintFlow open and internet working, for customers to reach the shop.
+- Open **Business → Outside prints**, press **Set up Windows** and approve the Windows prompt. Restarting the PC once afterwards is recommended.
+- Print one page from Notepad on the real printer and check it appears on Outside prints.
+- Give staff a standard Windows account (not an administrator), so they cannot switch the Windows print log off.
+
+### What it cannot see
+Photocopies, prints from a phone or USB stick straight to the printer, and PCs whose prints do not pass through this PC's print queues. Keep using the printer page-counter readings for those.
 
 ### Installing
 If your browser says the file is not commonly downloaded, choose **Keep**. If Windows shows "Windows protected your PC", choose **More info → Run anyway**.
-
-The installer is about 56 MB bigger than before: it now includes Cloudflare's tunnel program (cloudflared, Apache-2.0).
 
 SHA-256 of the installer: see the download page or `SHA256` below.
