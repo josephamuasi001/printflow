@@ -57,7 +57,9 @@ CANCELLED = "cancelled"
 
 ORDER_STATUSES = (RECEIVED, IN_PROGRESS, READY_FOR_PICKUP, COLLECTED, CANCELLED)
 # Migration 0015 (C2): only unpaid orders are deleted, and a deletion is final.
-ORDER_TRIGGERS: frozenset[str] = frozenset({"trg_orders_delete_only_unpaid", "trg_orders_deletion_final"})
+ORDER_TRIGGERS: frozenset[str] = frozenset(
+    {"trg_orders_delete_only_unpaid", "trg_orders_deletion_final", "trg_orders_online_fixed"}
+)
 OPEN_STATUSES = (RECEIVED, IN_PROGRESS, READY_FOR_PICKUP)
 STATUS_LABELS = {
     RECEIVED: "Received",
@@ -126,6 +128,12 @@ class Order(UUIDPrimaryKeyMixin, TimestampMixin, Base):
             "(deleted_at IS NULL) = (deleted_by_employee_id IS NULL) AND (deleted_at IS NULL) = (delete_reason IS NULL)",
             name="deletion_recorded",
         ),
+        # W-series (0019): online orders and the MoMo ID the customer typed.
+        CheckConstraint("online IN (0, 1) AND (online = 0 OR source = 'portal')", name="online_valid"),
+        CheckConstraint(
+            "momo_claim_id IS NULL OR (online = 1 AND length(momo_claim_id) BETWEEN 4 AND 40)", name="momo_claim_valid"
+        ),
+        CheckConstraint("(momo_claim_at IS NULL) = (momo_claim_id IS NULL)", name="momo_claim_together"),
         Index("ix_orders_source_status", "source", "status"),
     )
 
@@ -174,6 +182,12 @@ class Order(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         UUIDType, ForeignKey("employees.id", ondelete="RESTRICT"), nullable=True, index=True
     )
     delete_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # W-series (0019): came from the online portal (never changes); online
+    # orders are paid by MoMo before printing. The customer's typed MoMo ID
+    # is only a claim: staff check the MoMo phone and record the payment.
+    online: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=text("0"))
+    momo_claim_id: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    momo_claim_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
 
     @property
     def is_open(self) -> bool:

@@ -14,7 +14,14 @@ from backend.app.db.types import UTCDateTime, UUIDType
 
 PRINT_OUTCOMES = ("pending", "submitted", "printed", "cancelled", "failed")
 PRINT_ATTEMPT_TRIGGERS = frozenset(
-    {"trg_print_attempts_no_delete", "trg_print_attempts_state", "trg_print_attempts_record_fixed"}
+    {
+        "trg_print_attempts_no_delete",
+        "trg_print_attempts_state",
+        "trg_print_attempts_record_fixed",
+        # W-series (0019): an online order must be fully paid before printing.
+        "trg_print_attempts_online_paid",
+        "trg_print_attempts_online_paid_send",
+    }
 )
 # T2 (migration 0017): set when an attempt is reported sent to the printer.
 ORDER_PRINT = "order"  # the first time this file (or this part of it) went to a printer

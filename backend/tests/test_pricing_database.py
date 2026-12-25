@@ -56,7 +56,7 @@ def _hex(value: str) -> str:
 
 
 def test_head_is_0014() -> None:
-    assert HEAD == "0018"  # T4: cash shifts, MoMo IDs, printer counters
+    assert HEAD == "0019"  # W-series: online orders
 
 
 def test_migration_creates_tables_but_no_services_or_prices(database: Database) -> None:

@@ -34,7 +34,7 @@ from __future__ import annotations
 import uuid
 from datetime import datetime
 
-from sqlalchemy import CheckConstraint, ForeignKey, Integer, String, Text, text
+from sqlalchemy import Boolean, CheckConstraint, ForeignKey, Integer, String, Text, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from backend.app.db.base import Base
@@ -43,7 +43,9 @@ from backend.app.db.types import UTCDateTime, UUIDType
 from backend.app.models.document import DOCUMENT_TYPES, MAX_FILE_BYTES
 
 PORTAL_TRIGGERS: dict[str, frozenset[str]] = {
-    "portal_submissions": frozenset({"trg_portal_submissions_no_delete", "trg_portal_submissions_fixed"}),
+    "portal_submissions": frozenset(
+        {"trg_portal_submissions_no_delete", "trg_portal_submissions_fixed", "trg_portal_submissions_online_fixed"}
+    ),
     "portal_submission_items": frozenset(
         {"trg_portal_items_draft_only_update", "trg_portal_items_draft_only_delete"}
     ),
@@ -92,6 +94,7 @@ class PortalSubmission(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         CheckConstraint(_HEX64.format(c="token_hash"), name="token_hash_is_hex"),
         CheckConstraint("estimate_pesewas IS NULL OR estimate_pesewas >= 0", name="estimate_not_negative"),
         CheckConstraint("status IN ('draft', 'expired') OR submitted_at IS NOT NULL", name="submitted_has_time"),
+        CheckConstraint("online IN (0, 1)", name="online_valid"),  # W-series (0019)
         CheckConstraint("(status IN ('accepted', 'ordered')) = (order_id IS NOT NULL)", name="order_linked"),
         CheckConstraint(
             "status NOT IN ('accepted', 'rejected') OR (decided_at IS NOT NULL AND decided_by_employee_id IS NOT NULL)",
@@ -110,6 +113,8 @@ class PortalSubmission(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     # The customer's address on the shop's network, for the hourly limit.
     client_address: Mapped[str] = mapped_column(String(45), nullable=False, index=True)
     status: Mapped[str] = mapped_column(String(20), nullable=False, index=True)
+    # W-series (0019): started on the online portal (own limits); never changes.
+    online: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=text("0"))
     customer_note: Mapped[str | None] = mapped_column(String(NOTE_MAX_LENGTH), nullable=True)
     expires_at: Mapped[datetime] = mapped_column(UTCDateTime, nullable=False)
     submitted_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
