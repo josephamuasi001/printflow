@@ -230,14 +230,46 @@ def estimate(session: Session, job: SeenJob) -> Estimate:
     return Estimate(None, "There is no price for this paper and colour.")
 
 
+# A Windows log entry is the same print as a watched job with its printer and
+# job number, sent at most this long before the entry was written.
+LOG_MATCH_WINDOW = timedelta(days=7)
+
+
+def seen_before(session: Session, printer: str, job_id: int, printed_at: datetime) -> bool:
+    """Was the print Windows logged at ``printed_at`` already recorded?"""
+    return (
+        session.scalar(
+            select(WatchedPrint.id)
+            .where(
+                WatchedPrint.printer_name == printer[:200],
+                WatchedPrint.job_id == job_id,
+                WatchedPrint.submitted_at.is_not(None),
+                WatchedPrint.submitted_at >= printed_at - LOG_MATCH_WINDOW,
+                WatchedPrint.submitted_at <= printed_at + timedelta(minutes=1),
+            )
+            .limit(1)
+        )
+        is not None
+    )
+
+
 def record(database: Database, job: SeenJob) -> uuid.UUID | None:
-    """Write one finished job. Returns the row id, or None if this Windows log
-    record was recorded before. A second job named after an attempt already
-    matched is recorded as an outside print."""
+    """Write one finished job. Returns the row id, or None if it was recorded
+    before: the same Windows log entry, or (V3) a kept job seen again after
+    PrintFlow restarted. A second job named after an attempt already matched
+    is recorded as an outside print."""
     now = clock.utc_now()
     with database.transaction() as session:
         if job.windows_log_record is not None and session.scalar(
             select(WatchedPrint.id).where(WatchedPrint.windows_log_record == job.windows_log_record)
+        ):
+            return None
+        if job.source == SOURCE_WATCH and job.submitted_at is not None and session.scalar(
+            select(WatchedPrint.id).where(
+                WatchedPrint.printer_name == job.printer_name[:200],
+                WatchedPrint.job_id == max(job.job_id, 0),
+                WatchedPrint.submitted_at == job.submitted_at,
+            )
         ):
             return None
         attempt_id = printflow_attempt(session, job)
@@ -280,6 +312,27 @@ def record(database: Database, job: SeenJob) -> uuid.UUID | None:
         return row.id
 
 
+def event(
+    session: Session,
+    kind: str,
+    *,
+    printer_name: str | None = None,
+    started_at: datetime | None = None,
+    ended_at: datetime | None = None,
+    detail: str | None = None,
+) -> None:
+    session.add(
+        PrintWatchEvent(
+            at=clock.utc_now(),
+            kind=kind,
+            printer_name=_cut(printer_name, 200),
+            started_at=started_at,
+            ended_at=ended_at,
+            detail=_cut(detail, 200),
+        )
+    )
+
+
 def add_event(
     database: Database,
     kind: str,
@@ -290,13 +343,4 @@ def add_event(
     detail: str | None = None,
 ) -> None:
     with database.transaction() as session:
-        session.add(
-            PrintWatchEvent(
-                at=clock.utc_now(),
-                kind=kind,
-                printer_name=_cut(printer_name, 200),
-                started_at=started_at,
-                ended_at=ended_at,
-                detail=_cut(detail, 200),
-            )
-        )
+        event(session, kind, printer_name=printer_name, started_at=started_at, ended_at=ended_at, detail=detail)

@@ -40,15 +40,23 @@ COLOURS = ("black_white", "colour", "mixed", "unknown")
 # own settings, the printed pages themselves, or nowhere.
 COLOUR_SOURCES = ("settings", "driver", "pages", "none")
 EXPLANATIONS = ("shop_use", "test_page", "order", "other")
+EVENT_WATCH_STARTED = "watch_started"
+EVENT_WATCH_STOPPED = "watch_stopped"
+EVENT_GAP = "gap"  # nothing was watching between started_at and ended_at
+EVENT_WINDOWS_LOG_OFF = "windows_log_off"
+EVENT_WINDOWS_LOG_CLEARED = "windows_log_cleared"
+EVENT_KEEP_JOBS_OFF = "keep_jobs_off"
+EVENT_SPOOLER_UNREACHABLE = "spooler_unreachable"
+EVENT_SETUP_DONE = "setup_done"
 EVENT_KINDS = (
-    "watch_started",
-    "watch_stopped",
-    "gap",  # nothing was watching between started_at and ended_at
-    "windows_log_off",
-    "windows_log_cleared",
-    "keep_jobs_off",
-    "spooler_unreachable",
-    "setup_done",
+    EVENT_WATCH_STARTED,
+    EVENT_WATCH_STOPPED,
+    EVENT_GAP,
+    EVENT_WINDOWS_LOG_OFF,
+    EVENT_WINDOWS_LOG_CLEARED,
+    EVENT_KEEP_JOBS_OFF,
+    EVENT_SPOOLER_UNREACHABLE,
+    EVENT_SETUP_DONE,
 )
 
 

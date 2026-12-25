@@ -50,6 +50,7 @@ from backend.app.services import audit, backups
 from backend.app.services.documents.checker import CHECK_FILE_FLAG
 from backend.app.services.documents.preparation import PreparationWorker
 from backend.app.services.documents.storage import clean_incoming, clean_work
+from backend.app.services.print_watch.guard import WatchGuard
 from backend.app.services.print_watch.watcher import PrintWatcher
 from sqlalchemy.exc import SQLAlchemyError
 
@@ -261,6 +262,14 @@ def main() -> int:
         print_watch = PrintWatcher(database)
         app.state.print_watch = print_watch
         print_watch.start()
+        # V3: heartbeat and gaps, the one-time setup, interference, and prints
+        # caught up from Windows' own print log.
+        if print_watch.running:
+            print_watch_guard = WatchGuard(
+                database, print_watch, setup_result=settings.database_dir / "print-watch-setup.json"
+            )
+            app.state.print_watch_guard = print_watch_guard
+            print_watch_guard.start()
         config = uvicorn.Config(
             app,
             log_config=None,  # keep our logging setup
@@ -280,6 +289,10 @@ def main() -> int:
         return EXIT_UNEXPECTED
     finally:
         sock.close()
+        # The guard first: "PrintFlow was closed" is recorded at once, well
+        # within the time the desktop app gives the backend to stop.
+        if "print_watch_guard" in locals():
+            print_watch_guard.stop()
         if "print_watch" in locals():
             print_watch.stop()
         if "tunnel" in locals():
@@ -306,6 +319,13 @@ if __name__ == "__main__":
         from backend.app.tools.recover_owner import main as recover_owner
 
         sys.exit(recover_owner(sys.argv[2:]))
+    if len(sys.argv) > 1 and sys.argv[1] == "--print-watch-setup":
+        # V3: the desktop app starts the backend in this mode with Windows'
+        # "run as administrator" prompt; it changes Windows' print settings
+        # for the print watch and writes what it did to the given file.
+        from backend.app.services.print_watch.setup import main as print_watch_setup
+
+        sys.exit(print_watch_setup(sys.argv[2:]))
     if len(sys.argv) > 1 and sys.argv[1] == CHECK_FILE_FLAG:
         # The packaged app checks uploaded files by starting itself again in
         # this mode (backend/app/services/documents/isolation.py). In

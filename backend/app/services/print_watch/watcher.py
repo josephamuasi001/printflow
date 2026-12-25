@@ -16,6 +16,13 @@ saved.
 Virtual printers (Microsoft Print to PDF, XPS Document Writer, OneNote, Fax,
 "print to file") use no paper and are left out.
 
+V3: on a printer the one-time setup set to keep printed documents, a printed
+job stays in the queue (so its pages can be read however fast it printed);
+once recorded, the watcher removes it. If the Windows print service stops
+answering, that is recorded once (``spooler_unreachable``). The guard
+(``guard``) asks which jobs are still being followed before it records a
+print from the Windows log.
+
 Nothing about a job (file name, user) is written to the log; failures are
 logged by kind only.
 """
@@ -31,7 +38,8 @@ from dataclasses import dataclass, field
 from datetime import datetime
 
 from backend.app.db.session import Database
-from backend.app.services.print_watch import devmode, pages, records, spooler, ticket
+from backend.app.models.print_watch import EVENT_SPOOLER_UNREACHABLE
+from backend.app.services.print_watch import devmode, pages, records, spooler, state, ticket
 from backend.app.services.print_watch.common import PageColours
 
 logger = logging.getLogger("printflow.print_watch")
@@ -40,16 +48,9 @@ POLL_SECONDS = 0.2
 PRINTERS_REFRESH_SECONDS = 10.0
 LOOK_SECONDS = 120.0  # the longest a recording waits for the pages to be read
 MAX_SPOOL_BYTES = 300 * 1024 * 1024
-VIRTUAL_PORTS = frozenset({"nul:", "portprompt:", "shrfax:", "xpsport:", "file:"})
-VIRTUAL_DRIVERS = ("microsoft print to pdf", "microsoft xps document writer", "onenote", "fax")
+is_virtual = spooler.is_virtual
 
 JobKey = tuple[str, int, datetime | None]
-
-
-def is_virtual(printer: spooler.PrinterInfo) -> bool:
-    port = printer.port.strip().lower()
-    driver = printer.driver.lower()
-    return port in VIRTUAL_PORTS or any(name in driver for name in VIRTUAL_DRIVERS)
 
 
 @dataclass
@@ -108,6 +109,7 @@ class PrintWatcher:
         read_pages: Callable[[str, int], PageColours | None] | None = None,
         ask_driver: Callable[[str, bytes | None], str | None] | None = ticket.driver_colour,
         include: Callable[[spooler.PrinterInfo], bool] | None = None,
+        delete_job: Callable[[str, int], bool] = spooler.delete_job,
         poll_seconds: float = POLL_SECONDS,
         look_seconds: float = LOOK_SECONDS,
     ) -> None:
@@ -118,6 +120,7 @@ class PrintWatcher:
         self._read_pages = read_pages if read_pages is not None else self._read_spooled_pages
         self._ask_driver = ask_driver
         self._include = include or (lambda printer: not is_virtual(printer))
+        self._delete_job = delete_job
         self._poll = poll_seconds
         self._look = look_seconds
         self._stop = threading.Event()
@@ -126,7 +129,13 @@ class PrintWatcher:
         self._followed: dict[JobKey, _Followed] = {}
         self._printers: list[str] = []
         self._printers_at = 0.0
+        self._printers_stale = True
+        self._kept: set[str] = set()  # printers whose kept jobs PrintFlow removes
+        self._spooler_down = False
+        self._lock = threading.Lock()  # the followed jobs, shared with the guard
+        self.first_round = threading.Event()
         self.recorded = 0  # for status and tests
+        self.removed = 0  # kept jobs removed after recording
 
     @staticmethod
     def _read_spooled_pages(printer: str, job_id: int) -> PageColours | None:
@@ -165,7 +174,17 @@ class PrintWatcher:
                 self.check_once()
             except Exception:  # noqa: BLE001 - the watch must keep running
                 logger.exception("The print watch could not read the print queues")
+            self.first_round.set()
             self._stop.wait(self._poll)
+
+    def refresh_printers(self) -> None:
+        """Read the printers (and the ones PrintFlow set up) again next round."""
+        self._printers_stale = True
+
+    def following(self, printer: str, job_id: int) -> bool:
+        """Is this job in a queue now, or waiting to be recorded?"""
+        with self._lock:
+            return any(key[0] == printer and key[1] == job_id for key in self._followed)
 
     def _submit(self, work: Callable[[], object]) -> Future[object]:
         if self._helper is None:
@@ -174,16 +193,36 @@ class PrintWatcher:
 
     # --- one round --------------------------------------------------------------------
 
-    def _current_printers(self) -> list[str]:
+    def _current_printers(self) -> list[str] | None:
+        """The printers to watch; None while the print service does not answer."""
         now = time.monotonic()
-        if not self._printers or now - self._printers_at >= PRINTERS_REFRESH_SECONDS:
-            self._printers = [p.name for p in self._list_printers() if self._include(p)]
+        if self._printers_stale or now - self._printers_at >= PRINTERS_REFRESH_SECONDS:
+            try:
+                found = self._list_printers()
+            except spooler.SpoolerUnavailable:
+                if not self._spooler_down:
+                    self._spooler_down = True
+                    logger.warning("The Windows print service did not answer")
+                    records.add_event(self._database, EVENT_SPOOLER_UNREACHABLE, detail="The Windows print service did not answer.")
+                return None
+            self._spooler_down = False
+            self._printers = [p.name for p in found if self._include(p)]
             self._printers_at = now
+            self._printers_stale = False
+            with self._database.read() as session:
+                self._kept = state.kept_printers(session)
         return self._printers
 
     def check_once(self) -> None:
+        with self._lock:
+            self._check()
+
+    def _check(self) -> None:
+        printers = self._current_printers()
+        if printers is None:
+            return  # nothing can be seen; followed jobs wait for the service to answer
         present: set[JobKey] = set()
-        for printer in self._current_printers():
+        for printer in printers:
             for job in self._list_jobs(printer):
                 key = (printer, job.job_id, job.submitted_at)
                 present.add(key)
@@ -216,10 +255,11 @@ class PrintWatcher:
         return not waiting or time.monotonic() - (followed.finished_at or 0) >= self._look
 
     def _finish_all(self) -> None:
-        for followed in list(self._followed.values()):
-            if not followed.recorded:
-                self._finish(followed)
-        self._followed.clear()
+        with self._lock:
+            for followed in list(self._followed.values()):
+                if not followed.recorded:
+                    self._finish(followed)
+            self._followed.clear()
 
     # --- recording --------------------------------------------------------------------
 
@@ -252,7 +292,14 @@ class PrintWatcher:
         )
 
     def after_recorded(self, followed: _Followed) -> None:
-        """Called once the job is recorded (V3: a kept job is removed)."""
+        """A printed job kept in the queue of a printer PrintFlow set to keep
+        them is removed now that it is recorded. Jobs on other printers, and
+        jobs not printed (paused, failed, cancelled), are never touched."""
+        job = followed.latest
+        printed = job.status & (spooler.JOB_STATUS_PRINTED | spooler.JOB_STATUS_COMPLETE)
+        if job.printer_name in self._kept and printed and not job.cancelled:
+            if self._delete_job(job.printer_name, job.job_id):
+                self.removed += 1
 
     def _finish(self, followed: _Followed) -> None:
         followed.recorded = True
