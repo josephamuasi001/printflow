@@ -8,7 +8,10 @@ For a period (usually one day), per person:
 - money taken, by method (MoMo with its transaction IDs);
 - discounts or surcharges added and voided (Owner/Admin only since T1);
 - orders cancelled, rejected (portal) and deleted;
-- their cash shifts closed in the period and the drawer differences.
+- their cash shifts closed in the period and the drawer differences;
+- (V4, with print_watch.view) prints made outside PrintFlow while they were
+  the one signed in to PrintFlow, and their estimated value. Being signed
+  in is not proof they printed: it says whose PrintFlow was open.
 
 And for the whole shop, as it is now: orders that were printed but are not
 fully paid.
@@ -39,6 +42,7 @@ from backend.app.models.order_event import OrderEvent
 from backend.app.models.payment import Payment
 from backend.app.models.print_attempt import ORDER_PRINT, REPRINT, PrintAttempt
 from backend.app.services import orders as order_service
+from backend.app.services.print_watch import review as watch_review
 from backend.app.services.reports import ReportInputError
 
 MAX_DAYS = 366
@@ -67,6 +71,8 @@ class PersonTotals:
     orders_deleted: int = 0
     shifts_closed: int = 0
     shift_difference_pesewas: int = 0
+    outside_prints: int = 0
+    outside_value_pesewas: int = 0
 
     @property
     def taken_pesewas(self) -> int:
@@ -84,6 +90,7 @@ class PersonTotals:
                 self.orders_rejected,
                 self.orders_deleted,
                 self.shifts_closed,
+                self.outside_prints,
             )
         )
 
@@ -157,6 +164,18 @@ class UnpaidRow:
         return None if self.total_pesewas is None else self.total_pesewas - self.paid_pesewas
 
 
+@dataclass(frozen=True)
+class OutsideRow:
+    at: datetime
+    print_id: uuid.UUID
+    signed_in_employee_id: uuid.UUID | None
+    printer_name: str
+    total_pages: int | None
+    colour: str
+    estimate_pesewas: int | None
+    explanation: str | None  # the reason, or None: not explained yet
+
+
 @dataclass
 class StaffReport:
     date_from: date
@@ -169,6 +188,8 @@ class StaffReport:
     adjustments: list[AdjustmentRow] = field(default_factory=list)
     shifts: list[ShiftRow] = field(default_factory=list)
     printed_unpaid: list[UnpaidRow] = field(default_factory=list)
+    # None: the reader may not see the print watch.
+    outside_prints: list[OutsideRow] | None = None
 
 
 def _in_range(column, date_from: date, date_to: date):  # noqa: ANN001, ANN202
@@ -242,7 +263,7 @@ def staff_report(database: Database, actor: AuthContext, *, date_from: date, dat
     if (date_to - date_from).days >= MAX_DAYS:
         raise ReportInputError(f"Choose at most {MAX_DAYS} days.")
     with database.read() as session:
-        order_service._fresh_actor(session, actor, Permission.REPORTS_VIEW)
+        _, permissions = order_service._fresh_actor(session, actor, Permission.REPORTS_VIEW)
         employees = list(session.scalars(select(Employee)))
         names = {e.id: e.full_name for e in employees}
         people = {e.id: PersonTotals(employee_id=e.id, name=e.full_name, role=e.role) for e in employees}
@@ -419,5 +440,24 @@ def staff_report(database: Database, actor: AuthContext, *, date_from: date, dat
             for shift in shifts
         ]
         report.printed_unpaid = printed_unpaid(session)
+        if Permission.PRINT_WATCH_VIEW in permissions:
+            report.outside_prints = []
+            for item in watch_review.outside_between(session, date_from, date_to):
+                row = item.row
+                if (who := person(row.signed_in_employee_id)) is not None:
+                    who.outside_prints += 1
+                    who.outside_value_pesewas += row.estimate_pesewas or 0
+                report.outside_prints.append(
+                    OutsideRow(
+                        at=item.printed_at,
+                        print_id=row.id,
+                        signed_in_employee_id=row.signed_in_employee_id,
+                        printer_name=row.printer_name,
+                        total_pages=item.total_pages,
+                        colour=row.colour,
+                        estimate_pesewas=row.estimate_pesewas,
+                        explanation=item.explanation.reason if item.explanation else None,
+                    )
+                )
         report.people = sorted((p for p in people.values() if p.active), key=lambda p: p.name.lower())
         return report

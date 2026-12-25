@@ -39,6 +39,8 @@ class PersonOut(BaseModel):
     orders_deleted: int
     shifts_closed: int
     shift_difference_pesewas: int
+    outside_prints: int = 0
+    outside_value_pesewas: int = 0
 
 
 class ReprintOut(BaseModel):
@@ -94,6 +96,17 @@ class UnpaidOut(PrintedUnpaidOut):
     printed_by: EmployeeRef
 
 
+class OutsidePrintOut(BaseModel):
+    at: datetime
+    print_id: uuid.UUID
+    signed_in: EmployeeRef | None
+    printer_name: str
+    total_pages: int | None
+    colour: str
+    estimate_pesewas: int | None
+    explanation: str | None
+
+
 class StaffReportOut(BaseModel):
     date_from: date
     date_to: date
@@ -104,6 +117,8 @@ class StaffReportOut(BaseModel):
     adjustments: list[AdjustmentOut]
     shifts: list[ShiftOut]
     printed_unpaid: list[UnpaidOut]
+    # V4: prints made outside PrintFlow (null without print_watch.view).
+    outside_prints: list[OutsidePrintOut] | None = None
 
 
 @router.get("/reports/staff", response_model=StaffReportOut)
@@ -145,6 +160,8 @@ def get_staff_report(
                 orders_deleted=p.orders_deleted,
                 shifts_closed=p.shifts_closed,
                 shift_difference_pesewas=p.shift_difference_pesewas,
+                outside_prints=p.outside_prints,
+                outside_value_pesewas=p.outside_value_pesewas,
             )
             for p in report.people
         ],
@@ -205,5 +222,20 @@ def get_staff_report(
                 printed_by=ref(u.printed_by_employee_id),
             )
             for u in report.printed_unpaid
+        ],
+        outside_prints=None
+        if report.outside_prints is None
+        else [
+            OutsidePrintOut(
+                at=o.at,
+                print_id=o.print_id,
+                signed_in=None if o.signed_in_employee_id is None else ref(o.signed_in_employee_id),
+                printer_name=o.printer_name,
+                total_pages=o.total_pages,
+                colour=o.colour,
+                estimate_pesewas=o.estimate_pesewas,
+                explanation=o.explanation,
+            )
+            for o in report.outside_prints
         ],
     )

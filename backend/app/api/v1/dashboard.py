@@ -69,6 +69,15 @@ class PrintedUnpaidOut(BaseModel):
     balance_pesewas: int | None
 
 
+class PrintWatchWarningOut(BaseModel):
+    watching: bool
+    set_up: bool
+    unexplained: int
+    unexplained_pesewas: int
+    outside_today: int
+    problems_today: int
+
+
 class TodayOut(BaseModel):
     day: date
     orders_today: int
@@ -83,6 +92,8 @@ class TodayOut(BaseModel):
     payments: list[TodayPaymentOut] | None
     # T4: printed but not fully paid (for people who take money; else null).
     printed_unpaid: list[PrintedUnpaidOut] | None = None
+    # V4: prints made outside PrintFlow (print_watch.view; else null).
+    print_watch: PrintWatchWarningOut | None = None
 
 
 def _database(request: Request) -> Database:
@@ -151,4 +162,5 @@ def get_today(
             )
             for row in today.printed_unpaid
         ],
+        print_watch=None if today.print_watch is None else PrintWatchWarningOut(**today.print_watch.__dict__),
     )
