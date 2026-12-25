@@ -17,6 +17,7 @@ backend/app/services/portal/requests.py.
 | POST   /p/{key}/api/request/submit           | access key + request token |
 | GET    /api/track                            | request token              |
 | POST   /api/track/payment                    | request token              |
+| POST   /api/track/momo                       | request token (online, W3) |
 | GET    /p/{key}/                             | access key (upload page)   |
 | GET    /t/                                   | nothing (tracking page)    |
 | GET    /static/{file}                        | nothing (page assets)      |
@@ -35,6 +36,14 @@ backend/app/services/portal/requests.py.
   decision: no build step, nothing loaded from the internet). The request
   token stays in the address's #fragment, which is never sent to a server.
 - The Host header must be exactly ``<portal address>:<port>``.
+- W-series: the SAME app also runs as the online portal (``online=``), on
+  a second listener on 127.0.0.1 whose only client is cloudflared. There
+  the keyed routes above live at ``/o/api/...`` with no access key, the page
+  is ``/o/`` (``/`` redirects there), ``/p/{key}/...`` does not exist, the
+  Host must be the shop's online address (or the current Quick Tunnel
+  address in Test mode), the customer's address comes from Cloudflare's
+  ``CF-Connecting-IP``, and requests get online limits (3 an hour per
+  address, 20 waiting, 90 MB a file). Orders made there are ``online``.
 - Phase 12: sending a request creates the order (see
   services/portal/requests.py). The customer sends back the total and price
   list version they were shown; a different price answers 409
@@ -46,17 +55,19 @@ backend/app/services/portal/requests.py.
 from __future__ import annotations
 
 import hmac
+import ipaddress
 import logging
 import time
 import uuid
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
 import anyio
 from fastapi import APIRouter, Depends, FastAPI, Header, Request
-from fastapi.responses import FileResponse, Response
+from fastapi.responses import FileResponse, RedirectResponse, Response
 from fastapi import Path as Path_
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt
 from starlette.datastructures import Headers, MutableHeaders
@@ -107,9 +118,9 @@ STATIC_FILES = {
 class PortalGuardMiddleware:
     """Host check, security headers and a request log line without secrets."""
 
-    def __init__(self, app: ASGIApp, *, allowed_host: str) -> None:
+    def __init__(self, app: ASGIApp, *, allowed_host: str | Callable[[str], bool]) -> None:
         self.app = app
-        self._allowed_host = allowed_host
+        self._allowed = allowed_host if callable(allowed_host) else allowed_host.__eq__
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
@@ -133,7 +144,7 @@ class PortalGuardMiddleware:
             await send(message)
 
         try:
-            if Headers(scope=scope).get("host", "") != self._allowed_host:
+            if not self._allowed(Headers(scope=scope).get("host", "")):
                 response = error_response(400, "Invalid host header", request_id, code="invalid_host")
                 await response(scope, receive, send_with_headers)
                 return
@@ -271,6 +282,10 @@ class PaymentChoiceRequest(_Body):
     method: Literal["cash", "mobile_money"]
 
 
+class MomoClaimRequest(_Body):
+    transaction_id: Annotated[str, Field(max_length=60)]
+
+
 class PaymentOut(BaseModel):
     status: str  # "unpaid", "processing" or "paid"
     choice: str | None  # "cash" or "mobile_money"
@@ -282,6 +297,10 @@ class PaymentOut(BaseModel):
     balance: str
     momo_number: str | None  # the shop's MoMo number; None: MoMo not offered
     momo_name: str | None
+    # W3: online orders are paid in full by MoMo before printing; the
+    # transaction ID the customer typed (shown back to them only).
+    online: bool = False
+    momo_claim_id: str | None = None
 
 
 class ShopOut(BaseModel):
@@ -416,6 +435,8 @@ def _payment_out(view: portal_requests.PaymentView | None) -> PaymentOut | None:
         balance=_ghs(view.balance_pesewas) or "",
         momo_number=view.momo_number,
         momo_name=view.momo_name,
+        online=view.online,
+        momo_claim_id=view.momo_claim_id,
     )
 
 
@@ -431,6 +452,28 @@ Token = Annotated[str, Depends(request_token)]
 # --- the app -------------------------------------------------------------------------------------
 
 
+@dataclass(frozen=True)
+class OnlineChannel:
+    """W-series: this app is the ONLINE portal, reached only through the
+    Cloudflare tunnel (its listener is on 127.0.0.1). ``allows_host`` says
+    whether a Host header is the shop's online address (live) or the current
+    test address; ``is_open`` whether online ordering is on right now."""
+
+    allows_host: Callable[[str], bool]
+    is_open: Callable[[], bool]
+
+
+def _online_client(request: Request) -> str:
+    """The customer's own address, which Cloudflare passes in
+    CF-Connecting-IP. Trusted only here: the online listener accepts
+    connections from this PC alone (cloudflared), never from the network."""
+    raw = request.headers.get("cf-connecting-ip", "").strip()
+    try:
+        return str(ipaddress.ip_address(raw))
+    except ValueError:
+        return "online-unknown"
+
+
 def create_portal_app(
     settings: Settings,
     database: Database,
@@ -438,6 +481,7 @@ def create_portal_app(
     host: str,
     port: int,
     wake_preparation: Callable[[], None] | None = None,
+    online: OnlineChannel | None = None,
 ) -> FastAPI:
     app = FastAPI(title="PrintFlow portal", version=__version__, docs_url=None, redoc_url=None, openapi_url=None)
     app.state.settings = settings
@@ -452,7 +496,17 @@ def create_portal_app(
         ):
             raise ApiError(404, "Not found", code="not_found")
 
-    keyed = APIRouter(prefix="/p/{key}/api", dependencies=[Depends(access_key)])
+    def online_open() -> None:
+        if online is None or not online.is_open():
+            raise ApiError(404, "Not found", code="not_found")
+
+    # The Wi-Fi portal's address has the access key; the online one is plain
+    # (owner's decision: a link for flyers), under /o/.
+    if online is None:
+        keyed = APIRouter(prefix="/p/{key}/api", dependencies=[Depends(access_key)])
+    else:
+        keyed = APIRouter(prefix="/o/api", dependencies=[Depends(online_open)])
+    max_file_bytes = portal_requests.ONLINE_MAX_FILE_BYTES if online is not None else doc.MAX_FILE_BYTES
 
     @keyed.get("/options", response_model=OptionsOut)
     def options() -> OptionsOut:
@@ -474,7 +528,7 @@ def create_portal_app(
             lamination=lamination,
             mixed_colour=bool(setup and setup.mixed_offered),
             max_files=portal_requests.MAX_FILES,
-            max_file_mb=doc.MAX_FILE_BYTES // (1024 * 1024),
+            max_file_mb=max_file_bytes // (1024 * 1024),
             max_request_mb=portal_requests.MAX_REQUEST_BYTES // (1024 * 1024),
             max_copies=portal_model.MAX_COPIES,
             accepted_extensions=list(portal_requests.PORTAL_EXTENSIONS),
@@ -484,11 +538,14 @@ def create_portal_app(
 
     @keyed.post("/requests", response_model=StartOut, status_code=201)
     def start(body: StartRequest, request: Request) -> StartOut:
-        client = request.client.host if request.client else "unknown"
+        if online is not None:
+            client = _online_client(request)
+        else:
+            client = request.client.host if request.client else "unknown"
         portal_requests.expire_drafts(database, documents_dir)
         with translate_service_errors():
             view, token = portal_requests.start_request(
-                database, full_name=body.full_name, phone=body.phone, client_address=client
+                database, full_name=body.full_name, phone=body.phone, client_address=client, online=online is not None
             )
         return StartOut(**_draft_out(view), token=token)
 
@@ -606,9 +663,28 @@ def create_portal_app(
         with translate_service_errors():
             return _track_out(portal_requests.choose_payment(database, token, body.method))
 
-    @app.get("/p/{key}/", include_in_schema=False, dependencies=[Depends(access_key)])
-    def upload_page() -> FileResponse:
-        return FileResponse(STATIC_DIR / "portal.html", media_type="text/html; charset=utf-8")
+    @app.post("/api/track/momo", response_model=TrackOut)
+    def claim_momo(body: MomoClaimRequest, token: Token) -> TrackOut:
+        """W3: an online customer gives the MoMo transaction ID of their
+        payment. Staff check it and record the payment themselves."""
+        with translate_service_errors():
+            return _track_out(portal_requests.claim_momo(database, token, body.transaction_id))
+
+    if online is None:
+
+        @app.get("/p/{key}/", include_in_schema=False, dependencies=[Depends(access_key)])
+        def upload_page() -> FileResponse:
+            return FileResponse(STATIC_DIR / "portal.html", media_type="text/html; charset=utf-8")
+
+    else:
+
+        @app.get("/o/", include_in_schema=False, dependencies=[Depends(online_open)])
+        def online_upload_page() -> FileResponse:
+            return FileResponse(STATIC_DIR / "portal.html", media_type="text/html; charset=utf-8")
+
+        @app.get("/", include_in_schema=False, dependencies=[Depends(online_open)])
+        def online_home() -> RedirectResponse:
+            return RedirectResponse("/o/", status_code=302)
 
     @app.get("/t/", include_in_schema=False)
     def track_page() -> FileResponse:
@@ -622,6 +698,8 @@ def create_portal_app(
         return FileResponse(STATIC_DIR / name, media_type=media_type)
 
     app.include_router(keyed)
-    app.add_middleware(PortalGuardMiddleware, allowed_host=f"{host}:{port}")
+    app.add_middleware(
+        PortalGuardMiddleware, allowed_host=online.allows_host if online is not None else f"{host}:{port}"
+    )
     return app
 

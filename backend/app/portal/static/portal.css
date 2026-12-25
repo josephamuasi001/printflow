@@ -1085,3 +1085,7 @@ body.app main { margin-top: 10px; }
 body.app .journey { position: relative; z-index: 1; }
 /* Room for the bottom bar, its hint line and the phone's home bar. */
 body.app.with-bar { padding-bottom: calc(190px + env(safe-area-inset-bottom)); }
+
+/* W3: the MoMo transaction ID box on the tracking page (online orders). */
+.momo-claim { display: grid; gap: 10px; margin: 14px 0; }
+.momo-claim button { justify-self: start; }

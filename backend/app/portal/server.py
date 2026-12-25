@@ -25,8 +25,9 @@ import uvicorn
 
 from backend.app.core.config import Settings
 from backend.app.db.session import Database
-from backend.app.portal.app import create_portal_app
+from backend.app.portal.app import OnlineChannel, create_portal_app
 from backend.app.services.portal import requests as portal_requests
+from backend.app.services.portal import online as online_settings
 from backend.app.services.portal import settings as portal_settings
 
 logger = logging.getLogger("printflow.portal")
@@ -117,6 +118,12 @@ class PortalServer:
 
     # --- internals ----------------------------------------------------------------------------
 
+    _label = "Customer upload portal"
+    _expires_drafts = True  # one listener cleans up old drafts for both portals
+
+    def _make_app(self, host: str, port: int):  # noqa: ANN202
+        return create_portal_app(self._settings, self._database, host=host, port=port, wake_preparation=self._wake)
+
     def _is_alive(self) -> bool:
         return self._thread is not None and self._thread.is_alive()
 
@@ -136,7 +143,7 @@ class PortalServer:
             logger.warning("The portal could not listen on the chosen address and port")
             self._error = "cannot_listen"
             return
-        app = create_portal_app(self._settings, self._database, host=host, port=port, wake_preparation=self._wake)
+        app = self._make_app(host, port)
         config = uvicorn.Config(
             app,
             log_config=None,
@@ -162,10 +169,13 @@ class PortalServer:
             self._error = "did_not_start"
             return
         self._server, self._thread, self._sock, self._bound = server, thread, sock, (host, port)
-        self._stop_expiry = threading.Event()
-        self._expiry = threading.Thread(target=self._expire_loop, args=(self._stop_expiry,), name="printflow-portal-expiry", daemon=True)
-        self._expiry.start()
-        logger.info("Customer upload portal started on port %d", port)
+        if self._expires_drafts:
+            self._stop_expiry = threading.Event()
+            self._expiry = threading.Thread(
+                target=self._expire_loop, args=(self._stop_expiry,), name="printflow-portal-expiry", daemon=True
+            )
+            self._expiry.start()
+        logger.info("%s started on port %d", self._label, port)
 
     def _stop_locked(self) -> None:
         self._stop_expiry.set()
@@ -178,7 +188,7 @@ class PortalServer:
         if self._sock is not None:
             self._sock.close()
         if self._bound is not None:
-            logger.info("Customer upload portal stopped")
+            logger.info("%s stopped", self._label)
         self._server = self._thread = self._sock = self._expiry = None
         self._bound = None
 
@@ -190,3 +200,56 @@ class PortalServer:
                 logger.exception("Could not expire old portal drafts")
             if stop.wait(EXPIRY_INTERVAL_SECONDS):
                 return
+
+
+class OnlinePortalServer(PortalServer):
+    """W-series: the online portal's listener, on 127.0.0.1 only (cloudflared
+    on this PC is its only client). It runs while online ordering is on,
+    on the port in the online settings, and answers only to the shop's
+    online address (live) or the current test address (set by the tunnel
+    manager when cloudflared reports it)."""
+
+    _label = "Online ordering portal"
+    _expires_drafts = False
+
+    def __init__(
+        self, settings: Settings, database: Database, wake_preparation: Callable[[], None] | None = None
+    ) -> None:
+        super().__init__(settings, database, wake_preparation)
+        self._test_hostname: str | None = None
+
+    def set_test_hostname(self, hostname: str | None) -> None:
+        """The Quick Tunnel's current address (it changes on every start)."""
+        self._test_hostname = hostname if hostname and online_settings.is_test_hostname(hostname) else None
+
+    def allows_host(self, host: str) -> bool:
+        current = online_settings.get_settings(self._database)
+        if not current.enabled:
+            return False
+        name = host.lower()
+        if name.endswith(":443"):
+            name = name[:-4]
+        if current.mode == online_settings.LIVE:
+            return current.hostname is not None and name == current.hostname
+        return self._test_hostname is not None and name == self._test_hostname
+
+    def is_open(self) -> bool:
+        return online_settings.get_settings(self._database).enabled
+
+    def apply(self) -> PortalStatus:
+        with self._lock:
+            current = online_settings.get_settings(self._database)
+            wanted = (online_settings.LOCAL_HOST, current.port) if current.enabled else None
+            if wanted == self._bound and (wanted is None or self._is_alive()):
+                return self._status()
+            self._stop_locked()
+            self._error = None
+            if wanted is not None:
+                self._start_locked(*wanted)
+            return self._status()
+
+    def _make_app(self, host: str, port: int):  # noqa: ANN202
+        channel = OnlineChannel(allows_host=self.allows_host, is_open=self.is_open)
+        return create_portal_app(
+            self._settings, self._database, host=host, port=port, wake_preparation=self._wake, online=channel
+        )

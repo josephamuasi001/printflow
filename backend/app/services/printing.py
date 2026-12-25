@@ -156,6 +156,21 @@ def sent_jobs(session: Session, document_id: uuid.UUID, *, excluding: uuid.UUID 
     return frozenset(_job_key(print_settings.from_json(text)) for text in session.scalars(query))
 
 
+def _require_paid_if_online(session: Session, order_id: uuid.UUID | None) -> None:
+    """W3 (owner's decision): an online order is paid in full (MoMo) before
+    anything is printed. The database refuses it too (print_attempts triggers)."""
+    from backend.app.services import payments as payment_service
+
+    order = session.get(Order, order_id) if order_id is not None else None
+    if order is None or not order.online:
+        return
+    if order.total_pesewas is None or payment_service._paid_total(session, order.id) < order.total_pesewas:
+        raise PrintJobError(
+            "payment_required",
+            "This is an online order: record the customer's full MoMo payment before printing.",
+        )
+
+
 def _clean_reprint_reason(raw: str | None) -> str:
     text = " ".join((raw or "").split())
     if not text:
@@ -205,6 +220,7 @@ def create_attempt(
 
     with database.transaction() as session:
         acting, document = _get_actor_and_document(session, actor, document_id)
+        _require_paid_if_online(session, document.order_id)
         # Checked again here: the order may have changed meanwhile.
         requested = print_settings.requested_for(session, document)
         settings = print_settings.check_confirmation(requested, confirmed)
@@ -322,6 +338,7 @@ def report_submission(
         acting, attempt = _visible_attempt(session, actor, attempt_id)
         if attempt.outcome != "pending":
             raise PrintJobError("print_attempt_closed", "This print attempt is no longer waiting for printing.")
+        _require_paid_if_online(session, attempt.order_id)
         # T2: decided now, from what was already sent, and fixed from then on.
         sent_before = sent_jobs(session, attempt.document_id, excluding=attempt.id)
         kind = REPRINT if _job_key(print_settings.from_json(attempt.requested_settings)) in sent_before else ORDER_PRINT

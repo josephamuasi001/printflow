@@ -74,13 +74,22 @@
           </div>
 
           <div id="pay-processing" hidden>
-            <p class="badge badge-wait"><span class="pulse"></span> Payment in process</p>
+            <p id="pay-wait-badge" class="badge badge-wait"><span class="pulse"></span> Payment in process</p>
             <p id="pay-instructions" class="pay-instructions"></p>
             <dl id="momo-details" class="momo" hidden>
               <dt>MoMo number</dt><dd id="momo-number"></dd>
               <dt>Name</dt><dd id="momo-name"></dd>
               <dt>Reference</dt><dd id="momo-reference"></dd>
             </dl>
+            <!-- W3: online orders. The customer types the MoMo transaction ID; the shop checks it. -->
+            <form id="momo-claim" class="momo-claim" hidden novalidate>
+              <p id="online-rule" class="hint">This is an online order: it is printed once the full amount has arrived by Mobile Money.</p>
+              <label>Sent the money? Type the transaction ID from your MoMo message
+                <input id="momo-claim-id" maxlength="40" autocomplete="off" spellcheck="false" placeholder="e.g. 1234567890">
+              </label>
+              <button id="momo-claim-send" type="submit">Send transaction ID</button>
+              <p id="momo-claim-done" class="hint" hidden></p>
+            </form>
             <p class="hint">The shop confirms your payment when it arrives. This page updates by itself.</p>
             <button id="pay-change" type="button" class="ghost">Change how I pay</button>
           </div>

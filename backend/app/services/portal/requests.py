@@ -83,6 +83,13 @@ MAX_FILES = 20
 MAX_REQUEST_BYTES = 500 * 1024 * 1024
 MAX_NEW_PER_ADDRESS_PER_HOUR = 5
 MAX_PENDING = 50
+# W-series: the online portal (through the tunnel) has its own, stricter
+# limits, counted apart from the Wi-Fi portal so internet traffic can never
+# block customers in the shop. Cloudflare's free plan refuses uploads over
+# 100 MB, so online files are kept under that.
+MAX_NEW_ONLINE_PER_ADDRESS_PER_HOUR = 3
+MAX_PENDING_ONLINE = 20
+ONLINE_MAX_FILE_BYTES = 90 * 1024 * 1024
 DRAFT_LIFETIME = timedelta(hours=2)
 TOKEN_BYTES = 32
 
@@ -205,6 +212,10 @@ class PaymentView:
     balance_pesewas: int
     momo_number: str | None  # the shop's MoMo details; None: MoMo not offered
     momo_name: str | None
+    # W3: an online order (paid in full by MoMo before printing) and the
+    # transaction ID the customer typed (staff check it before recording).
+    online: bool = False
+    momo_claim_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -264,9 +275,9 @@ def _items(session: Session, submission_id: uuid.UUID) -> list[PortalSubmissionI
     )
 
 
-def _pending_count(session: Session) -> int:
+def _pending_count(session: Session, online: bool = False) -> int:
     """Portal orders nobody has accepted yet, plus old-style requests still
-    waiting for review (sent before Phase 12)."""
+    waiting for review (sent before Phase 12). Wi-Fi and online apart."""
     waiting_orders = session.scalar(
         select(func.count())
         .select_from(Order)
@@ -274,16 +285,19 @@ def _pending_count(session: Session) -> int:
             Order.source == order_model.PORTAL,
             Order.status == order_model.RECEIVED,
             Order.accepted_at.is_(None),
+            Order.online.is_(online),
         )
     )
     waiting_requests = session.scalar(
-        select(func.count()).select_from(PortalSubmission).where(PortalSubmission.status.in_(model.PENDING_STATUSES))
+        select(func.count())
+        .select_from(PortalSubmission)
+        .where(PortalSubmission.status.in_(model.PENDING_STATUSES), PortalSubmission.online.is_(online))
     )
     return int(waiting_orders or 0) + int(waiting_requests or 0)
 
 
-def _check_pending(session: Session) -> None:
-    if _pending_count(session) >= MAX_PENDING:
+def _check_pending(session: Session, online: bool = False) -> None:
+    if _pending_count(session, online) >= (MAX_PENDING_ONLINE if online else MAX_PENDING):
         raise PortalError(
             "too_many_pending",
             "The shop has many orders waiting right now. Please try again later or ask at the counter.",
@@ -465,9 +479,10 @@ def offer(database: Database) -> Offer:
 
 
 def start_request(
-    database: Database, *, full_name: str, phone: str, client_address: str
+    database: Database, *, full_name: str, phone: str, client_address: str, online: bool = False
 ) -> tuple[DraftView, str]:
-    """A new draft and its private token (returned once, never stored)."""
+    """A new draft and its private token (returned once, never stored).
+    ``online``: started on the online portal (W-series), with its own limits."""
     name = validate_full_name(full_name)
     phone_text, digits = normalise_phone(phone)
     address = (client_address or "unknown")[:45]
@@ -475,13 +490,24 @@ def start_request(
     now = clock.utc_now()
     with database.transaction() as session:
         print_options.current(session)  # not offered: say so before any upload
-        _check_pending(session)
+        if online:
+            from backend.app.services.portal import settings as portal_settings
+
+            if portal_settings.read(session).momo_number is None:  # W3: online orders are paid by MoMo
+                raise PortalError(
+                    "momo_not_offered", "Online ordering is not available right now. Please contact the shop.", 503
+                )
+        _check_pending(session, online)
         recent = session.scalar(
             select(func.count())
             .select_from(PortalSubmission)
-            .where(PortalSubmission.client_address == address, PortalSubmission.created_at >= now - timedelta(hours=1))
+            .where(
+                PortalSubmission.client_address == address,
+                PortalSubmission.online.is_(online),
+                PortalSubmission.created_at >= now - timedelta(hours=1),
+            )
         )
-        if (recent or 0) >= MAX_NEW_PER_ADDRESS_PER_HOUR:
+        if (recent or 0) >= (MAX_NEW_ONLINE_PER_ADDRESS_PER_HOUR if online else MAX_NEW_PER_ADDRESS_PER_HOUR):
             raise PortalError(
                 "too_many_requests", "Too many requests from this device. Please try again later.", 429
             )
@@ -492,6 +518,7 @@ def start_request(
             phone=phone_text,
             phone_digits=digits,
             client_address=address,
+            online=online,
             status=model.DRAFT,
             expires_at=now + DRAFT_LIFETIME,
         )
@@ -512,6 +539,13 @@ def check_file_allowed(
     check_upload_type(expected_type)
     with database.read() as session:
         submission = _draft(session, token)
+        if submission.online and size > ONLINE_MAX_FILE_BYTES:
+            raise PortalError(
+                "file_too_large",
+                f"Online, each file must be at most {ONLINE_MAX_FILE_BYTES // (1024 * 1024)} MB. "
+                "Bring larger files to the shop.",
+                413,
+            )
         _check_room(session, submission, size)
     storage.check_free_space(documents_dir, size, keep_free=storage.PORTAL_MIN_FREE_BYTES)
 
@@ -743,7 +777,7 @@ def submit(
     try:
         with database.transaction() as session:
             submission = _draft(session, token)
-            _check_pending(session)
+            _check_pending(session, submission.online)
             items = _items(session, submission.id)
             if not items:
                 raise PortalError("no_files", "Add at least one file before sending.", 409)
@@ -805,7 +839,9 @@ def submit(
                 return SubmitResult(_view(session, submission), None)
 
             new = order_service.prepare_order(lines=lines, walk_in_name=submission.customer_name, customer_notes=clean)
-            order = order_service.insert_order(session, None, (), new, source=order_model.PORTAL)
+            order = order_service.insert_order(
+                session, None, (), new, source=order_model.PORTAL, online=submission.online
+            )
             # With files priced by the shop the order has no total yet.
             if order.total_pesewas != (None if counter else total):
                 # Must never happen: the order is priced like the quote. Roll
@@ -919,7 +955,53 @@ def _payment_view(session: Session, order: Order) -> PaymentView | None:
         balance_pesewas=balance,
         momo_number=shop.momo_number,
         momo_name=shop.momo_name,
+        online=order.online,
+        momo_claim_id=order.momo_claim_id,
     )
+
+
+def claim_momo(database: Database, token: str | None, transaction_id: object) -> TrackView:
+    """W3: an online customer who has sent the MoMo payment types its
+    transaction ID. Nothing is paid here: staff check the ID in the shop's
+    MoMo statement, then record the payment (the ID is prefilled). It can be
+    corrected until the order is fully paid."""
+    from backend.app.services import payments as payment_service
+    from backend.app.services.portal import settings as portal_settings
+
+    try:
+        clean = payment_service.clean_transaction_id("mobile_money", transaction_id if isinstance(transaction_id, str) else None)
+    except payment_service.PaymentError as error:
+        raise PortalError(error.code, error.message) from None
+    with database.transaction() as session:
+        submission = _by_token(session, token)
+        order = session.get(Order, submission.order_id) if submission.order_id else None
+        if submission.status != model.ORDERED or order is None:
+            raise PortalError("not_ordered", "This request has no order to pay.", 409)
+        if not order.online:
+            raise PortalError("not_online", "Please pay at the counter.", 409)
+        payment = _payment_view(session, order)
+        if payment is None:
+            raise PortalError("not_payable", "This order cannot be paid yet. The shop will tell you the price.", 409)
+        if payment.status == PAID:
+            raise PortalError("already_paid", "This order has already been paid.", 409)
+        if portal_settings.read(session).momo_number is None:
+            raise PortalError("momo_not_offered", "Mobile Money is not set up yet. Please contact the shop.", 409)
+        replaced = order.momo_claim_id is not None
+        if order.momo_claim_id != clean:
+            order.payment_choice = "mobile_money"
+            order.payment_choice_at = clock.utc_now()
+            order.momo_claim_id = clean
+            order.momo_claim_at = clock.utc_now()
+            session.flush()
+            audit.record(
+                session,
+                action="portal.momo_claimed",
+                outcome="success",
+                target_type="order",
+                target_id=order.id,
+                details={"replaced": replaced},
+            )
+    return track(database, token)
 
 
 def choose_payment(database: Database, token: str | None, method: str) -> TrackView:

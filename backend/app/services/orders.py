@@ -905,6 +905,7 @@ def insert_order(
     new: NewOrder,
     *,
     source: str = DESK,
+    online: bool = False,
 ) -> Order:
     """Create a prepared order inside the caller's transaction (also used by
     the customer upload portal, Phase 7 M3 and Phase 12). For a desk order
@@ -913,6 +914,8 @@ def insert_order(
     the customer sent it, and the portal itself decided what may be priced."""
     if source not in ORDER_SOURCES or (acting is None) != (source == PORTAL):
         raise ValueError("a desk order needs a staff member; a portal order has none")
+    if online and source != PORTAL:
+        raise ValueError("only a portal order can come online")
     if acting is not None and any(line.pricing is not None for line in new.lines):
         _require_pricing(permissions)
     customer_id, walk_in_name, customer_added = new.customer_id, new.walk_in_name, None
@@ -938,6 +941,7 @@ def insert_order(
         customer_notes=new.customer_notes,
         created_by_employee_id=acting.id if acting is not None else None,
         source=source,
+        online=online,
         version=1,
     )
     session.add(order)

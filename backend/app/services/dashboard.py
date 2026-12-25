@@ -56,6 +56,7 @@ class TodayOrder:
     customer_name: str | None
     status: str
     source: str
+    online: bool
     is_urgent: bool
     total_pesewas: int | None
     created_at: datetime
@@ -143,6 +144,7 @@ def today_overview(database: Database, actor: AuthContext, *, now: datetime | No
                 customer_name=customer.full_name if customer is not None else order.walk_in_name,
                 status=order.status,
                 source=order.source,
+                online=order.online,
                 is_urgent=order.is_urgent,
                 total_pesewas=order.total_pesewas if shows_prices else None,
                 created_at=order.created_at,

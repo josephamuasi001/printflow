@@ -35,6 +35,7 @@ class TodayOrderOut(BaseModel):
     customer_name: str | None
     status: str
     source: str
+    online: bool = False  # W-series
     is_urgent: bool
     total_pesewas: int | None
     created_at: datetime
@@ -116,6 +117,7 @@ def get_today(
                 customer_name=o.customer_name,
                 status=o.status,
                 source=o.source,
+                online=o.online,
                 is_urgent=o.is_urgent,
                 total_pesewas=o.total_pesewas,
                 created_at=o.created_at,

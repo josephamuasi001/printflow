@@ -505,6 +505,8 @@ def test_a_customer_chooses_how_to_pay_and_sees_it_paid(
         "balance": "GHS 2.00",
         "momo_number": None,
         "momo_name": None,
+        "online": False,  # W3: a Wi-Fi order (paid at the counter or by MoMo)
+        "momo_claim_id": None,
     }
     # MoMo is offered only once the Owner has entered the shop's details.
     assert error_code(choose_payment(portal, token, "mobile_money")) == (409, "momo_not_offered")

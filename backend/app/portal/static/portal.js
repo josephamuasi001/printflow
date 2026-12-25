@@ -7,8 +7,10 @@
 
 (function () {
   var P = Portal;
-  var key = location.pathname.split("/")[2] || "";
-  var base = "/p/" + encodeURIComponent(key) + "/api";
+  // W-series: the online portal's address is plain (/o/); the Wi-Fi one has the access key (/p/<key>/).
+  var online = location.pathname.indexOf("/o/") === 0;
+  var key = online ? "" : location.pathname.split("/")[2] || "";
+  var base = online ? "/o/api" : "/p/" + encodeURIComponent(key) + "/api";
   var token = location.hash.slice(1) || null;
   var options = null; // GET /options
   var draft = null; // the last request the server returned
@@ -491,9 +493,12 @@
     // Only a full price can be paid now; files priced by the shop are paid later.
     var later = draft.quote.counter_files > 0;
     P.byId("pay-later").hidden = !later;
-    P.byId("choose-cash").hidden = later;
+    // W3: online orders are paid in full by Mobile Money before printing (no cash).
+    P.byId("online-rule").hidden = !online;
+    P.byId("choose-cash").hidden = later || online;
     var momoOffered = Boolean(options && options.momo_number) && !later;
     P.byId("choose-momo").hidden = !momoOffered;
+    if (online && momoOffered) payMethod = "mobile_money";
     if (!momoOffered && payMethod === "mobile_money") payMethod = "cash";
     P.byId("choose-cash").setAttribute("aria-checked", String(payMethod === "cash"));
     P.byId("choose-momo").setAttribute("aria-checked", String(payMethod === "mobile_money"));
