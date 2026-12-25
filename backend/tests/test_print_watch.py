@@ -20,6 +20,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import delete, select, text, update
 from sqlalchemy.exc import IntegrityError
 
+from backend.app.db import clock
 from backend.app.db.session import Database
 from backend.app.models.print_watch import OutsidePrintExplanation, PrintWatchEvent, WatchedPrint
 from backend.app.services.print_watch import devmode, records, spooler
@@ -148,13 +149,15 @@ def test_an_outside_print_is_recorded_with_its_details_and_price(
     client: TestClient, database: Database, staff: Staff  # noqa: F811
 ) -> None:
     portal_printing(client, staff.owner)  # A4: GHS 0.50 a side black and white, GHS 2.00 colour
+    # Sent now: after the staff signed in (a fixed time would fall before it).
+    sent = clock.utc_now().replace(microsecond=0)
     queue = Queue([info(), info("Microsoft Print to PDF", "PORTPROMPT:", "Microsoft Print To PDF")])
     watcher = queue.watcher(database)
     # Windows counts the pages while the job is spooled; the most seen is kept.
-    queue.jobs[PRINTER] = [job(pages=1, status=spooler.JOB_STATUS_SPOOLING, settings=make_devmode(copies=2, colour=1))]
+    queue.jobs[PRINTER] = [job(pages=1, status=spooler.JOB_STATUS_SPOOLING, settings=make_devmode(copies=2, colour=1), submitted=sent)]
     queue.jobs["Microsoft Print to PDF"] = [job(9, printer="Microsoft Print to PDF")]
     check(watcher)
-    queue.jobs[PRINTER] = [job(pages=3, settings=make_devmode(copies=2, colour=1))]
+    queue.jobs[PRINTER] = [job(pages=3, settings=make_devmode(copies=2, colour=1), submitted=sent)]
     check(watcher)
     assert rows(database) == []  # still printing
     queue.jobs[PRINTER] = []
@@ -169,7 +172,7 @@ def test_an_outside_print_is_recorded_with_its_details_and_price(
         "shop",
         r"\\SHOP-PC",
     )
-    assert row.submitted_at == SUBMITTED
+    assert row.submitted_at == sent
     assert (row.pages, row.copies, row.sides, row.paper, row.width_mm, row.height_mm) == (3, 2, "single", "A4", 210, 297)
     assert (row.colour, row.colour_source, row.colour_pages) == ("black_white", "settings", None)
     assert (row.estimate_pesewas, row.estimate_note) == (300, None)  # 3 pages x 2 copies x GHS 0.50
@@ -249,17 +252,18 @@ def test_printflow_prints_are_matched_once_and_imitations_are_outside(
     attempt = _attempt(client, staff, prepared_pdf[0])
     ok(client.post(f"{JOBS}/{attempt['id']}/submitted", json={"printer_name": PRINTER}, headers=staff.operator.headers))
     name = f"PrintFlow-{attempt['id']}"
+    sent = clock.utc_now()  # Windows takes the job just after the attempt is made
     queue = Queue([info(), info("Second Laser")])
     watcher = queue.watcher(database)
     # On another printer than PrintFlow sent it to: outside.
-    queue.jobs["Second Laser"] = [job(1, document=name, printer="Second Laser", status=spooler.JOB_STATUS_PRINTED)]
+    queue.jobs["Second Laser"] = [job(1, document=name, printer="Second Laser", status=spooler.JOB_STATUS_PRINTED, submitted=sent)]
     check(watcher)
-    queue.jobs[PRINTER] = [job(2, document=name, status=spooler.JOB_STATUS_PRINTED)]  # PrintFlow's job
+    queue.jobs[PRINTER] = [job(2, document=name, status=spooler.JOB_STATUS_PRINTED, submitted=sent)]  # PrintFlow's job
     check(watcher)
     # The same name again (a copy of the job, or someone reusing the name), or a made-up print: outside.
     queue.jobs[PRINTER] += [
-        job(3, document=name, status=spooler.JOB_STATUS_PRINTED),
-        job(4, document=f"PrintFlow-{uuid.uuid4()}", status=spooler.JOB_STATUS_PRINTED),
+        job(3, document=name, status=spooler.JOB_STATUS_PRINTED, submitted=sent),
+        job(4, document=f"PrintFlow-{uuid.uuid4()}", status=spooler.JOB_STATUS_PRINTED, submitted=sent),
     ]
     check(watcher)
 
