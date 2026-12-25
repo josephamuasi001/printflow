@@ -20,6 +20,7 @@ export function OrderBadges({
   isUrgent,
   dueDate,
   source,
+  online = false,
   awaitingAcceptance = false,
   deleted = false,
 }: {
@@ -28,6 +29,8 @@ export function OrderBadges({
   isUrgent: boolean;
   dueDate: string | null;
   source?: OrderSource;
+  /** W-series: sent through the online portal. */
+  online?: boolean;
   awaitingAcceptance?: boolean;
   /** C2: shown only in the Owner's "Show deleted orders" list. */
   deleted?: boolean;
@@ -40,7 +43,8 @@ export function OrderBadges({
       {deleted && <span className="badge badge--error">Deleted</span>}
       <span className={STATUS_CLASS[status]}>{label}</span>
       {awaitingAcceptance && <span className="badge badge--warn">Needs acceptance</span>}
-      {source === "portal" && !awaitingAcceptance && <span className="badge">Phone order</span>}
+      {source === "portal" && online && <span className="badge badge--info">Online order</span>}
+      {source === "portal" && !online && !awaitingAcceptance && <span className="badge">Phone order</span>}
       {isUrgent && open && <span className="badge badge--error">Urgent</span>}
       {overdue && <span className="badge badge--warn">Overdue</span>}
     </span>

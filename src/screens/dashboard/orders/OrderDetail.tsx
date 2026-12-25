@@ -301,6 +301,7 @@ export function OrderDetail({ orderId, message: initialMessage = null, canAddCus
                 isUrgent={order.is_urgent}
                 dueDate={order.due_date}
                 source={order.source}
+                online={order.online}
                 awaitingAcceptance={awaitingAcceptance(order)}
               />
             </header>
@@ -404,6 +405,9 @@ export function OrderDetail({ orderId, message: initialMessage = null, canAddCus
                 }}
                 onChanged={onChanged}
                 explain={explain}
+                online={order.online}
+                momoClaimId={order.momo_claim_id}
+                key={order.momo_claim_id ?? "no-claim"}
               />
             </div>
           )}

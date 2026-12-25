@@ -3,6 +3,7 @@ import { useCallback, useState } from "react";
 import type { Employee } from "../../../api/auth";
 import { ApiError } from "../../../api/client";
 import { describeError, type ErrorView } from "../../../components/Form";
+import { OnlineOrderingTab } from "./OnlineOrderingTab";
 import { PhoneOrdersTab } from "./PhoneOrdersTab";
 import { PortalOrderingTab } from "./PortalOrderingTab";
 import { PortalSetupTab } from "./PortalSetupTab";
@@ -16,7 +17,7 @@ interface Props {
   startOnSetup?: boolean;
 }
 
-type Tab = "orders" | "requests" | "setup" | "ordering";
+type Tab = "orders" | "requests" | "setup" | "ordering" | "online";
 
 /**
  * The customer upload portal (Phase 7; orders since Phase 12). Customers on
@@ -27,6 +28,8 @@ type Tab = "orders" | "requests" | "setup" | "ordering";
  * its address, the printing service customers order with and the shop's
  * MoMo details. "Earlier requests" holds requests sent before Phase 12.
  * Operators (`portal.qr` without `portal.review`) see only the QR code.
+ * W-series: "Online ordering" (customers anywhere, through Cloudflare): the
+ * Owner/Admin (`settings.manage`) sets it up; others see the link and QR code.
  */
 export function PortalPage({ currentEmployee, refreshMe, onOpenOrder, startOnSetup = false }: Props) {
   const permissions = currentEmployee.permissions;
@@ -41,6 +44,8 @@ export function PortalPage({ currentEmployee, refreshMe, onOpenOrder, startOnSet
       : []),
     { id: "setup", label: canManage ? "Set up and QR code" : "QR code" },
     ...(canManage && permissions.includes("pricing.view") ? [{ id: "ordering" as const, label: "Ordering and payments" }] : []),
+    // W-series: ordering from anywhere (Owner/Admin sets it up; others see the link).
+    { id: "online", label: "Online ordering" },
   ];
   const [tab, setTab] = useState<Tab>(startOnSetup || !canReview ? "setup" : "orders");
 
@@ -85,6 +90,7 @@ export function PortalPage({ currentEmployee, refreshMe, onOpenOrder, startOnSet
         )}
         {tab === "setup" && <PortalSetupTab canManage={canManage} explain={explain} />}
         {tab === "ordering" && canManage && <PortalOrderingTab explain={explain} />}
+        {tab === "online" && <OnlineOrderingTab canManage={permissions.includes("settings.manage")} explain={explain} />}
       </div>
     </>
   );

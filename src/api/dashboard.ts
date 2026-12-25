@@ -16,6 +16,8 @@ export interface TodayOrder {
   customer_name: string | null;
   status: OrderStatus;
   source: OrderSource;
+  /** W-series: sent through the online portal. */
+  online?: boolean;
   is_urgent: boolean;
   total_pesewas: number | null;
   created_at: string;

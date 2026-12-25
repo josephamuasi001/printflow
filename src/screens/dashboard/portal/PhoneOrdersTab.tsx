@@ -94,6 +94,7 @@ export function PhoneOrdersTab({ explain, canSeePrices, onOpenOrder }: Props) {
                       isUrgent={order.is_urgent}
                       dueDate={order.due_date}
                       source={order.source}
+                      online={order.online}
                       awaitingAcceptance={order.awaiting_acceptance}
                     />
                   </td>

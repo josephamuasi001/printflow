@@ -21,6 +21,9 @@ interface Props {
   onUpdated: (history: PaymentHistory) => void;
   onChanged: () => void;
   explain: (error: unknown) => ErrorView;
+  /** W3: an online order (paid in full by MoMo before printing) and the MoMo transaction ID its customer typed. */
+  online?: boolean;
+  momoClaimId?: string | null;
 }
 
 const METHOD_OPTIONS: { value: PaymentMethod; label: string }[] = [
@@ -29,10 +32,11 @@ const METHOD_OPTIONS: { value: PaymentMethod; label: string }[] = [
   { value: "bank_transfer", label: "Bank transfer" },
 ];
 
-export function OrderPaymentsPanel({ history, loadError, canIssueReceipt, onUpdated, onChanged, explain }: Props) {
-  const [method, setMethod] = useState<PaymentMethod>("cash");
+export function OrderPaymentsPanel({ history, loadError, canIssueReceipt, onUpdated, onChanged, explain, online = false, momoClaimId = null }: Props) {
+  // W3: an online customer's MoMo ID is filled in; staff check it in the MoMo statement first.
+  const [method, setMethod] = useState<PaymentMethod>(momoClaimId ? "mobile_money" : "cash");
   const [amount, setAmount] = useState("");
-  const [transactionId, setTransactionId] = useState("");
+  const [transactionId, setTransactionId] = useState(momoClaimId ?? "");
   // T4: cash was refused because no cash shift is open: offer to start one here.
   const [needsShift, setNeedsShift] = useState(false);
   const [error, setError] = useState<ErrorView | null>(null);
@@ -135,6 +139,16 @@ export function OrderPaymentsPanel({ history, loadError, canIssueReceipt, onUpda
         )}
 
         {order.total_pesewas === null && <p className="warning">Price every line before recording a payment.</p>}
+        {online && order.status !== "cancelled" && balance !== null && balance > 0 && (
+          <div className="qr-outdated" role="status">
+            <p>
+              <strong>Online order: it must be paid in full by MoMo before printing.</strong>{" "}
+              {momoClaimId
+                ? `The customer says they paid with MoMo transaction ID ${momoClaimId}. Check that this payment really arrived in the shop's MoMo account, then record it below.`
+                : "The customer has not sent a MoMo transaction ID yet."}
+            </p>
+          </div>
+        )}
         {order.status !== "cancelled" && balance !== null && balance > 0 && (
           <form className="subpanel" onSubmit={submit} noValidate>
             <h3>Record a payment</h3>

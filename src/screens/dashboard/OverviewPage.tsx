@@ -194,6 +194,7 @@ function Overview({
                           isUrgent={order.is_urgent}
                           dueDate={null}
                           source={order.source}
+                          online={order.online}
                         />
                       </td>
                       {showTotals && (

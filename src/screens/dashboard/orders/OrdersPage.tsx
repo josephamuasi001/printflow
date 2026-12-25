@@ -429,6 +429,7 @@ export function OrdersPage({ currentEmployee, refreshMe, request, onOpenCustomer
                           isUrgent={order.is_urgent}
                           dueDate={order.due_date}
                           source={order.source}
+                          online={order.online}
                           awaitingAcceptance={order.awaiting_acceptance}
                           deleted={order.deleted}
                         />
