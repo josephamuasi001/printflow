@@ -22,6 +22,10 @@ from datetime import UTC, datetime
 PRINTER_ENUM_LOCAL = 0x2
 PRINTER_ENUM_CONNECTIONS = 0x4
 PRINTER_ATTRIBUTE_KEEPPRINTEDJOBS = 0x100
+PRINTER_ATTRIBUTE_NETWORK = 0x10
+PRINTER_ATTRIBUTE_LOCAL = 0x40
+PRINTER_ALL_ACCESS = 0x000F000C
+_ERROR_INSUFFICIENT_BUFFER = 122
 
 # JOB_INFO_2 status bits.
 JOB_STATUS_PAUSED = 0x1
@@ -49,6 +53,20 @@ def available() -> bool:
     return sys.platform == "win32"
 
 
+# Printers that use no paper: Print to PDF, XPS Document Writer, OneNote,
+# Fax, "print to file".
+VIRTUAL_PORTS = frozenset({"nul:", "portprompt:", "shrfax:", "xpsport:", "file:"})
+VIRTUAL_DRIVERS = ("microsoft print to pdf", "microsoft xps document writer", "onenote", "fax")
+
+
+def is_virtual_port(port: str | None) -> bool:
+    return (port or "").strip().lower() in VIRTUAL_PORTS
+
+
+class SpoolerUnavailable(OSError):
+    """The Windows print service did not answer (stopped, or not reachable)."""
+
+
 @dataclass(frozen=True)
 class PrinterInfo:
     name: str
@@ -61,6 +79,11 @@ class PrinterInfo:
     @property
     def keeps_printed_jobs(self) -> bool:
         return bool(self.attributes & PRINTER_ATTRIBUTE_KEEPPRINTEDJOBS)
+
+    @property
+    def on_this_pc(self) -> bool:
+        """A queue of this PC, not a connection to another PC's shared printer."""
+        return not self.attributes & PRINTER_ATTRIBUTE_NETWORK and not self.name.startswith("\\\\")
 
 
 @dataclass(frozen=True)
@@ -224,6 +247,11 @@ def _api() -> ctypes.WinDLL:
     return _winspool
 
 
+def is_virtual(printer: PrinterInfo) -> bool:
+    driver = printer.driver.lower()
+    return is_virtual_port(printer.port) or any(name in driver for name in VIRTUAL_DRIVERS)
+
+
 def _text(value: str | None, limit: int) -> str | None:
     if value is None:
         return None
@@ -264,10 +292,18 @@ def _enumerate(call: object, *args: object, struct: type[ctypes.Structure]) -> l
 
 
 def printers() -> list[PrinterInfo]:
+    """Every printer of this PC and every shared printer it is connected to.
+    Raises SpoolerUnavailable when the print service does not answer."""
     if not available():
         return []
     api = _api()
-    rows = _enumerate(api.EnumPrintersW, PRINTER_ENUM_LOCAL | PRINTER_ENUM_CONNECTIONS, None, 2, struct=_PrinterInfo2)
+    flags = PRINTER_ENUM_LOCAL | PRINTER_ENUM_CONNECTIONS
+    needed, returned = wintypes.DWORD(0), wintypes.DWORD(0)
+    if not api.EnumPrintersW(flags, None, 2, None, 0, ctypes.byref(needed), ctypes.byref(returned)):
+        error = ctypes.get_last_error()
+        if error != _ERROR_INSUFFICIENT_BUFFER:
+            raise SpoolerUnavailable(error, "The Windows print service did not answer")
+    rows = _enumerate(api.EnumPrintersW, flags, None, 2, struct=_PrinterInfo2)
     found = []
     for row in rows:
         name = row.pPrinterName
@@ -375,3 +411,33 @@ def delete_job(printer_name: str, job_id: int) -> bool:
         if printer is None:
             return False
         return bool(_api().SetJobW(printer.handle, job_id, 0, None, JOB_CONTROL_DELETE))
+
+
+def set_keep_printed_jobs(printer_name: str, keep: bool) -> bool:
+    """Turn "Keep printed documents" on or off (V3 setup). Needs administrator
+    rights; returns False when Windows refuses. Only the attribute changes:
+    the printer's security and default settings are left as they are."""
+    defaults = _PrinterDefaults(None, None, PRINTER_ALL_ACCESS)
+    handle = wintypes.HANDLE()
+    api = _api()
+    if not available() or not api.OpenPrinterW(printer_name, ctypes.byref(handle), ctypes.byref(defaults)):
+        return False
+    try:
+        needed = wintypes.DWORD(0)
+        api.GetPrinterW(handle, 2, None, 0, ctypes.byref(needed))
+        if needed.value == 0:
+            return False
+        buffer = ctypes.create_string_buffer(needed.value)
+        if not api.GetPrinterW(handle, 2, buffer, needed.value, ctypes.byref(needed)):
+            return False
+        info = _PrinterInfo2.from_buffer(buffer)
+        attributes = int(info.Attributes)
+        wanted = attributes | PRINTER_ATTRIBUTE_KEEPPRINTEDJOBS if keep else attributes & ~PRINTER_ATTRIBUTE_KEEPPRINTEDJOBS
+        if wanted == attributes:
+            return True
+        info.Attributes = wanted
+        info.pSecurityDescriptor = None  # NULL: the security is not changed
+        info.pDevMode = None  # NULL: the default settings are not changed
+        return bool(api.SetPrinterW(handle, 2, buffer, 0))
+    finally:
+        api.ClosePrinter(handle)
