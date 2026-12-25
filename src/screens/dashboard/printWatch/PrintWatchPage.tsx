@@ -266,15 +266,14 @@ function DayPanel({
         <Empty title="No outside prints" text="Nothing was printed on this PC without PrintFlow on this day." />
       ) : (
         <div className="table-wrap">
-          <table className="table table--compact">
+          <table className="table table--compact watch-table">
             <thead>
               <tr>
-                <th scope="col">When</th>
-                <th scope="col">File</th>
-                <th scope="col">Printer</th>
+                <th scope="col">Time</th>
+                <th scope="col">File and printer</th>
                 <th scope="col" className="table__amount">Pages</th>
-                <th scope="col">Colour & paper</th>
-                <th scope="col">Signed in to PrintFlow</th>
+                <th scope="col" className="watch-table__colour">Colour & paper</th>
+                <th scope="col" title="Who had PrintFlow open at that moment">Signed in</th>
                 <th scope="col" className="table__amount">Estimate</th>
                 <th scope="col">Explanation</th>
               </tr>
@@ -309,7 +308,7 @@ function DayPanel({
 
 function EventList({ events }: { events: WatchEvent[] }) {
   return (
-    <ul className="staff-report__list panel-filters" aria-label="The watch's own record">
+    <ul className="watch-events" aria-label="The watch's own record">
       {events.map((event) => (
         <li key={event.id}>
           {event.problem ? <span className="badge badge--error badge--small">Problem</span> : <span className="badge badge--info badge--small">Note</span>}{" "}
@@ -325,10 +324,13 @@ function EventList({ events }: { events: WatchEvent[] }) {
   );
 }
 
-function pagesText(item: OutsidePrint): string {
-  if (item.total_pages === null) return "—";
-  if (item.copies && item.copies > 1 && item.pages !== null) return `${item.total_pages} (${item.pages} × ${item.copies} copies)`;
-  return String(item.total_pages);
+function formatTime(iso: string): string {
+  const date = new Date(iso);
+  return Number.isNaN(date.getTime()) ? "—" : date.toLocaleTimeString(undefined, { timeStyle: "short" });
+}
+
+function copiesText(item: OutsidePrint): string | null {
+  return item.copies && item.copies > 1 && item.pages !== null ? `${item.pages} × ${item.copies} copies` : null;
 }
 
 function PrintRows({
@@ -350,27 +352,32 @@ function PrintRows({
 }) {
   const cancelled = item.outcome === "cancelled";
   const colour =
-    item.colour === "mixed" && item.colour_pages !== null ? `${item.colour_pages} pages colour` : COLOUR_LABELS[item.colour];
+    item.colour === "mixed" && item.colour_pages !== null
+      ? `${plural(item.colour_pages, "page")} in colour`
+      : COLOUR_LABELS[item.colour];
   const paper = [item.paper, item.sides === "double" ? "both sides" : item.sides === "single" ? "one side" : null].filter(Boolean).join(", ");
   return (
     <>
       <tr>
         <th scope="row">
-          {formatDateTime(item.printed_at)}
+          {formatTime(item.printed_at)}
           {item.source === "windows_log" && <span className="muted">from the Windows log</span>}
         </th>
-        <td>
-          {item.document_name ?? <span className="muted">No name</span>}
+        <td className="watch-table__file">
+          {item.document_name ?? "No name"}
+          <span className="muted">{item.printer_name}</span>
           {item.windows_user && (
             <span className="muted">
-              {item.windows_user}
+              Windows user {item.windows_user}
               {item.machine ? ` on ${item.machine.replace(/^\\\\/, "")}` : ""}
             </span>
           )}
         </td>
-        <td>{item.printer_name}</td>
-        <td className="table__amount">{pagesText(item)}</td>
-        <td>
+        <td className="table__amount">
+          {item.total_pages ?? "—"}
+          {copiesText(item) && <span className="muted">{copiesText(item)}</span>}
+        </td>
+        <td className="watch-table__colour">
           {colour}
           {paper && <span className="muted">{paper}</span>}
         </td>
@@ -389,7 +396,9 @@ function PrintRows({
                 {item.explanation.explained_by.full_name}, {formatDateTime(item.explanation.explained_at)}
               </span>
             </>
-          ) : canExplain && !open ? (
+          ) : open ? (
+            <span className="muted">Below</span>
+          ) : canExplain ? (
             <button type="button" className="button button--secondary button--small" onClick={onOpen}>
               Explain
             </button>
@@ -402,7 +411,7 @@ function PrintRows({
       </tr>
       {open && (
         <tr>
-          <td colSpan={8}>
+          <td colSpan={7} className="watch-table__form">
             <ExplainForm item={item} onCancel={onClose} explain={explain} onExplained={onExplained} />
           </td>
         </tr>
@@ -452,7 +461,7 @@ function ExplainForm({
       <p id={`${id}-title`}>
         What was <strong>{item.document_name ?? "this print"}</strong>? An explanation is kept for good and cannot be changed later.
       </p>
-      <div className="form-grid">
+      <div className="watch-explain">
         <div className="field">
           <label htmlFor={`${id}-reason`}>It was</label>
           <select id={`${id}-reason`} value={reason} onChange={(event) => setReason(event.target.value as ExplanationReason)}>

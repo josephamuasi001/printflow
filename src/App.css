@@ -4473,3 +4473,58 @@ button.topbar__user:hover {
   color: var(--color-error);
   font-weight: 600;
 }
+
+/* V4: Outside prints. Each detail sits on its own small line under its cell. */
+.watch-table th > .muted,
+.watch-table td > .muted {
+  display: block;
+  font-size: 0.8rem;
+  font-weight: 400;
+}
+
+.watch-table .watch-table__file {
+  min-width: 10rem;
+  overflow-wrap: anywhere;
+}
+
+.watch-events {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 12px 20px;
+  list-style: none;
+}
+
+.watch-events .muted {
+  display: block;
+}
+
+.watch-table .table__amount > .muted {
+  min-width: 6rem;
+  max-width: 9rem;
+  margin-left: auto;
+  white-space: normal;
+}
+
+.watch-table__colour {
+  min-width: 6.5rem;
+}
+
+/* The form under a row takes the table's width; it never widens it. */
+.watch-table__form {
+  max-width: 0;
+}
+
+.watch-explain {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
+  gap: 0 16px;
+}
+
+.watch-table tbody th {
+  white-space: nowrap;
+}
+
+.watch-table tbody th > .muted {
+  white-space: normal;
+}
