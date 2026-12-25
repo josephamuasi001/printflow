@@ -105,6 +105,22 @@ export interface StaffPerson {
   orders_deleted: number;
   shifts_closed: number;
   shift_difference_pesewas: number;
+  /** V4: prints made outside PrintFlow while this person was signed in. */
+  outside_prints?: number;
+  outside_value_pesewas?: number;
+}
+
+/** V4: a print made outside PrintFlow (no file name here; see Outside prints). */
+export interface StaffOutsidePrint {
+  at: string;
+  print_id: string;
+  signed_in: EmployeeRef | null;
+  printer_name: string;
+  total_pages: number | null;
+  colour: "black_white" | "colour" | "mixed" | "unknown";
+  estimate_pesewas: number | null;
+  /** The Owner/Admin's reason, or null: not explained yet. */
+  explanation: "shop_use" | "test_page" | "order" | "other" | null;
 }
 
 interface OrderRow {
@@ -118,6 +134,8 @@ export interface StaffReport {
   date_from: string;
   date_to: string;
   people: StaffPerson[];
+  /** V4: null when the reader may not see the print watch. */
+  outside_prints?: StaffOutsidePrint[] | null;
   reprints: (OrderRow & { pages: number; reason: string })[];
   momo: (OrderRow & { applied_pesewas: number; transaction_id: string | null })[];
   called_off: (OrderRow & { what: "cancelled" | "rejected" | "deleted"; reason: string | null })[];

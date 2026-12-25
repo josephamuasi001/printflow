@@ -5,6 +5,7 @@ import { Empty } from "../../../components/Charts";
 import { FormError, type ErrorView } from "../../../components/Form";
 import { formatDateTime } from "../../../utils/format";
 import { formatPesewas } from "../../../utils/money";
+import { REASON_LABELS } from "../../../api/printWatch";
 
 interface Props {
   dateFrom: string;
@@ -13,6 +14,7 @@ interface Props {
 }
 
 const ROLE_LABELS: Record<string, string> = { admin: "Owner/Admin", cashier: "Cashier", operator: "Operator" };
+const COLOUR_LABELS = { black_white: "Black & white", colour: "Colour", mixed: "Some pages colour", unknown: "Colour not known" } as const;
 const CALLED_OFF_LABELS = { cancelled: "Cancelled", rejected: "Rejected (portal)", deleted: "Deleted" } as const;
 
 function signed(pesewas: number): string {
@@ -81,6 +83,7 @@ export function StaffActivity({ dateFrom, dateTo, explain }: Props) {
                 <th scope="col" className="table__amount">Discounts</th>
                 <th scope="col" className="table__amount">Called off</th>
                 <th scope="col" className="table__amount">Drawer</th>
+                {report.outside_prints && <th scope="col" className="table__amount">Outside prints</th>}
               </tr>
             </thead>
             <tbody>
@@ -108,6 +111,12 @@ export function StaffActivity({ dateFrom, dateTo, explain }: Props) {
                   <td className="table__amount">
                     {person.shifts_closed === 0 ? "—" : signed(person.shift_difference_pesewas)}
                   </td>
+                  {report.outside_prints && (
+                    <td className={person.outside_prints ? "table__amount staff-report__short" : "table__amount"}>
+                      {person.outside_prints ?? 0}
+                      {!!person.outside_prints && <span className="muted">{formatPesewas(person.outside_value_pesewas ?? 0)}</span>}
+                    </td>
+                  )}
                 </tr>
               ))}
             </tbody>
@@ -116,7 +125,35 @@ export function StaffActivity({ dateFrom, dateTo, explain }: Props) {
       )}
       <p className="muted">
         Value printed: each line's price when its file was first sent to a printer. Free reprints are not charged and need a reason.
+        {report.outside_prints && " Outside prints: prints made on this PC without PrintFlow while that person was signed in to PrintFlow (being signed in is not proof they printed)."}
       </p>
+
+      {report.outside_prints && report.outside_prints.length > 0 && (
+        <>
+          <h3>Prints made outside PrintFlow</h3>
+          <p className="muted">File names and explanations are on the Outside prints page.</p>
+          <div className="table-wrap">
+            <table className="table table--compact">
+              <thead>
+                <tr><th scope="col">When</th><th scope="col">Printer</th><th scope="col">Signed in</th><th scope="col" className="table__amount">Pages</th><th scope="col">Colour</th><th scope="col" className="table__amount">Estimate</th><th scope="col">Explained</th></tr>
+              </thead>
+              <tbody>
+                {report.outside_prints.map((row) => (
+                  <tr key={row.print_id}>
+                    <th scope="row">{formatDateTime(row.at)}</th>
+                    <td>{row.printer_name}</td>
+                    <td>{row.signed_in?.full_name ?? "Nobody"}</td>
+                    <td className="table__amount">{row.total_pages ?? "—"}</td>
+                    <td>{COLOUR_LABELS[row.colour]}</td>
+                    <td className="table__amount">{formatPesewas(row.estimate_pesewas)}</td>
+                    <td>{row.explanation ? REASON_LABELS[row.explanation] : <span className="badge badge--warn">Not yet</span>}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </>
+      )}
 
       {report.printed_unpaid.length > 0 && (
         <>

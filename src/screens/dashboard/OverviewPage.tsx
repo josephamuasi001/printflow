@@ -20,6 +20,7 @@ import { useCallback, useEffect, useState } from "react";
 import type { Employee } from "../../api/auth";
 import { getToday, type PrintedUnpaid, type TodayActivity, type TodayOverview, type TodayPayment } from "../../api/dashboard";
 import { STATUS_LABELS } from "../../api/orders";
+import type { PrintWatchWarning } from "../../api/printWatch";
 import { ChartPanel, Donut, Empty, MoneyBars, StatCard, statusSlices, type Tone } from "../../components/Charts";
 import { PageActions } from "../../dashboard/PageActions";
 import { describeError, FormError, type ErrorView } from "../../components/Form";
@@ -109,6 +110,7 @@ function Overview({
   const showTotals = today.recent_orders.some((o) => o.total_pesewas !== null);
   return (
     <>
+      {today.print_watch && <OutsidePrintsWarning warning={today.print_watch} onOpen={onOpen} />}
       {today.printed_unpaid && today.printed_unpaid.length > 0 && (
         <PrintedUnpaidWarning rows={today.printed_unpaid} onOpenOrder={onOpenOrder} />
       )}
@@ -292,6 +294,44 @@ function ActivityList({
         </li>
       ))}
     </ol>
+  );
+}
+
+/**
+ * V4 (Owner/Admin): prints made outside PrintFlow that nobody has explained
+ * yet, and whether PrintFlow is watching. Nothing shows when all is well.
+ */
+function OutsidePrintsWarning({ warning, onOpen }: { warning: PrintWatchWarning; onOpen: (id: SectionId) => void }) {
+  const lines: string[] = [];
+  if (warning.unexplained > 0) {
+    lines.push(
+      `${warning.unexplained === 1 ? "1 print was" : `${warning.unexplained} prints were`} made outside PrintFlow and not explained` +
+        (warning.unexplained_pesewas > 0 ? ` · about ${formatPesewas(warning.unexplained_pesewas)}` : ""),
+    );
+  }
+  if (warning.problems_today > 0) {
+    lines.push(`${warning.problems_today === 1 ? "1 time" : `${warning.problems_today} times`} today the print watch was stopped or interfered with`);
+  }
+  if (!warning.set_up) lines.push("Windows is not set up for the print watch yet");
+  else if (!warning.watching) lines.push("PrintFlow is not watching prints right now");
+  if (lines.length === 0) return null;
+  return (
+    <section className="printed-unpaid" aria-label="Prints outside PrintFlow">
+      <TriangleAlert size={18} aria-hidden="true" className="printed-unpaid__icon" />
+      <div>
+        <p className="printed-unpaid__title">{lines[0]}</p>
+        <ul className="printed-unpaid__list">
+          {lines.slice(1).map((line) => (
+            <li key={line} className="muted">{line}</li>
+          ))}
+          <li>
+            <button type="button" className="inline-link" onClick={() => onOpen("print-watch")}>
+              Open Outside prints
+            </button>
+          </li>
+        </ul>
+      </div>
+    </section>
   );
 }
 

@@ -20,6 +20,7 @@ import {
   Printer,
   QrCode,
   ReceiptText,
+  ScanEye,
   ScrollText,
   Settings,
   Tags,
@@ -40,6 +41,7 @@ export type SectionId =
   | "print-queue"
   | "pricing"
   | "reports"
+  | "print-watch"
   | "employees"
   | "audit"
   | "backups"
@@ -76,6 +78,7 @@ export const SECTIONS: readonly Section[] = [
   { id: "portal", label: "Customer portal", icon: QrCode, permission: "portal.qr", group: "work", summary: "Orders customers send from their phones on the shop’s Wi-Fi.", ready: true },
   { id: "pricing", label: "Pricing", icon: Tags, permission: "pricing.view", group: "work", summary: "Services, price lists and a price calculator.", ready: true },
   { id: "reports", label: "Reports & Analytics", icon: ChartColumn, permission: "reports.view", group: "admin", summary: "Monitor shop performance, profit and payment activity.", ready: true },
+  { id: "print-watch", label: "Outside prints", icon: ScanEye, permission: "print_watch.view", group: "admin", summary: "Prints made on this PC without PrintFlow, and what they would have cost.", ready: true },
   { id: "employees", label: "Employees", icon: UserCog, permission: "employees.manage", group: "admin", summary: "Staff accounts, roles and passwords.", ready: true },
   { id: "audit", label: "Audit log", icon: ScrollText, permission: "audit.view", group: "admin", summary: "A permanent record of important actions.", ready: true },
   { id: "backups", label: "Backups", icon: DatabaseBackup, permission: "backups.manage", group: "admin", summary: "Create and restore verified local database copies.", ready: true },
