@@ -63,7 +63,7 @@ def test_every_route_has_exactly_one_access_marker(settings: Settings) -> None:
         rules = _rules(dependant)
         assert len(rules) == 1, f"{sorted(methods)} {path} has {len(rules)} access markers"
     # Existing routes, Phase 9/10, Phase 11 audit/backup routes, G5 customer-notified, U2 dashboard/today, U3 reports/summary Portal P3 working-copy/prepared-pdf, R2 price-from-choices, S1 shop details, S4 getting-started, M3 move-off, C2 order delete and P7 edit in Word.
-    assert len(routes) == 150  # W2: online ordering (6)
+    assert len(routes) == 154  # V4: print watch (4)
 
 
 def test_marker_check_detects_unmarked_and_double_marked_routes(settings: Settings) -> None:
@@ -124,6 +124,8 @@ def test_route_access_table(settings: Settings) -> None:
     reports_view = AccessRule("permission", permission=Permission.REPORTS_VIEW)
     audit_view = AccessRule("permission", permission=Permission.AUDIT_VIEW)
     backups_manage = AccessRule("permission", permission=Permission.BACKUPS_MANAGE)
+    print_watch_view = AccessRule("permission", permission=Permission.PRINT_WATCH_VIEW)
+    print_watch_explain = AccessRule("permission", permission=Permission.PRINT_WATCH_EXPLAIN)
     assert table == {
         ("GET", "/health"): public,
         ("GET", "/api/v1/health"): public,
@@ -288,6 +290,11 @@ def test_route_access_table(settings: Settings) -> None:
         ("PUT", "/api/v1/online/token"): settings_manage,
         ("DELETE", "/api/v1/online/token"): settings_manage,
         ("POST", "/api/v1/online/restart"): settings_manage,
+        # V4: the print watch (Owner/Admin only: customers' file names)
+        ("GET", "/api/v1/print-watch/summary"): print_watch_view,
+        ("GET", "/api/v1/print-watch/days/{day}"): print_watch_view,
+        ("POST", "/api/v1/print-watch/prints/{print_id}/explanation"): print_watch_explain,
+        ("POST", "/api/v1/print-watch/check-now"): print_watch_view,
     }
 
 
@@ -338,6 +345,9 @@ def test_role_permissions_match_the_agreed_boundaries() -> None:
         "orders.adjust",
         "orders.cancel",
         "orders.correct_printed",
+        # V-series (owner's decision): only the Owner/Admin sees prints made outside PrintFlow.
+        "print_watch.view",
+        "print_watch.explain",
     }
     for role in (Role.CASHIER, Role.OPERATOR):
         assert not admin_only & {p.value for p in ROLE_PERMISSIONS[role]}
