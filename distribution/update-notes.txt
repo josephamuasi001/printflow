@@ -1,9 +1,6 @@
-PrintFlow 0.7.0: protection against lost money and free prints
-- Only the Owner/Admin can cancel or delete orders and give discounts. Cashiers can still turn away portal requests nobody has started.
-- Once a file has been printed, its order's copies, colour and price are locked.
-- Printing a file again needs a reason; reprints are free but recorded.
-- Pen-drive walk-ins: add the files to the order and PrintFlow counts the pages and sets the price.
-- Cash needs an open cash shift: count the drawer to start, count it again to close. The difference is recorded.
-- Mobile Money payments need the transaction ID (each ID once). It is printed on the receipt.
-- New Staff report (Reports, Staff): prints, reprints, money taken, MoMo IDs, cash differences and printer counters per person.
-- The dashboard warns about orders printed but not fully paid.
+PrintFlow 0.8.0: online ordering
+- Customers anywhere can send print orders over the internet (Customer portal, Online ordering). The Wi-Fi portal still works without internet.
+- Test mode works straight away with a free temporary address. Live mode uses the shop's own address (needs a domain on a free Cloudflare account).
+- Online orders show an "Online order" badge. Customers pay by MoMo and type the transaction ID; staff see it, check it in the MoMo statement, and it is filled in for them.
+- An online order can only be printed once it is fully paid.
+- Limits online: 3 new requests per customer per hour, 20 online orders waiting, 90 MB per file.

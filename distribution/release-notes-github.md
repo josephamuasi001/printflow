@@ -1,23 +1,23 @@
-## PrintFlow 0.7.0
+## PrintFlow 0.8.0
 
 **Download:** `PrintFlow-Setup.exe` below (Windows 10 or 11, 64-bit). Already using PrintFlow 0.6.0 or later? It updates itself from **Settings → Updates**.
 
-### New: protection against lost money and free prints
-- **Owner/Admin only:** cancelling or deleting orders and giving discounts. Cashiers can still turn away portal requests that nobody has started.
-- **Printed work is locked:** after a file goes to the printer, staff can no longer change that order's copies, colour, price or lines.
-- **Reprints are recorded:** printing a file again is free but needs a reason.
-- **Pen-drive walk-ins:** add the customer's files to the order; PrintFlow counts the pages and prices the lines. No pages are typed.
-- **Cash shifts:** count the cash in the drawer to start a shift and again to close it. PrintFlow records how much should be there and the difference.
-- **Mobile Money transaction IDs:** required for every MoMo payment, each ID only once, and printed on the receipt.
-- **Printer counter:** staff type in the printer's page counter (Printing → Printer counter); the owner compares it with the pages PrintFlow sent.
-- **Staff report** (Reports → Staff): per person, prints and their value, free reprints with reasons, money taken, MoMo IDs, discounts, cancelled orders and cash differences.
-- **Dashboard warning** for orders that were printed but are not fully paid.
+### New: online ordering
+- **Orders from anywhere:** customers open the shop's link or QR code, upload files, choose the settings and see the price. The Wi-Fi portal is unchanged and still works without internet.
+- **Test mode:** a free temporary address (it changes whenever PrintFlow restarts), for trying it out.
+- **Live mode:** the shop's own address, for example `order.myshop.com`, through a free Cloudflare account. The tunnel token is encrypted on this PC and never shown again.
+- **MoMo before printing:** online customers pay by Mobile Money and type the transaction ID on their tracking page. Staff check it in the MoMo statement; the payment form is filled in. An online order can only be printed once it is fully paid.
+- **Online order badge** on the order lists and dashboard.
+- **Limits online:** 3 new requests per customer per hour, at most 20 online orders waiting, 90 MB per file.
 
 ### After updating
-- Everyone who takes cash, the Owner included, starts a cash shift first (Payments page).
-- Cashiers no longer see Cancel or Discount.
+- Set the shop's MoMo number in Customer portal → Ordering and payments; online ordering stays closed without it.
+- Turn it on in Customer portal → Online ordering (Owner/Admin).
+- The PC must be on, with PrintFlow open and internet working, for customers to reach the shop.
 
 ### Installing
 If your browser says the file is not commonly downloaded, choose **Keep**. If Windows shows "Windows protected your PC", choose **More info → Run anyway**.
+
+The installer is about 56 MB bigger than before: it now includes Cloudflare's tunnel program (cloudflared, Apache-2.0).
 
 SHA-256 of the installer: see the download page or `SHA256` below.

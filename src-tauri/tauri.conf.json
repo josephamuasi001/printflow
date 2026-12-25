@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "PrintFlow",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "identifier": "com.printflow.app",
   "build": {
     "beforeDevCommand": "npm run dev",
