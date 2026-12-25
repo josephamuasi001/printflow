@@ -48,6 +48,12 @@ class Permission(StrEnum):
     REPORTS_VIEW = "reports.view"
     BACKUPS_MANAGE = "backups.manage"
     AUDIT_VIEW = "audit.view"
+    # V-series print watch (owner's decision: Owner/Admin only, the list holds
+    # customers' file names). View: outside prints, gaps and interference,
+    # and the one-time Windows setup. Explain: say once what an outside print
+    # was (shop use, test page, an order, other).
+    PRINT_WATCH_VIEW = "print_watch.view"
+    PRINT_WATCH_EXPLAIN = "print_watch.explain"
     # Front desk
     CUSTOMERS_VIEW = "customers.view"
     CUSTOMERS_MANAGE = "customers.manage"

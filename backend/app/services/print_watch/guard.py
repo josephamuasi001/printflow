@@ -97,6 +97,7 @@ class WatchGuard:
         self._settle = settle
         self._now = now
         self._stop = threading.Event()
+        self._round = threading.Lock()  # one round at a time (thread or check_now)
         self._thread: threading.Thread | None = None
         self._log_off_noted = False
         self._lost_noted_at: int | None = None
@@ -113,6 +114,17 @@ class WatchGuard:
         self._thread = threading.Thread(target=self._run, name="printflow-print-watch-guard", daemon=True)
         self._thread.start()
 
+    def check_now(self) -> bool:
+        """Run a round now and wait for it (V4: right after the administrator
+        setup, so its result is recorded before the screen reloads)."""
+        try:
+            with self._round:
+                self.run_once()
+        except Exception:  # noqa: BLE001 - the next round tries again
+            logger.exception("The print watch guard could not finish its round")
+            return False
+        return True
+
     def stop(self) -> None:
         self._stop.set()
         if self._thread is not None:
@@ -128,10 +140,7 @@ class WatchGuard:
         if self._watcher is not None:
             self._watcher.first_round.wait(FIRST_ROUND_WAIT_SECONDS)
         while not self._stop.is_set():
-            try:
-                self.run_once()
-            except Exception:  # noqa: BLE001 - the guard must keep running
-                logger.exception("The print watch guard could not finish its round")
+            self.check_now()
             self._stop.wait(self._interval)
 
     def record_start(self) -> None:
