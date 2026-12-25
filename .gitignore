@@ -62,3 +62,6 @@ Desktop.ini
 
 # Release files prepared for upload (distribution/make_release_files.py)
 release-upload/
+
+# W2: cloudflared for bundling, downloaded by distribution/get_cloudflared.py (checked by SHA-256)
+backend/vendor/

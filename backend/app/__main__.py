@@ -44,7 +44,8 @@ from backend.app.core.security import is_valid_token_format
 from backend.app.db.backup import BackupError
 from backend.app.db.startup import EXIT_BACKUP_FAILED, EXIT_DATABASE_UNUSABLE, DatabaseStartupError, prepare_database
 from backend.app.main import create_app
-from backend.app.portal.server import PortalServer
+from backend.app.portal.server import OnlinePortalServer, PortalServer
+from backend.app.portal.tunnel import TunnelManager
 from backend.app.services import audit, backups
 from backend.app.services.documents.checker import CHECK_FILE_FLAG
 from backend.app.services.documents.preparation import PreparationWorker
@@ -245,6 +246,15 @@ def main() -> int:
         portal = PortalServer(settings, database, wake_preparation=worker.wake)
         app.state.portal_server = portal
         portal.apply()
+        # W-series: the online portal's listener (127.0.0.1 only), on while
+        # online ordering is on; cloudflared (W2) is its only client.
+        online = OnlinePortalServer(settings, database, wake_preparation=worker.wake)
+        app.state.online_server = online
+        online.apply()
+        # W2: cloudflared, the online portal's only way in, watched and restarted.
+        tunnel = TunnelManager(database, online.set_test_hostname)
+        app.state.tunnel = tunnel
+        tunnel.apply()
         config = uvicorn.Config(
             app,
             log_config=None,  # keep our logging setup
@@ -264,6 +274,10 @@ def main() -> int:
         return EXIT_UNEXPECTED
     finally:
         sock.close()
+        if "tunnel" in locals():
+            tunnel.stop()
+        if "online" in locals():
+            online.stop()
         if "portal" in locals():
             portal.stop()
         if "worker" in locals():

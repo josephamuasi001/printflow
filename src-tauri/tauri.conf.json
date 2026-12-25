@@ -38,7 +38,9 @@
     "active": true,
     "targets": "all",
     "resources": {
-      "../backend/dist/printflow-backend.exe": "printflow-backend.exe"
+      "../backend/dist/printflow-backend.exe": "printflow-backend.exe",
+      "../backend/vendor/cloudflared.exe": "cloudflared.exe",
+      "../backend/vendor/cloudflared-LICENSE.txt": "licenses/cloudflared-LICENSE.txt"
     },
     "icon": [
       "icons/32x32.png",

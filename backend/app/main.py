@@ -52,6 +52,8 @@ def create_app(settings: Settings, *, token: str, port: int, database: Database 
     app.state.preparation_worker = None
     # The customer upload portal's listener (Phase 7 M3); also set by __main__.
     app.state.portal_server = None
+    app.state.online_server = None  # W-series
+    app.state.tunnel = None  # W2
 
     register_error_handlers(app)
 

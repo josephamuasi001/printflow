@@ -63,7 +63,7 @@ def test_every_route_has_exactly_one_access_marker(settings: Settings) -> None:
         rules = _rules(dependant)
         assert len(rules) == 1, f"{sorted(methods)} {path} has {len(rules)} access markers"
     # Existing routes, Phase 9/10, Phase 11 audit/backup routes, G5 customer-notified, U2 dashboard/today, U3 reports/summary Portal P3 working-copy/prepared-pdf, R2 price-from-choices, S1 shop details, S4 getting-started, M3 move-off, C2 order delete and P7 edit in Word.
-    assert len(routes) == 144  # T4: cash shifts, printer counters, staff report
+    assert len(routes) == 150  # W2: online ordering (6)
 
 
 def test_marker_check_detects_unmarked_and_double_marked_routes(settings: Settings) -> None:
@@ -281,6 +281,13 @@ def test_route_access_table(settings: Settings) -> None:
         ("POST", "/api/v1/portal/requests/{request_id}/review"): portal_review,
         ("POST", "/api/v1/portal/requests/{request_id}/accept"): portal_review,
         ("POST", "/api/v1/portal/requests/{request_id}/reject"): portal_review,
+        # W2: online ordering (Owner/Admin sets it up; QR holders may show the link)
+        ("GET", "/api/v1/online/status"): portal_qr,
+        ("GET", "/api/v1/online/qr.svg"): portal_qr,
+        ("PUT", "/api/v1/online/settings"): settings_manage,
+        ("PUT", "/api/v1/online/token"): settings_manage,
+        ("DELETE", "/api/v1/online/token"): settings_manage,
+        ("POST", "/api/v1/online/restart"): settings_manage,
     }
 
 
