@@ -23,7 +23,8 @@ from sqlalchemy.exc import IntegrityError
 from backend.app.db.session import Database
 from backend.app.models.print_watch import OutsidePrintExplanation, PrintWatchEvent, WatchedPrint
 from backend.app.services.print_watch import devmode, records, spooler
-from backend.app.services.print_watch.watcher import PageColours, PrintWatcher, colour_of, is_virtual
+from backend.app.services.print_watch.common import PageColours
+from backend.app.services.print_watch.watcher import PrintWatcher, colour_of, is_virtual
 from backend.tests.order_helpers import Staff, staff  # noqa: F401
 from backend.tests.portal_helpers import portal_printing
 from backend.tests.print_watch_helpers import DM_COPIES, PDF_PRINTER, devmode as make_devmode, gdi_print
@@ -72,13 +73,26 @@ class Queue:
         self.printers = printers if printers is not None else [info()]
         self.jobs: dict[str, list[spooler.JobInfo]] = {}
 
-    def watcher(self, database: Database) -> PrintWatcher:
+    def watcher(self, database: Database, seen: PageColours | None = None, driver: str | None = None) -> PrintWatcher:
         return PrintWatcher(
             database,
             list_printers=lambda: self.printers,
             list_jobs=lambda name: list(self.jobs.get(name, [])),
             form_size=lambda printer, form: {"A4": (210, 297), "A3": (297, 420)}.get(form),
+            read_pages=lambda printer, job_id: seen,
+            ask_driver=lambda printer, settings: driver,
         )
+
+
+def check(watcher: PrintWatcher) -> None:
+    """One round, then wait for the helper thread (pages, driver) to answer."""
+    watcher.check_once()
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline and any(
+        f.finished_at is not None and not f.recorded for f in watcher._followed.values()
+    ):
+        time.sleep(0.01)
+        watcher.check_once()
 
 
 def rows(database: Database) -> list[WatchedPrint]:
@@ -139,12 +153,12 @@ def test_an_outside_print_is_recorded_with_its_details_and_price(
     # Windows counts the pages while the job is spooled; the most seen is kept.
     queue.jobs[PRINTER] = [job(pages=1, status=spooler.JOB_STATUS_SPOOLING, settings=make_devmode(copies=2, colour=1))]
     queue.jobs["Microsoft Print to PDF"] = [job(9, printer="Microsoft Print to PDF")]
-    watcher.check_once()
+    check(watcher)
     queue.jobs[PRINTER] = [job(pages=3, settings=make_devmode(copies=2, colour=1))]
-    watcher.check_once()
+    check(watcher)
     assert rows(database) == []  # still printing
     queue.jobs[PRINTER] = []
-    watcher.check_once()
+    check(watcher)
 
     [row] = rows(database)  # the PDF printer is left out
     assert (row.kind, row.source, row.outcome, row.print_attempt_id) == ("outside", "watch", "printed", None)
@@ -178,7 +192,7 @@ def test_prices_follow_the_colour_and_paper_and_unknowns_are_priced_as_colour(
     queue = Queue()
     watcher = queue.watcher(database)
     queue.jobs[PRINTER] = [job(settings=job_settings, status=spooler.JOB_STATUS_PRINTED)]
-    watcher.check_once()
+    check(watcher)
     [row] = rows(database)
     assert (row.colour, row.estimate_pesewas, row.estimate_note) == (colour, estimate, note)
 
@@ -186,14 +200,10 @@ def test_prices_follow_the_colour_and_paper_and_unknowns_are_priced_as_colour(
 def test_some_pages_in_colour_are_priced_as_such(client: TestClient, database: Database, staff: Staff) -> None:  # noqa: F811
     portal_printing(client, staff.owner)
 
-    class Seeing(PrintWatcher):
-        def pages_of(self, followed: Any) -> PageColours:
-            return PageColours(3, (2,))
-
     queue = Queue()
-    watcher = Seeing(database, list_printers=lambda: queue.printers, list_jobs=lambda name: queue.jobs.get(name, []))
+    watcher = queue.watcher(database, seen=PageColours(3, (2,)))
     queue.jobs[PRINTER] = [job(settings=make_devmode(colour=2), status=spooler.JOB_STATUS_PRINTED)]
-    watcher.check_once()
+    check(watcher)
     [row] = rows(database)
     assert (row.colour, row.colour_pages, row.colour_source, row.pages) == ("mixed", 1, "pages", 3)
     assert row.estimate_pesewas == 300  # 1 colour side x GHS 2.00 + 2 black and white x GHS 0.50
@@ -206,9 +216,9 @@ def test_a_job_deleted_before_printing_is_recorded_as_cancelled_without_a_price(
     queue = Queue()
     watcher = queue.watcher(database)
     queue.jobs[PRINTER] = [job(status=spooler.JOB_STATUS_DELETING)]
-    watcher.check_once()
+    check(watcher)
     queue.jobs[PRINTER] = []
-    watcher.check_once()
+    check(watcher)
     [row] = rows(database)
     assert (row.outcome, row.estimate_pesewas) == ("cancelled", None)
 
@@ -218,7 +228,7 @@ def test_a_kept_job_is_recorded_once_and_jobs_still_printing_are_recorded_at_sto
     watcher = queue.watcher(database)
     queue.jobs[PRINTER] = [job(1, status=spooler.JOB_STATUS_PRINTED), job(2)]
     for _ in range(3):
-        watcher.check_once()
+        check(watcher)
     assert [row.job_id for row in rows(database)] == [1]
     watcher.stop()  # PrintFlow closing: job 2 is recorded as last seen
     assert sorted(row.job_id for row in rows(database)) == [1, 2]
@@ -243,15 +253,15 @@ def test_printflow_prints_are_matched_once_and_imitations_are_outside(
     watcher = queue.watcher(database)
     # On another printer than PrintFlow sent it to: outside.
     queue.jobs["Second Laser"] = [job(1, document=name, printer="Second Laser", status=spooler.JOB_STATUS_PRINTED)]
-    watcher.check_once()
+    check(watcher)
     queue.jobs[PRINTER] = [job(2, document=name, status=spooler.JOB_STATUS_PRINTED)]  # PrintFlow's job
-    watcher.check_once()
+    check(watcher)
     # The same name again (a copy of the job, or someone reusing the name), or a made-up print: outside.
     queue.jobs[PRINTER] += [
         job(3, document=name, status=spooler.JOB_STATUS_PRINTED),
         job(4, document=f"PrintFlow-{uuid.uuid4()}", status=spooler.JOB_STATUS_PRINTED),
     ]
-    watcher.check_once()
+    check(watcher)
 
     found = {row.job_id: row for row in rows(database)}
     assert (found[2].kind, str(found[2].print_attempt_id), found[2].estimate_pesewas) == ("printflow", attempt["id"], None)
@@ -266,7 +276,7 @@ def test_records_explanations_and_events_never_change(database: Database, staff:
     queue = Queue()
     watcher = queue.watcher(database)
     queue.jobs[PRINTER] = [job(status=spooler.JOB_STATUS_PRINTED)]
-    watcher.check_once()
+    check(watcher)
     [row] = rows(database)
     records.add_event(database, "watch_started")
 
