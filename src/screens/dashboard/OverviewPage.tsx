@@ -1,4 +1,5 @@
 import {
+  BanknoteCheck,
   ArrowRight,
   BarChart3,
   CalendarDays,
@@ -20,12 +21,13 @@ import { useCallback, useEffect, useState } from "react";
 import type { Employee } from "../../api/auth";
 import { getToday, type PrintedUnpaid, type TodayActivity, type TodayOverview, type TodayPayment } from "../../api/dashboard";
 import { STATUS_LABELS } from "../../api/orders";
+import type { MoneyCheckWarning } from "../../api/money";
 import type { PrintWatchWarning } from "../../api/printWatch";
 import { ChartPanel, Donut, Empty, MoneyBars, StatCard, statusSlices, type Tone } from "../../components/Charts";
 import { PageActions } from "../../dashboard/PageActions";
 import { describeError, FormError, type ErrorView } from "../../components/Form";
 import type { SectionId } from "../../dashboard/sections";
-import { formatDate } from "../../utils/format";
+import { formatDate, formatDateTime } from "../../utils/format";
 import { formatPesewas } from "../../utils/money";
 import { GettingStartedCard } from "./GettingStartedCard";
 import { OrderBadges } from "./orders/OrderStatusBadge";
@@ -110,6 +112,7 @@ function Overview({
   const showTotals = today.recent_orders.some((o) => o.total_pesewas !== null);
   return (
     <>
+      {today.money_check && <MoneyCheckLine warning={today.money_check} onOpen={onOpen} />}
       {today.print_watch && <OutsidePrintsWarning warning={today.print_watch} onOpen={onOpen} />}
       {today.printed_unpaid && today.printed_unpaid.length > 0 && (
         <PrintedUnpaidWarning rows={today.printed_unpaid} onOpenOrder={onOpenOrder} />
@@ -327,6 +330,41 @@ function OutsidePrintsWarning({ warning, onOpen }: { warning: PrintWatchWarning;
           <li>
             <button type="button" className="inline-link" onClick={() => onOpen("print-watch")}>
               Open Outside prints
+            </button>
+          </li>
+        </ul>
+      </div>
+    </section>
+  );
+}
+
+/** A3 (Owner/Admin): staff money waiting for the admin's check, or not handed over yet. */
+function MoneyCheckLine({ warning, onOpen }: { warning: MoneyCheckWarning; onOpen: (id: SectionId) => void }) {
+  const lines: string[] = [];
+  if (warning.awaiting_handovers > 0) {
+    lines.push(
+      `${warning.awaiting_handovers === 1 ? "1 hand-over is" : `${warning.awaiting_handovers} hand-overs are`} waiting for your check · ${formatPesewas(warning.awaiting_pesewas)}`,
+    );
+  }
+  if (warning.people_holding > 0) {
+    lines.push(
+      `${warning.people_holding === 1 ? "1 person has" : `${warning.people_holding} people have`} money not handed over yet · ${formatPesewas(warning.held_pesewas)}`,
+    );
+  }
+  if (lines.length === 0) return null;
+  if (warning.oldest_at) lines.push(`The oldest is from ${formatDateTime(warning.oldest_at)}`);
+  return (
+    <section className="printed-unpaid" aria-label="Money check">
+      <BanknoteCheck size={18} aria-hidden="true" className="printed-unpaid__icon" />
+      <div>
+        <p className="printed-unpaid__title">{lines[0]}</p>
+        <ul className="printed-unpaid__list">
+          {lines.slice(1).map((line) => (
+            <li key={line} className="muted">{line}</li>
+          ))}
+          <li>
+            <button type="button" className="inline-link" onClick={() => onOpen("money-check")}>
+              Open Money check
             </button>
           </li>
         </ul>

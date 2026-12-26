@@ -6,6 +6,7 @@ import { FormError, type ErrorView } from "../../../components/Form";
 import { formatDateTime } from "../../../utils/format";
 import { formatPesewas } from "../../../utils/money";
 import { REASON_LABELS } from "../../../api/printWatch";
+import { MONEY_STATE_LABELS } from "../../../api/money";
 
 interface Props {
   dateFrom: string;
@@ -128,6 +129,51 @@ export function StaffActivity({ dateFrom, dateTo, explain }: Props) {
         {report.outside_prints && " Outside prints: prints made on this PC without PrintFlow while that person was signed in to PrintFlow (being signed in is not proof they printed)."}
       </p>
 
+      {report.people.some((person) => person.payments > 0 || (person.handovers ?? 0) > 0) && (
+        <>
+          <h3>Money check</h3>
+          <p className="muted">
+            The money each person took in this period, by your check. Short: cash missing from the drawer plus Mobile Money or bank
+            payments you did not find, in your checks made in this period.
+          </p>
+          <div className="table-wrap">
+            <table className="table table--compact">
+              <thead>
+                <tr>
+                  <th scope="col">Person</th>
+                  <th scope="col" className="table__amount">Checked</th>
+                  <th scope="col" className="table__amount">Awaiting check</th>
+                  <th scope="col" className="table__amount">Not found</th>
+                  <th scope="col" className="table__amount">Hand-overs</th>
+                  <th scope="col" className="table__amount">Short</th>
+                </tr>
+              </thead>
+              <tbody>
+                {report.people
+                  .filter((person) => person.payments > 0 || (person.handovers ?? 0) > 0)
+                  .map((person) => (
+                    <tr key={person.employee.id}>
+                      <th scope="row">{person.employee.full_name}</th>
+                      <td className="table__amount">{formatPesewas(person.checked_pesewas ?? 0)}</td>
+                      <td className="table__amount">{formatPesewas(person.awaiting_pesewas ?? 0)}</td>
+                      <td className={person.not_found_pesewas ? "table__amount staff-report__short" : "table__amount"}>
+                        {formatPesewas(person.not_found_pesewas ?? 0)}
+                      </td>
+                      <td className="table__amount">{person.handovers ?? 0}</td>
+                      <td className={person.shortfall_pesewas ? "table__amount staff-report__short" : "table__amount"}>
+                        {person.shortfall_pesewas ? formatPesewas(person.shortfall_pesewas) : "—"}
+                        {!!person.momo_not_found_pesewas && (
+                          <span className="muted">{formatPesewas(person.momo_not_found_pesewas)} MoMo / bank not found</span>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+              </tbody>
+            </table>
+          </div>
+        </>
+      )}
+
       {report.outside_prints && report.outside_prints.length > 0 && (
         <>
           <h3>Prints made outside PrintFlow</h3>
@@ -201,7 +247,7 @@ export function StaffActivity({ dateFrom, dateTo, explain }: Props) {
           <div className="table-wrap">
             <table className="table table--compact">
               <thead>
-                <tr><th scope="col">Transaction ID</th><th scope="col">Order</th><th scope="col">Taken by</th><th scope="col">When</th><th scope="col" className="table__amount">Applied</th></tr>
+                <tr><th scope="col">Transaction ID</th><th scope="col">Order</th><th scope="col">Taken by</th><th scope="col">When</th><th scope="col" className="table__amount">Applied</th><th scope="col">Your check</th></tr>
               </thead>
               <tbody>
                 {report.momo.map((row, i) => (
@@ -211,6 +257,17 @@ export function StaffActivity({ dateFrom, dateTo, explain }: Props) {
                     <td>{row.employee.full_name}</td>
                     <td>{formatDateTime(row.at)}</td>
                     <td className="table__amount">{formatPesewas(row.applied_pesewas)}</td>
+                    <td>
+                      {row.money_state === "not_found" ? (
+                        <span className="badge badge--error badge--small-plain">Not found</span>
+                      ) : row.money_state === "checked" || !row.money_state ? (
+                        <span className="badge badge--ok badge--small-plain">Checked</span>
+                      ) : (
+                        <span className="badge badge--warn badge--small-plain" title={MONEY_STATE_LABELS[row.money_state]}>
+                          Awaiting check
+                        </span>
+                      )}
+                    </td>
                   </tr>
                 ))}
               </tbody>

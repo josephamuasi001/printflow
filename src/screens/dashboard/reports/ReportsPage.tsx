@@ -268,6 +268,7 @@ function Summary({ report }: { report: SummaryReport }) {
         <StatCard icon={Clock} tone="amber" label="Waiting to start" value={report.status_counts.received ?? 0} caption="Of this period's orders, not started yet" />
         <StatCard icon={PackageCheck} tone="green" label="Handed over" value={report.collected} caption="Orders collected in this period" />
       </ul>
+      <MoneyCheckLine report={report} />
       <div className="overview-grid overview-grid--charts">
         <MoneyBars title="Revenue overview" subtitle={`Money received ${BUCKET_WORDS[report.granularity]}.`} bars={bars} />
         <Donut title="Order distribution" subtitle="Where this period's orders are now." caption="orders" slices={statusSlices(report.status_counts as Partial<Record<OrderStatus, number>>)} />
@@ -402,6 +403,21 @@ function amountRow(label: string, ...amounts: (number | null)[]): string {
   return [cell(label), ...amounts.map((amount) => cell(csvAmount(amount), true))].join(",");
 }
 
+/** A3: how much of the period's revenue the admin has checked. */
+function MoneyCheckLine({ report }: { report: SummaryReport }) {
+  const states = report.money_states;
+  if (!states || report.revenue_pesewas === 0) return null;
+  const awaiting = (states.awaiting_check ?? 0) + (states.not_handed_over ?? 0);
+  const notFound = states.not_found ?? 0;
+  return (
+    <p className={awaiting > 0 || notFound > 0 ? "warning" : "notice"} role="status">
+      Of this revenue: <strong>{formatPesewas(states.checked ?? 0)}</strong> checked by the admin
+      {awaiting > 0 && <> · <strong>{formatPesewas(awaiting)}</strong> awaiting the admin's check</>}
+      {notFound > 0 && <> · <strong>{formatPesewas(notFound)}</strong> not found by the admin</>}.
+    </p>
+  );
+}
+
 /** No customer names or phones: order numbers, dates, statuses and amounts only. */
 function reportCsv(summary: SummaryReport, orders: OrderProfitReport, cash: CashReport): string {
   const lines: string[] = [
@@ -415,6 +431,9 @@ function reportCsv(summary: SummaryReport, orders: OrderProfitReport, cash: Cash
     row("Orders taken", summary.orders),
     ...Object.entries(summary.status_counts).map(([status, count]) => row(`Orders now ${STATUS_LABELS[status as OrderStatus] ?? status}`, count)),
     row("Orders collected in the period", summary.collected),
+    amountRow("Revenue checked by the admin (GHS)", summary.money_states?.checked ?? 0),
+    amountRow("Revenue awaiting the admin's check (GHS)", (summary.money_states?.awaiting_check ?? 0) + (summary.money_states?.not_handed_over ?? 0)),
+    amountRow("Revenue the admin did not find (GHS)", summary.money_states?.not_found ?? 0),
     "",
     row("Money received by period", "Revenue (GHS)"),
     ...summary.buckets.map((bucket) => amountRow(summary.granularity === "hour_block" ? `${summary.date_from} ${bucket.key}:00` : bucket.key, bucket.applied_pesewas)),
