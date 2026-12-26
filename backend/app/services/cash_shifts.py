@@ -8,8 +8,10 @@ counted - expected. The owner sees every difference, per person.
 
 - One open shift per person (database: unique index).
 - A closed shift never changes, and no shift is ever deleted (triggers).
-- An Owner/Admin (reports.view) may close someone else's shift, e.g. when
-  they left without closing, with a note; the record says who counted.
+- Admin money check (A1, owner's decision): staff do not close their own
+  shift. They hand over their money and the Owner/Admin's count closes it
+  (services/money_check.py). Only an Owner/Admin closes a shift here, and
+  only their own (their money is checked when recorded).
 
 All amounts are integer pesewas; typed amounts are parsed exactly (never floats).
 """
@@ -31,6 +33,7 @@ from backend.app.models.cash_shift import CashShift
 from backend.app.models.employee import Employee
 from backend.app.models.payment import Payment
 from backend.app.services import audit, money
+from backend.app.services import money_check
 from backend.app.services import orders as order_service
 
 NOTE_MIN = 3
@@ -118,7 +121,12 @@ def start_shift(database: Database, actor: AuthContext, *, opening_float: object
     float_pesewas = _amount(opening_float, "cash in the drawer")
     with database.transaction() as session:
         acting, _permissions = order_service._fresh_actor(session, actor, Permission.PAYMENTS_RECORD)
-        if open_shift_of(session, acting.id) is not None:
+        shift_now = open_shift_of(session, acting.id)
+        if shift_now is not None and money_check.shift_handed_over(session, shift_now.id):
+            raise ShiftError(
+                "money_handed_over", "Your money is waiting for the admin's check. A new shift can start after the check."
+            )
+        if shift_now is not None:
             raise ShiftError("shift_open", "Your shift is already open. Close it before starting a new one.")
         shift = CashShift(employee_id=acting.id, opened_at=clock.utc_now(), opening_float_pesewas=float_pesewas)
         session.add(shift)
@@ -138,8 +146,8 @@ def start_shift(database: Database, actor: AuthContext, *, opening_float: object
 def close_shift(
     database: Database, actor: AuthContext, shift_id: uuid.UUID, *, counted: object, note: str | None = None
 ) -> ShiftView:
-    """Count the drawer and close. Your own shift (payments.record), or
-    anyone's as Owner/Admin (reports.view), then with a note."""
+    """An Owner/Admin counts their own drawer and closes. Everyone else hands
+    over (money_check.hand_over); the admin's check closes their shift."""
     counted_pesewas = _amount(counted, "cash counted")
     with database.transaction() as session:
         acting, permissions = order_service._fresh_actor(session, actor, Permission.PAYMENTS_RECORD)
@@ -151,7 +159,15 @@ def close_shift(
             raise ShiftError("not_found", "Shift not found.", 404)
         if not shift.is_open:
             raise ShiftError("shift_closed", "This shift is already closed.")
-        clean_note = _clean_note(note, required=not own)
+        if Permission.MONEY_CHECK not in permissions:
+            raise ShiftError(
+                "hand_over_instead", "Hand over your money instead. The admin counts the drawer and closes your shift.", 403
+            )
+        if not own:
+            raise ShiftError(
+                "check_instead", "Check this person's money on the Money check page; the count closes their shift.", 409
+            )
+        clean_note = _clean_note(note, required=False)
         taken, _count = _cash_in(session, shift.id)
         expected = shift.opening_float_pesewas + taken
         now: datetime = clock.utc_now()

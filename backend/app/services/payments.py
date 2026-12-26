@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
-from backend.app.auth.roles import Permission
+from backend.app.auth.roles import Permission, permissions_for
 from backend.app.auth.sessions import AuthContext
 from backend.app.db import clock
 from backend.app.db.session import Database
@@ -27,7 +27,7 @@ from backend.app.models.employee import Employee
 from backend.app.models.order import CANCELLED, OPEN_STATUSES, Order
 from backend.app.models.payment import PAYMENT_METHODS, Payment
 from backend.app.services import audit, money, orders as order_service
-from backend.app.services import cash_shifts
+from backend.app.services import cash_shifts, money_check
 
 TRANSACTION_ID_MIN = 4
 TRANSACTION_ID_MAX = 40
@@ -282,6 +282,12 @@ def record_payment(
             raise PaymentError(
                 "shift_required", "Start your cash shift (count the cash in the drawer) before taking cash."
             )
+        if shift is not None and money_check.shift_handed_over(session, shift.id):
+            raise PaymentError(
+                "money_handed_over",
+                "You have handed over your money and it is waiting for the admin's check. "
+                "Take Mobile Money or a bank transfer, or ask the admin to check your money first.",
+            )
         if reference is not None and session.scalar(
             select(Payment.id).where(Payment.method == method, Payment.transaction_id == reference).limit(1)
         ):
@@ -309,6 +315,8 @@ def record_payment(
         )
         session.add(payment)
         session.flush()
+        # An Owner/Admin's own payment is checked when recorded (nobody else could check it).
+        money_check.self_check(session, payment, permissions_for(acting.role))
         audit.record(
             session,
             action="payment.recorded",
