@@ -369,3 +369,42 @@ def test_orders_and_payments_show_the_money_state(
     assert ok(client.get(order_url, headers=staff.cashier.headers))["progress"]["money_state"] == "checked"
 
     assert (mine(client, staff.cashier)["checks_own_money"], mine(client, staff.owner)["checks_own_money"]) == (False, True)
+
+
+def test_the_dashboard_and_reports_show_the_money_check(
+    client: TestClient, staff: Staff, priced_order: dict[str, Any]  # noqa: F811
+) -> None:
+    """A3: the owner's dashboard line, the staff report's columns and the period's money by state."""
+    from datetime import UTC, datetime
+
+    today = datetime.now(UTC).date().isoformat()
+    order_id = priced_order["id"]
+    dashboard = "/api/v1/dashboard/today"
+    assert ok(client.get(dashboard, headers=staff.cashier.headers))["money_check"] is None
+    empty = ok(client.get(dashboard, headers=staff.owner.headers))["money_check"]
+    assert (empty["awaiting_handovers"], empty["people_holding"], empty["oldest_at"]) == (0, 0, None)
+
+    open_shift(client, staff.cashier, "10.00")
+    ok(take(client, staff.cashier, order_id, "cash", "20.00"), 201)
+    momo = ok(take(client, staff.cashier, order_id, "mobile_money", "10.00", transaction_id="MP777"), 201)["payments"][1]
+    holding = ok(client.get(dashboard, headers=staff.owner.headers))["money_check"]
+    assert (holding["people_holding"], holding["held_pesewas"], holding["awaiting_handovers"]) == (1, 3000, 0)
+    assert holding["oldest_at"] is not None
+
+    handed = hand_over(client, staff.cashier)
+    waiting = ok(client.get(dashboard, headers=staff.owner.headers))["money_check"]
+    assert (waiting["awaiting_handovers"], waiting["awaiting_pesewas"], waiting["people_holding"]) == (1, 3000, 0)
+
+    summary = ok(client.get(f"/api/v1/reports/summary?date_from={today}&date_to={today}", headers=staff.owner.headers))
+    assert summary["money_states"] == {"checked": 0, "not_found": 0, "awaiting_check": 3000, "not_handed_over": 0}
+
+    # GH₵2.00 short in the drawer and the MoMo not found: GH₵12.00 short in all.
+    ok(check_handover(client, staff.owner, handed["id"], "28.00", not_found=(momo["id"],), note="Short and MoMo missing"))
+    report = ok(client.get(f"/api/v1/reports/staff?date_from={today}&date_to={today}", headers=staff.owner.headers))
+    cashier = next(p for p in report["people"] if p["employee"]["id"] == str(staff.cashier.id))
+    assert (cashier["checked_pesewas"], cashier["not_found_pesewas"], cashier["awaiting_pesewas"]) == (2000, 1000, 0)
+    assert (cashier["handovers"], cashier["shortfall_pesewas"], cashier["momo_not_found_pesewas"]) == (1, 1200, 1000)
+    assert [(m["transaction_id"], m["money_state"]) for m in report["momo"]] == [("MP777", "not_found")]
+    summary = ok(client.get(f"/api/v1/reports/summary?date_from={today}&date_to={today}", headers=staff.owner.headers))
+    assert (summary["money_states"]["checked"], summary["money_states"]["not_found"]) == (2000, 1000)
+    assert ok(client.get(dashboard, headers=staff.owner.headers))["money_check"]["awaiting_handovers"] == 0
