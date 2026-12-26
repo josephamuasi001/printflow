@@ -340,3 +340,32 @@ def test_the_database_keeps_the_check_honest(
         with pytest.raises(IntegrityError):
             with database.transaction() as session:
                 session.execute(statement)
+
+
+def test_orders_and_payments_show_the_money_state(
+    client: TestClient, staff: Staff, priced_order: dict[str, Any]  # noqa: F811
+) -> None:
+    """A2: the order and its payments say whether the admin has checked the money."""
+    order_id = priced_order["id"]
+    order_url = f"/api/v1/orders/{order_id}"
+    history_url = f"/api/v1/payments/orders/{order_id}"
+    assert ok(client.get(history_url, headers=staff.cashier.headers))["money_state"] is None
+    assert ok(client.get(order_url, headers=staff.cashier.headers))["progress"]["money_state"] is None
+
+    ok(take(client, staff.cashier, order_id, "mobile_money", "70.00", transaction_id="MP555"), 201)
+    history = ok(client.get(history_url, headers=staff.cashier.headers))
+    assert (history["money_state"], history["payments"][0]["money_state"]) == ("awaiting_check", "not_handed_over")
+    progress = ok(client.get(order_url, headers=staff.cashier.headers))["progress"]
+    assert (progress["fully_paid"], progress["money_state"]) == (True, "awaiting_check")
+    # Operators see that it is paid, not the money (as with the amounts).
+    operator_view = ok(client.get(order_url, headers=staff.operator.headers))["progress"]
+    assert operator_view["fully_paid"] is True and "money_state" not in operator_view
+
+    handed = hand_over(client, staff.cashier)
+    assert ok(client.get(history_url, headers=staff.cashier.headers))["payments"][0]["money_state"] == "awaiting_check"
+    ok(check_handover(client, staff.owner, handed["id"], None))
+    history = ok(client.get(history_url, headers=staff.cashier.headers))
+    assert (history["money_state"], history["payments"][0]["money_state"]) == ("checked", "checked")
+    assert ok(client.get(order_url, headers=staff.cashier.headers))["progress"]["money_state"] == "checked"
+
+    assert (mine(client, staff.cashier)["checks_own_money"], mine(client, staff.owner)["checks_own_money"]) == (False, True)
