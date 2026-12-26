@@ -4540,3 +4540,103 @@ button.topbar__user:hover {
   font-size: 11px;
   white-space: normal;
 }
+
+/* --- A3: the admin's Money check page --- */
+.money-list {
+  display: grid;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.money-card {
+  display: grid;
+  gap: 10px;
+  padding: 14px 16px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+}
+
+.money-card p {
+  margin: 0;
+}
+
+.money-card__head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px 24px;
+}
+
+.money-card__title {
+  font-weight: 600;
+}
+
+.money-card__sums {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+}
+
+.money-card__sums div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 8px;
+}
+
+.money-card__sums dt {
+  color: var(--color-muted, inherit);
+}
+
+.money-card__sums dd {
+  margin: 0;
+}
+
+.money-found {
+  margin: 10px 0 0;
+  padding: 0;
+  border: none;
+}
+
+.money-found legend {
+  margin-bottom: 6px;
+  font-weight: 600;
+}
+
+.money-found__list {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.money-found__list li {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px 16px;
+  padding: 8px 10px;
+  background: var(--color-surface, #fff);
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+}
+
+.money-found__what .muted {
+  display: block;
+}
+
+.money-found__choice {
+  display: flex;
+  gap: 16px;
+}
+
+.money-history {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}

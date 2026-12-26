@@ -18,6 +18,7 @@ import { ReportsPage } from "../screens/dashboard/reports/ReportsPage";
 import { PricingPage } from "../screens/dashboard/pricing/PricingPage";
 import { PrintQueuePage } from "../screens/dashboard/documents/PrintQueuePage";
 import { AuditPage } from "../screens/dashboard/AuditPage";
+import { MoneyCheckPage } from "../screens/dashboard/money/MoneyCheckPage";
 import { PrintWatchPage } from "../screens/dashboard/printWatch/PrintWatchPage";
 import { BackupsPage } from "../screens/dashboard/BackupsPage";
 import { SettingsPage } from "../screens/dashboard/SettingsPage";
@@ -211,6 +212,8 @@ export function DashboardLayout({ employee, session, versionLabel, refreshMe, on
         return <EmployeesPage currentEmployee={employee} refreshMe={refreshMe} />;
       case "reports":
         return <ReportsPage refreshMe={refreshMe} />;
+      case "money-check":
+        return <MoneyCheckPage key={visit} employee={employee} refreshMe={refreshMe} />;
       case "print-watch":
         return <PrintWatchPage key={visit} employee={employee} refreshMe={refreshMe} />;
       case "audit":
