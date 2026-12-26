@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import date, datetime
+from typing import Literal
 
 from fastapi import APIRouter, Query, Request, Response
 from pydantic import BaseModel
@@ -41,6 +42,13 @@ class PersonOut(BaseModel):
     shift_difference_pesewas: int
     outside_prints: int = 0
     outside_value_pesewas: int = 0
+    # A3: the admin money check.
+    checked_pesewas: int = 0
+    awaiting_pesewas: int = 0
+    not_found_pesewas: int = 0
+    handovers: int = 0
+    shortfall_pesewas: int = 0
+    momo_not_found_pesewas: int = 0
 
 
 class ReprintOut(BaseModel):
@@ -59,6 +67,7 @@ class MomoOut(BaseModel):
     order_number: str
     applied_pesewas: int
     transaction_id: str | None
+    money_state: Literal["checked", "not_found", "awaiting_check", "not_handed_over"] = "checked"
 
 
 class CalledOffOut(BaseModel):
@@ -162,6 +171,12 @@ def get_staff_report(
                 shift_difference_pesewas=p.shift_difference_pesewas,
                 outside_prints=p.outside_prints,
                 outside_value_pesewas=p.outside_value_pesewas,
+                checked_pesewas=p.checked_pesewas,
+                awaiting_pesewas=p.awaiting_pesewas,
+                not_found_pesewas=p.not_found_pesewas,
+                handovers=p.handovers,
+                shortfall_pesewas=p.shortfall_pesewas,
+                momo_not_found_pesewas=p.momo_not_found_pesewas,
             )
             for p in report.people
         ],
@@ -177,6 +192,7 @@ def get_staff_report(
                 order_number=m.order_number,
                 applied_pesewas=m.applied_pesewas,
                 transaction_id=m.transaction_id,
+                money_state=m.money_state,  # type: ignore[arg-type]
             )
             for m in report.momo
         ],

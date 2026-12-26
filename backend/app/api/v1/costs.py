@@ -186,6 +186,8 @@ class SummaryReportOut(BaseModel):
     collected: int
     methods: list[SummaryMethodOut]
     services: list[SummaryServiceOut]
+    # A3: the period's money by the admin's check (pesewas).
+    money_states: dict[str, int] = {}
 
 
 def _plain(value: Decimal) -> str:
@@ -450,4 +452,5 @@ def get_summary_report(
             SummaryServiceOut(service_id=x.service_id, name=x.name, kind=x.kind, lines=x.lines, copies=x.copies)  # type: ignore[arg-type]
             for x in report.services
         ],
+        money_states=report.money_states,
     )

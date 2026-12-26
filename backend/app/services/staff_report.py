@@ -36,11 +36,13 @@ from backend.app.auth.sessions import AuthContext
 from backend.app.db.session import Database
 from backend.app.models.cash_shift import CashShift
 from backend.app.models.employee import Employee
+from backend.app.models.money_check import MoneyCheck, MoneyHandover
 from backend.app.models.order import CANCELLED, Order
 from backend.app.models.order_adjustment import OrderAdjustment
 from backend.app.models.order_event import OrderEvent
 from backend.app.models.payment import Payment
 from backend.app.models.print_attempt import ORDER_PRINT, REPRINT, PrintAttempt
+from backend.app.services import money_check
 from backend.app.services import orders as order_service
 from backend.app.services.print_watch import review as watch_review
 from backend.app.services.reports import ReportInputError
@@ -73,6 +75,14 @@ class PersonTotals:
     shift_difference_pesewas: int = 0
     outside_prints: int = 0
     outside_value_pesewas: int = 0
+    # A3, the admin money check: the money they took in the period, by state.
+    checked_pesewas: int = 0
+    awaiting_pesewas: int = 0  # handed over and not checked yet, or not handed over
+    not_found_pesewas: int = 0
+    # Hand-overs made, and what the admin's checks in the period found short.
+    handovers: int = 0
+    shortfall_pesewas: int = 0  # cash short plus MoMo / bank not found
+    momo_not_found_pesewas: int = 0
 
     @property
     def taken_pesewas(self) -> int:
@@ -91,6 +101,7 @@ class PersonTotals:
                 self.orders_deleted,
                 self.shifts_closed,
                 self.outside_prints,
+                self.handovers,
             )
         )
 
@@ -113,6 +124,7 @@ class MomoRow:
     order_number: str
     applied_pesewas: int
     transaction_id: str | None
+    money_state: str = money_check.CHECKED  # A3: found by the admin, or not (yet)
 
 
 @dataclass(frozen=True)
@@ -312,6 +324,28 @@ def staff_report(database: Database, actor: AuthContext, *, date_from: date, dat
                     who.other_pesewas += payment.applied_pesewas
             if payment.method == MOMO:
                 order_ids.add(payment.order_id)
+        states = money_check.states_of(session, payments)
+        for payment in payments:
+            if (who := person(payment.employee_id)) is not None:
+                state = states[payment.id]
+                if state == money_check.CHECKED:
+                    who.checked_pesewas += payment.applied_pesewas
+                elif state == money_check.NOT_FOUND:
+                    who.not_found_pesewas += payment.applied_pesewas
+                else:
+                    who.awaiting_pesewas += payment.applied_pesewas
+        for handover in session.scalars(select(MoneyHandover).where(_in_range(MoneyHandover.handed_at, date_from, date_to))):
+            if (who := person(handover.employee_id)) is not None:
+                who.handovers += 1
+        checks = session.execute(
+            select(MoneyCheck, MoneyHandover.employee_id)
+            .join(MoneyHandover, MoneyHandover.id == MoneyCheck.handover_id)
+            .where(_in_range(MoneyCheck.checked_at, date_from, date_to))
+        ).all()
+        for check, employee_id in checks:
+            if (who := person(employee_id)) is not None:
+                who.shortfall_pesewas += -min(check.cash_difference_pesewas or 0, 0) + check.missing_pesewas
+                who.momo_not_found_pesewas += check.missing_pesewas
 
         added = session.scalars(
             select(OrderAdjustment).where(_in_range(OrderAdjustment.created_at, date_from, date_to))
@@ -382,6 +416,7 @@ def staff_report(database: Database, actor: AuthContext, *, date_from: date, dat
                 order_number=numbers.get(payment.order_id, ""),
                 applied_pesewas=payment.applied_pesewas,
                 transaction_id=payment.transaction_id,
+                money_state=states[payment.id],
             )
             for payment in payments
             if payment.method == MOMO

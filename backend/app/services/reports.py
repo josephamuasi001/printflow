@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time, timedelta
 
 from sqlalchemy import case, func, select
@@ -16,6 +16,7 @@ from backend.app.models.order import CANCELLED, COLLECTED, ORDER_STATUSES, Order
 from backend.app.models.order_line import OrderLine
 from backend.app.models.payment import Payment
 from backend.app.models.service import Service
+from backend.app.services import money_check
 from backend.app.services import orders as order_service
 
 
@@ -251,6 +252,9 @@ class SummaryReport:
     collected: int
     methods: list[SummaryMethod]
     services: list[SummaryService]
+    # A3: the period's money by the admin's check: checked, not_found,
+    # awaiting_check, not_handed_over (pesewas).
+    money_states: dict[str, int] = field(default_factory=dict)
 
 
 def _granularity(days: int) -> str:
@@ -384,6 +388,7 @@ def summary_report(
     for sid, _name, lines, copies in usage:
         if sid is None:
             services.append(SummaryService(service_id=None, name=None, kind="unpriced", lines=int(lines), copies=int(copies)))
+        money_states = money_check.summary_states(session, date_from, date_to)
 
     return SummaryReport(
         date_from=date_from,
@@ -400,4 +405,5 @@ def summary_report(
             for method, totals in sorted(methods.items(), key=lambda item: -item[1][1])
         ],
         services=services,
+        money_states=money_states,
     )
