@@ -25,6 +25,7 @@ from backend.app.services.documents import storage as document_storage
 from backend.app.services import print_settings as print_settings_service
 from backend.app.services import printing as printing_service
 from backend.app.services import cash_shifts as cash_shift_service
+from backend.app.services import money_check as money_check_service
 from backend.app.services import payments as payment_service
 from backend.app.services import printer_counters as printer_counter_service
 from backend.app.services.print_watch import review as print_watch_review
@@ -217,6 +218,8 @@ def translate_service_errors() -> Iterator[None]:
     except payment_service.PaymentError as error:
         raise ApiError(error.status, error.message, code=error.code) from None
     except cash_shift_service.ShiftError as error:
+        raise ApiError(error.status, error.message, code=error.code) from None
+    except money_check_service.MoneyCheckError as error:
         raise ApiError(error.status, error.message, code=error.code) from None
     except printer_counter_service.CounterError as error:
         raise ApiError(error.status, error.message, code=error.code) from None

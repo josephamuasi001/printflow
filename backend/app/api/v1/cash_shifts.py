@@ -4,7 +4,7 @@
 |--------|------------------------------|-----------------|
 | GET    /cash-shifts/current          | payments.record |
 | POST   /cash-shifts                  | payments.record |
-| POST   /cash-shifts/{id}/close       | payments.record (someone else's: reports.view too, with a note) |
+| POST   /cash-shifts/{id}/close       | payments.record (A1: only an Owner/Admin, own shift; staff hand over at /money) |
 | GET    /cash-shifts                  | reports.view    |
 """
 
