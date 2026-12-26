@@ -74,7 +74,9 @@ def test_real_schema_has_only_the_reviewed_tables() -> None:
     audit log; Phase 5 adds customers (M1) and orders (M2); Phase 6 M1 adds the
     service catalogue and versioned price lists; Phase 7 M1 adds documents;
     M3 the customer upload portal's requests; Phase 8 print attempts; Phase 9
-    payments; Phase 10 cost lists. Phase 12 adds columns only.
+    payments; Phase 10 cost lists. Phase 12 adds columns only. I-series
+    employee photos; T-series printer counters and cash shifts; V-series the
+    print watch; A-series the admin money check.
     Update deliberately per phase."""
     import backend.app.models  # noqa: F401  (registers all models)
 
@@ -105,6 +107,18 @@ def test_real_schema_has_only_the_reviewed_tables() -> None:
         "cost_list_versions",
         "cost_list_service_terms",
         "cost_rates",
+        "employee_photos",
+        "printer_counter_readings",
+        "cash_shifts",
+        "watched_prints",
+        "outside_print_explanations",
+        "print_watch_events",
+        "money_check_start",
+        "money_handovers",
+        "money_handover_payments",
+        "money_self_checks",
+        "money_checks",
+        "money_check_items",
     }
     assert Base.metadata.naming_convention == NAMING_CONVENTION
 

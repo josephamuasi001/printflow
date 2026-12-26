@@ -125,6 +125,42 @@ def open_shift(client: TestClient, who: Any, opening_float: str = "0.00") -> Non
     assert response.status_code == 201, response.text
 
 
+MONEY = "/api/v1/money"
+
+
+def hand_over(client: TestClient, who: Any, employee_id: str | None = None) -> dict[str, Any]:
+    """A1: ``who`` hands over their money (or, as Owner/Admin, someone else's)."""
+    body = {} if employee_id is None else {"employee_id": employee_id}
+    response = client.post(f"{MONEY}/handovers", json=body, headers=who.headers)
+    assert response.status_code == 201, response.text
+    return response.json()
+
+
+def check_handover(
+    client: TestClient,
+    admin: Any,
+    handover_id: str,
+    counted_cash: str | None,
+    *,
+    not_found: tuple[str, ...] = (),
+    note: str | None = None,
+) -> Response:
+    """A1: the admin's check. Every MoMo / bank payment is marked found unless in ``not_found``."""
+    handover = client.get(f"{MONEY}/handovers/{handover_id}", headers=admin.headers)
+    assert handover.status_code == 200, handover.text
+    items = [
+        {"payment_id": p["id"], "found": p["id"] not in not_found}
+        for p in handover.json()["payments"]
+        if p["method"] != "cash"
+    ]
+    body: dict[str, Any] = {"items": items}
+    if counted_cash is not None:
+        body["counted_cash"] = counted_cash
+    if note is not None:
+        body["note"] = note
+    return client.post(f"{MONEY}/handovers/{handover_id}/check", json=body, headers=admin.headers)
+
+
 def momo_id() -> str:
     """T4: a fresh MoMo transaction ID (required and unique)."""
     return "MM" + uuid.uuid4().hex[:12].upper()

@@ -63,7 +63,7 @@ def test_every_route_has_exactly_one_access_marker(settings: Settings) -> None:
         rules = _rules(dependant)
         assert len(rules) == 1, f"{sorted(methods)} {path} has {len(rules)} access markers"
     # Existing routes, Phase 9/10, Phase 11 audit/backup routes, G5 customer-notified, U2 dashboard/today, U3 reports/summary Portal P3 working-copy/prepared-pdf, R2 price-from-choices, S1 shop details, S4 getting-started, M3 move-off, C2 order delete and P7 edit in Word.
-    assert len(routes) == 154  # V4: print watch (4)
+    assert len(routes) == 160  # A1: admin money check (6)
 
 
 def test_marker_check_detects_unmarked_and_double_marked_routes(settings: Settings) -> None:
@@ -126,6 +126,8 @@ def test_route_access_table(settings: Settings) -> None:
     backups_manage = AccessRule("permission", permission=Permission.BACKUPS_MANAGE)
     print_watch_view = AccessRule("permission", permission=Permission.PRINT_WATCH_VIEW)
     print_watch_explain = AccessRule("permission", permission=Permission.PRINT_WATCH_EXPLAIN)
+    money_hand_over = AccessRule("permission", permission=Permission.MONEY_HAND_OVER)
+    money_check = AccessRule("permission", permission=Permission.MONEY_CHECK)
     assert table == {
         ("GET", "/health"): public,
         ("GET", "/api/v1/health"): public,
@@ -185,6 +187,12 @@ def test_route_access_table(settings: Settings) -> None:
         ("POST", "/api/v1/cash-shifts"): payments_record,
         ("POST", "/api/v1/cash-shifts/{shift_id}/close"): payments_record,
         ("GET", "/api/v1/cash-shifts"): reports_view,
+        ("GET", "/api/v1/money/mine"): money_hand_over,
+        ("POST", "/api/v1/money/handovers"): money_hand_over,
+        ("GET", "/api/v1/money/overview"): money_check,
+        ("GET", "/api/v1/money/days/{day}"): money_check,
+        ("GET", "/api/v1/money/handovers/{handover_id}"): money_check,
+        ("POST", "/api/v1/money/handovers/{handover_id}/check"): money_check,
         ("GET", "/api/v1/printer-counters/latest"): printing_run,
         ("POST", "/api/v1/printer-counters"): printing_run,
         ("GET", "/api/v1/printer-counters"): reports_view,
@@ -318,6 +326,7 @@ def test_role_permissions_match_the_agreed_boundaries() -> None:
         "portal.review",  # Phase 7 M3: review customers' portal requests
         "portal.qr",  # show the portal's QR code
         "printing.run",  # Phase 8: print, without upload or removal permission
+        "money.hand_over",  # A1: hand over their money for the admin's check
     }
     # Operators: all OPEN orders (no orders.view_all), move statuses, no editing or cancelling.
     assert {p.value for p in ROLE_PERMISSIONS[Role.OPERATOR]} == {
@@ -348,6 +357,8 @@ def test_role_permissions_match_the_agreed_boundaries() -> None:
         # V-series (owner's decision): only the Owner/Admin sees prints made outside PrintFlow.
         "print_watch.view",
         "print_watch.explain",
+        # A-series (owner's decision): only the Owner/Admin counts and accepts the money.
+        "money.check",
     }
     for role in (Role.CASHIER, Role.OPERATOR):
         assert not admin_only & {p.value for p in ROLE_PERMISSIONS[role]}

@@ -1,4 +1,8 @@
-"""T4: cash shifts (count the drawer in and out) and MoMo transaction IDs."""
+"""T4: cash shifts (count the drawer in and out) and MoMo transaction IDs.
+
+A1 (admin money check): staff no longer close their own shift; they hand
+over and the admin's count closes it (test_money_check.py). Only an
+Owner/Admin closes a shift here, and only their own."""
 
 from __future__ import annotations
 
@@ -13,7 +17,16 @@ from sqlalchemy.exc import IntegrityError
 from backend.app.db.session import Database
 from backend.app.models.cash_shift import CashShift
 from backend.tests.auth_helpers import audit_rows, details_of
-from backend.tests.order_helpers import CASH_SHIFTS, Staff, error_code, momo_id, open_shift, staff  # noqa: F401
+from backend.tests.order_helpers import (  # noqa: F401
+    CASH_SHIFTS,
+    Staff,
+    check_handover,
+    error_code,
+    hand_over,
+    momo_id,
+    open_shift,
+    staff,
+)
 from backend.tests.pricing_helpers import ok
 from backend.tests.test_payments import PAYMENTS, printing, priced_order  # noqa: F401
 
@@ -60,15 +73,25 @@ def test_cash_needs_a_shift_and_the_close_out_shows_the_difference(
     seen = ok(client.get(CASH_SHIFTS, headers=staff.owner.headers))["shifts"][0]
     assert (seen["cash_taken"], seen["cash_payments"], seen["expected"]) == ("70.00", 2, "120.00")
 
-    # The drawer is GH₵2.50 short.
-    closed = ok(close(client, staff.cashier, shift["id"], "117.50"))
-    assert (closed["expected"], closed["counted"], closed["difference"]) == ("120.00", "117.50", "-2.50")
+    # A1: the cashier does not close (or count): they hand over, and the admin's count closes it.
+    assert error_code(close(client, staff.cashier, shift["id"], "117.50")) == (403, "hand_over_instead")
+    assert current(client, staff.cashier) is not None
+
+    # The owner counts their own drawer and closes it. Their drawer is GH₵2.50 short.
+    open_shift(client, staff.owner, "50.00")
+    owner_shift = current(client, staff.owner)
+    assert owner_shift is not None
+    # The owner sees their own expected cash (they are the one who counts).
+    assert (owner_shift["cash_taken"], owner_shift["expected"]) == ("0.00", "50.00")
+    closed = ok(close(client, staff.owner, owner_shift["id"], "47.50"))
+    assert (closed["expected"], closed["counted"], closed["difference"]) == ("50.00", "47.50", "-2.50")
     assert closed["difference_pesewas"] == -250
     assert closed["closed_by"]["id"] == closed["employee"]["id"]
-    assert current(client, staff.cashier) is None
-    assert error_code(close(client, staff.cashier, shift["id"], "117.50")) == (409, "shift_closed")
+    assert current(client, staff.owner) is None
+    assert error_code(close(client, staff.owner, owner_shift["id"], "47.50")) == (409, "shift_closed")
 
     assert [row.action for row in audit_rows(database) if row.action.startswith("cash_shift.")] == [
+        "cash_shift.started",
         "cash_shift.started",
         "cash_shift.closed",
     ]
@@ -77,14 +100,12 @@ def test_cash_needs_a_shift_and_the_close_out_shows_the_difference(
     assert closed_details["closed_for_someone_else"] is False
 
     # A new shift starts from zero.
-    open_shift(client, staff.cashier, "10.00")
-    fresh = current(client, staff.cashier)
-    assert fresh is not None and (fresh["opening_float"], fresh["cash_payments"], fresh["expected"]) == ("10.00", 0, None)
-    owner_view = ok(client.get(f"{CASH_SHIFTS}?open_only=true", headers=staff.owner.headers))["shifts"][0]
-    assert (owner_view["cash_taken"], owner_view["expected"]) == ("0.00", "10.00")
+    open_shift(client, staff.owner, "10.00")
+    fresh = current(client, staff.owner)
+    assert fresh is not None and (fresh["opening_float"], fresh["cash_payments"], fresh["expected"]) == ("10.00", 0, "10.00")
 
 
-def test_owner_closes_someone_elses_shift_only_with_a_note(
+def test_only_the_money_check_closes_someone_elses_shift(
     client: TestClient, staff: Staff  # noqa: F811
 ) -> None:
     open_shift(client, staff.cashier, "20.00")
@@ -98,11 +119,15 @@ def test_owner_closes_someone_elses_shift_only_with_a_note(
     listed = ok(client.get(f"{CASH_SHIFTS}?open_only=true", headers=staff.owner.headers))["shifts"]
     assert [row["id"] for row in listed] == [shift["id"]]
 
-    assert error_code(close(client, staff.owner, shift["id"], "20.00")) == (422, "note_required")
-    closed = ok(close(client, staff.owner, shift["id"], "20.00", note="Cashier left without closing"))
-    assert closed["difference"] == "0.00"
+    # The owner no longer closes it here, even with a note: they hand over for the cashier and check.
+    refused = close(client, staff.owner, shift["id"], "20.00", note="Cashier left without closing")
+    assert error_code(refused) == (409, "check_instead")
+    handover = hand_over(client, staff.owner, shift["employee"]["id"])
+    assert handover["handed_by"]["id"] != handover["employee"]["id"]
+    ok(check_handover(client, staff.owner, handover["id"], "20.00"))
+    closed = ok(client.get(f"{CASH_SHIFTS}?open_only=false", headers=staff.owner.headers))["shifts"][0]
+    assert (closed["id"], closed["difference"], closed["counted"]) == (shift["id"], "0.00", "20.00")
     assert closed["closed_by"]["id"] != closed["employee"]["id"]
-    assert closed["close_note"] == "Cashier left without closing"
 
 
 def test_bad_amounts_are_refused(client: TestClient, staff: Staff) -> None:  # noqa: F811
@@ -198,7 +223,8 @@ def test_the_database_enforces_shifts_and_ids_and_keeps_closed_shifts(
         with database.transaction() as session:
             _copy_payment(session, cash_id, cash_shift_id=uuid.UUID(owner_shift["id"]).hex)
 
-    ok(close(client, staff.cashier, shift["id"], "6.00"))
+    # A1: the cashier hands over; the admin counts GH₵6.00 (float 5 + cash 1), which closes the shift.
+    ok(check_handover(client, staff.owner, hand_over(client, staff.cashier)["id"], "6.00"))
     shift_id = uuid.UUID(shift["id"])
     for statement in (
         update(CashShift).where(CashShift.id == shift_id).values(counted_pesewas=99999),

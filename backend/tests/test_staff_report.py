@@ -11,9 +11,18 @@ from sqlalchemy import select
 from backend.app.core.config import Settings
 from backend.app.db.session import Database
 from backend.app.models.print_attempt import PrintAttempt
-from backend.tests.order_helpers import ORDERS, Staff, error_code, new_order, open_shift, staff  # noqa: F401
+from backend.tests.order_helpers import (  # noqa: F401
+    ORDERS,
+    Staff,
+    check_handover,
+    error_code,
+    hand_over,
+    new_order,
+    open_shift,
+    staff,
+)
 from backend.tests.pricing_helpers import ok
-from backend.tests.test_cash_shifts import close, current, take
+from backend.tests.test_cash_shifts import current, take
 from backend.tests.test_payments import printing, priced_order  # noqa: F401
 from backend.tests.test_print_records import _file, _sent, _start
 
@@ -53,7 +62,9 @@ def test_the_staff_report_shows_each_persons_day(
     ok(take(client, staff.cashier, order["id"], "mobile_money", "10.00", transaction_id="MP100200"), 201)
     shift = current(client, staff.cashier)
     assert shift is not None
-    ok(close(client, staff.cashier, shift["id"], "29.00"))  # GH₵1.00 short
+    # A1: the cashier hands over; the owner counts GH₵29.00: GH₵1.00 short.
+    handover = hand_over(client, staff.cashier)
+    ok(check_handover(client, staff.owner, handover["id"], "29.00", note="One cedi short"))
 
     other = new_order(client, staff.cashier)
     ok(client.post(f"{ORDERS}/{other['id']}/cancel", json={"version": other["version"], "reason": "Customer left"}, headers=staff.owner.headers))
