@@ -14,6 +14,15 @@ from backend.app.models.document import DOCUMENT_TRIGGERS, Document
 from backend.app.models.employee import Employee
 from backend.app.models.employee_photo import EmployeePhoto
 from backend.app.models.employee_session import EmployeeSession
+from backend.app.models.money_check import (
+    MONEY_CHECK_TRIGGERS,
+    MoneyCheck,
+    MoneyCheckItem,
+    MoneyCheckStart,
+    MoneyHandover,
+    MoneyHandoverPayment,
+    MoneySelfCheck,
+)
 from backend.app.models.order import ORDER_TRIGGERS, Order
 from backend.app.models.order_adjustment import ORDER_ADJUSTMENT_TRIGGERS, OrderAdjustment
 from backend.app.models.order_event import ORDER_EVENT_TRIGGERS, OrderEvent
@@ -62,6 +71,8 @@ PROTECTED_TABLE_TRIGGERS: dict[str, frozenset[str]] = {
     # V-series: every print the watch saw, explanations and watch events are
     # never changed or deleted.
     **PRINT_WATCH_TRIGGERS,
+    # A-series: hand-overs and the admin's money checks are never changed or deleted.
+    **MONEY_CHECK_TRIGGERS,
     # Phase 10: published internal cost lists are immutable.
     **COST_LIST_TRIGGERS,
 }
@@ -78,6 +89,12 @@ __all__ = [
     "Document",
     "Employee",
     "EmployeePhoto",
+    "MoneyCheck",
+    "MoneyCheckItem",
+    "MoneyCheckStart",
+    "MoneyHandover",
+    "MoneyHandoverPayment",
+    "MoneySelfCheck",
     "EmployeeSession",
     "Order",
     "OrderAdjustment",

@@ -54,6 +54,13 @@ class Permission(StrEnum):
     # was (shop use, test page, an order, other).
     PRINT_WATCH_VIEW = "print_watch.view"
     PRINT_WATCH_EXPLAIN = "print_watch.explain"
+    # A-series admin money check (owner's decision): staff money stays
+    # "awaiting admin check" until the Owner/Admin has counted the cash and
+    # checked Mobile Money / bank against the statement. Hand over: give your
+    # day's money (drawer, MoMo, bank) to the admin, without counting it.
+    # Check: count, tick off, accept (Owner/Admin only).
+    MONEY_HAND_OVER = "money.hand_over"
+    MONEY_CHECK = "money.check"
     # Front desk
     CUSTOMERS_VIEW = "customers.view"
     CUSTOMERS_MANAGE = "customers.manage"
@@ -120,6 +127,8 @@ ROLE_PERMISSIONS: dict[Role, frozenset[Permission]] = {
             # Owner/Admin only) and no orders.adjust (no staff discounts).
             Permission.PAYMENTS_RECORD,
             Permission.RECEIPTS_ISSUE,
+            # A-series: hand the day's money to the Owner/Admin (no counting, no checking).
+            Permission.MONEY_HAND_OVER,
             Permission.PRICING_VIEW,
             # Phase 7: see documents. Uploading (documents.manage) stays
             # separate from Phase 8 printing and is not granted.

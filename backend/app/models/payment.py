@@ -17,11 +17,13 @@ PAYMENT_METHODS = ("cash", "mobile_money", "bank_transfer")
 PAYMENT_TRIGGERS: frozenset[str] = frozenset(
     # trg_payments_not_on_deleted_order: migration 0015 (C2).
     # trg_payments_record_needs: migration 0018 (T4).
+    # trg_payments_not_into_handed_over_shift: migration 0021 (admin money check).
     {
         "trg_payments_no_update",
         "trg_payments_no_delete",
         "trg_payments_not_on_deleted_order",
         "trg_payments_record_needs",
+        "trg_payments_not_into_handed_over_shift",
     }
 )
 
