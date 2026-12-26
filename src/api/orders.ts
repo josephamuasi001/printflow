@@ -239,6 +239,8 @@ export interface OrderProgress {
   paid_pesewas?: number | null;
   balance_pesewas?: number | null;
   balance?: string | null;
+  /** A1: paid money waits for the Owner/Admin's check (only for viewers who see prices). */
+  money_state?: "checked" | "not_found" | "awaiting_check" | null;
 }
 
 export interface PortalRequestRef {

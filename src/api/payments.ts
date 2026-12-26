@@ -1,4 +1,5 @@
 import { apiRequest } from "./client";
+import type { MoneyState } from "./money";
 
 export type PaymentMethod = "cash" | "mobile_money" | "bank_transfer";
 
@@ -29,11 +30,15 @@ export interface PaymentRecord {
   transaction_id: string | null;
   employee: { id: string; full_name: string | null };
   created_at: string;
+  /** A1: confirmed only when the Owner/Admin has checked it. */
+  money_state: MoneyState;
 }
 
 export interface PaymentHistory {
   order: PaymentOrder;
   payments: PaymentRecord[];
+  /** A1: the order's money; null when nothing is paid. */
+  money_state: Exclude<MoneyState, "not_handed_over"> | null;
 }
 
 export interface PaymentPage {
