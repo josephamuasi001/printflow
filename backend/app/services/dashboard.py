@@ -17,6 +17,8 @@ What each employee gets follows the permissions they already have:
 * ``print_watch.view`` (Owner/Admin, V4): a warning line about prints made
   outside PrintFlow that nobody has explained yet, and whether PrintFlow is
   watching. No file names.
+* ``money.check`` (Owner/Admin, A3): staff money waiting for the admin's
+  check, and money staff still hold (not handed over).
 
 Activity comes from the order history (``order_events``), which never
 stores customer names, phones, notes or file names. Staff-typed reasons are
@@ -43,6 +45,7 @@ from backend.app.models.order_event import OrderEvent
 from backend.app.models.payment import Payment
 from backend.app.services import orders as order_service
 from backend.app.services import staff_report
+from backend.app.services import money_check
 from backend.app.services.print_watch import review as watch_review
 
 BLOCK_HOURS = 4
@@ -102,6 +105,8 @@ class TodayOverview:
     printed_unpaid: list[staff_report.UnpaidRow] | None = None
     # V4: prints made outside PrintFlow (Owner/Admin).
     print_watch: watch_review.Warning | None = None
+    # A3: money waiting for the admin's check (Owner/Admin).
+    money_check: money_check.Warning | None = None
 
 
 def _visible(permissions: Collection[Permission]) -> ColumnElement[bool]:
@@ -195,6 +200,7 @@ def today_overview(database: Database, actor: AuthContext, *, now: datetime | No
         payments: list[TodayPayment] | None = None
         printed_unpaid: list[staff_report.UnpaidRow] | None = None
         watch_warning = watch_review.warning(session, current) if Permission.PRINT_WATCH_VIEW in permissions else None
+        money_warning = money_check.warning(session) if Permission.MONEY_CHECK in permissions else None
         if Permission.PAYMENTS_RECORD in permissions:
             printed_unpaid = staff_report.printed_unpaid(session)
             rows = session.execute(
@@ -232,4 +238,5 @@ def today_overview(database: Database, actor: AuthContext, *, now: datetime | No
         payments=payments,
         printed_unpaid=printed_unpaid,
         print_watch=watch_warning,
+        money_check=money_warning,
     )

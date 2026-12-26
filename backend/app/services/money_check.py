@@ -552,41 +552,71 @@ def overview(database: Database, actor: AuthContext) -> Overview:
     """Owner/Admin: who still holds money, and the hand-overs waiting for a check."""
     with database.read() as session:
         order_service._fresh_actor(session, actor, Permission.MONEY_CHECK)
-        start = started_at(session)
-        holders = set(
-            session.scalars(
-                select(Payment.employee_id).where(
-                    Payment.created_at >= start,
-                    Payment.id.not_in(select(MoneyHandoverPayment.payment_id)),
-                    Payment.id.not_in(select(MoneySelfCheck.payment_id)),
-                )
-            )
-        ) | set(
-            session.scalars(
-                select(CashShift.employee_id).where(
-                    CashShift.closed_at.is_(None), CashShift.id.not_in(select(MoneyHandover.cash_shift_id).where(MoneyHandover.cash_shift_id.is_not(None)))
-                )
+        return overview_in(session)
+
+
+@dataclass(frozen=True)
+class Warning:
+    """The Owner/Admin's dashboard line (A3)."""
+
+    awaiting_handovers: int
+    awaiting_pesewas: int  # takings waiting for the check (not the float)
+    people_holding: int  # staff with money not handed over yet
+    held_pesewas: int
+    oldest_at: datetime | None  # the oldest money not yet checked
+
+
+def warning(session: Session) -> Warning:
+    view = overview_in(session)
+    times = [h.handover.handed_at for h in view.awaiting_check] + [
+        p.pending.oldest_at for p in view.not_handed_over if p.pending.oldest_at is not None
+    ]
+    return Warning(
+        awaiting_handovers=len(view.awaiting_check),
+        awaiting_pesewas=view.awaiting_pesewas,
+        people_holding=len(view.not_handed_over),
+        held_pesewas=view.not_handed_over_pesewas,
+        oldest_at=min(times) if times else None,
+    )
+
+
+def overview_in(session: Session) -> Overview:
+    """Who still holds money, and the hand-overs waiting for a check (inside a session)."""
+    start = started_at(session)
+    holders = set(
+        session.scalars(
+            select(Payment.employee_id).where(
+                Payment.created_at >= start,
+                Payment.id.not_in(select(MoneyHandoverPayment.payment_id)),
+                Payment.id.not_in(select(MoneySelfCheck.payment_id)),
             )
         )
-        names = _names(session, holders)
-        people = []
-        for employee_id in holders:
-            employee = session.get(Employee, employee_id)
-            if employee is None or Permission.MONEY_CHECK in permissions_for(employee.role):
-                continue  # an Owner/Admin's own money is checked when recorded
-            pending = pending_for(session, employee_id)
-            if not pending.empty:
-                people.append(PersonPending(employee_id, names.get(employee_id, ""), pending))
-        people.sort(key=lambda p: (p.pending.oldest_at or clock.utc_now(), p.name.lower()))
-        waiting = [
-            _view(session, h)
-            for h in session.scalars(
-                select(MoneyHandover)
-                .where(MoneyHandover.id.not_in(select(MoneyCheck.handover_id)))
-                .order_by(MoneyHandover.handed_at)
+    ) | set(
+        session.scalars(
+            select(CashShift.employee_id).where(
+                CashShift.closed_at.is_(None), CashShift.id.not_in(select(MoneyHandover.cash_shift_id).where(MoneyHandover.cash_shift_id.is_not(None)))
             )
-        ]
-        return Overview(not_handed_over=people, awaiting_check=waiting)
+        )
+    )
+    names = _names(session, holders)
+    people = []
+    for employee_id in holders:
+        employee = session.get(Employee, employee_id)
+        if employee is None or Permission.MONEY_CHECK in permissions_for(employee.role):
+            continue  # an Owner/Admin's own money is checked when recorded
+        pending = pending_for(session, employee_id)
+        if not pending.empty:
+            people.append(PersonPending(employee_id, names.get(employee_id, ""), pending))
+    people.sort(key=lambda p: (p.pending.oldest_at or clock.utc_now(), p.name.lower()))
+    waiting = [
+        _view(session, h)
+        for h in session.scalars(
+            select(MoneyHandover)
+            .where(MoneyHandover.id.not_in(select(MoneyCheck.handover_id)))
+            .order_by(MoneyHandover.handed_at)
+        )
+    ]
+    return Overview(not_handed_over=people, awaiting_check=waiting)
 
 
 def day_view(database: Database, actor: AuthContext, *, day: date) -> DayView:

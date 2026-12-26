@@ -78,6 +78,14 @@ class PrintWatchWarningOut(BaseModel):
     problems_today: int
 
 
+class MoneyCheckWarningOut(BaseModel):
+    awaiting_handovers: int
+    awaiting_pesewas: int
+    people_holding: int
+    held_pesewas: int
+    oldest_at: datetime | None
+
+
 class TodayOut(BaseModel):
     day: date
     orders_today: int
@@ -94,6 +102,8 @@ class TodayOut(BaseModel):
     printed_unpaid: list[PrintedUnpaidOut] | None = None
     # V4: prints made outside PrintFlow (print_watch.view; else null).
     print_watch: PrintWatchWarningOut | None = None
+    # A3: money waiting for the admin's check (money.check; else null).
+    money_check: MoneyCheckWarningOut | None = None
 
 
 def _database(request: Request) -> Database:
@@ -163,4 +173,5 @@ def get_today(
             for row in today.printed_unpaid
         ],
         print_watch=None if today.print_watch is None else PrintWatchWarningOut(**today.print_watch.__dict__),
+        money_check=None if today.money_check is None else MoneyCheckWarningOut(**today.money_check.__dict__),
     )
