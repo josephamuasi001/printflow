@@ -4528,3 +4528,15 @@ button.topbar__user:hover {
 .watch-table tbody th > .muted {
   white-space: normal;
 }
+
+/* --- A2: admin money check on the order's payment history --- */
+.payment-history__line {
+  display: block;
+  margin-top: 4px;
+}
+
+.badge--small-plain {
+  padding: 2px 8px;
+  font-size: 11px;
+  white-space: normal;
+}

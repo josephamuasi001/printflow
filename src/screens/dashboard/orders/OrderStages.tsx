@@ -109,7 +109,15 @@ function stepStates(order: Order, costReviewed: boolean): { key: StepKey; label:
       else note = plural(progress.files_required, "file");
     }
     if (step.key === "cost" && order.pricing?.total_pesewas != null && state !== "waiting") note = formatPesewas(order.pricing.total_pesewas);
-    if (step.key === "payment" && progress.fully_paid) note = "Paid";
+    if (step.key === "payment" && progress.fully_paid) {
+      // A2: paid money is confirmed only by the admin's check.
+      note =
+        progress.money_state === "awaiting_check"
+          ? "Paid – awaiting admin check"
+          : progress.money_state === "not_found"
+            ? "Paid – not found by admin"
+            : "Paid";
+    }
     return { ...step, state, note };
   });
 }
@@ -280,7 +288,12 @@ export function OrderStepPanel(props: StepPanelProps) {
     case "payment":
       title = "Payment";
       if (progress.fully_paid) {
-        body = "The order is fully paid.";
+        body =
+          progress.money_state === "awaiting_check"
+            ? "The order is fully paid. The money is awaiting the admin's check; the customer can still collect."
+            : progress.money_state === "not_found"
+              ? "The order is marked paid, but the admin did not find part of the payment. See the admin's note."
+              : "The order is fully paid.";
         action = allowedTo("ready_for_pickup") ? (
           <button type="button" className="button" disabled={busy} onClick={() => moveTo("ready_for_pickup", "Order complete: ready for pickup.")}>
             {busy ? "Saving…" : "Complete order"}

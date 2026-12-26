@@ -8,6 +8,7 @@ import {
   type PaymentReceipt,
 } from "../../../api/payments";
 import { ApiError } from "../../../api/client";
+import { MONEY_STATE_LABELS, type MoneyState } from "../../../api/money";
 import { getShop, type ShopProfile } from "../../../api/shop";
 import { FormError, Notice, type ErrorView } from "../../../components/Form";
 import { formatDateTime } from "../../../utils/format";
@@ -25,6 +26,21 @@ interface Props {
   online?: boolean;
   momoClaimId?: string | null;
 }
+
+const MONEY_BADGE: Record<MoneyState, string> = {
+  checked: "badge badge--ok",
+  not_found: "badge badge--error",
+  awaiting_check: "badge badge--warn",
+  not_handed_over: "badge badge--warn",
+};
+
+// Short, for the payment history table (the full words are in the title).
+const MONEY_SHORT: Record<MoneyState, string> = {
+  checked: "Checked",
+  not_found: "Not found",
+  awaiting_check: "Awaiting check",
+  not_handed_over: "Not handed over",
+};
 
 const METHOD_OPTIONS: { value: PaymentMethod; label: string }[] = [
   { value: "cash", label: "Cash" },
@@ -116,7 +132,11 @@ export function OrderPaymentsPanel({ history, loadError, canIssueReceipt, onUpda
           <dt>Order total</dt>
           <dd>{formatPesewas(order.total_pesewas)}</dd>
           <dt>Paid</dt>
-          <dd>{formatPesewas(order.paid_pesewas)}</dd>
+          <dd>
+            {formatPesewas(order.paid_pesewas)}
+            {history.money_state === "awaiting_check" && <span className="muted"> – awaiting admin check</span>}
+            {history.money_state === "not_found" && <span className="muted"> – part not found by admin</span>}
+          </dd>
           <dt>Balance due</dt>
           <dd><strong>{formatPesewas(balance)}</strong></dd>
         </dl>
@@ -219,7 +239,12 @@ export function OrderPaymentsPanel({ history, loadError, canIssueReceipt, onUpda
             </button>
           </form>
         )}
-        {balance === 0 && <p className="notice" role="status">This order is fully paid.</p>}
+        {balance === 0 && (
+          <p className="notice" role="status">
+            This order is fully paid.
+            {history.money_state === "awaiting_check" && " The money is awaiting the admin's check; the customer can still collect."}
+          </p>
+        )}
 
         <h3>Payment history</h3>
         {history.payments.length === 0 ? (
@@ -241,10 +266,19 @@ export function OrderPaymentsPanel({ history, loadError, canIssueReceipt, onUpda
               <tbody>
                 {history.payments.map((payment) => (
                   <tr key={payment.id}>
-                    <td>{formatDateTime(payment.created_at)}<span className="muted">{payment.employee.full_name}</span></td>
+                    <td>
+                      {formatDateTime(payment.created_at)}
+                      <span className="muted payment-history__line">{payment.employee.full_name}</span>
+                    </td>
                     <td>
                       {payment.method_label}
                       {payment.transaction_id && <span className="muted"> · {payment.transaction_id}</span>}
+                      {/* A2: confirmed only by the admin's check. */}
+                      <span className="payment-history__line">
+                        <span className={`${MONEY_BADGE[payment.money_state]} badge--small-plain`} title={MONEY_STATE_LABELS[payment.money_state]}>
+                          {MONEY_SHORT[payment.money_state]}
+                        </span>
+                      </span>
                     </td>
                     <td className="table__amount">{formatPesewas(payment.received_pesewas)}</td>
                     <td className="table__amount">{formatPesewas(payment.change_pesewas)}</td>
