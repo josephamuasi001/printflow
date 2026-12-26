@@ -94,3 +94,80 @@ export function getMyMoney(): Promise<MyMoney> {
 export function handOver(): Promise<Handover> {
   return apiRequest(`${MONEY}/handovers`, { method: "POST", body: {} });
 }
+
+// --- The Owner/Admin's side (A3) ------------------------------------------------------------------
+
+export interface MoneyCheckWarning {
+  awaiting_handovers: number;
+  /** Takings waiting for the check (not the float). */
+  awaiting_pesewas: number;
+  /** Staff with money not handed over yet. */
+  people_holding: number;
+  held_pesewas: number;
+  oldest_at: string | null;
+}
+
+export interface PersonPending {
+  employee: EmployeeRef;
+  pending: PendingMoney;
+}
+
+export interface MoneyOverview {
+  not_handed_over: PersonPending[];
+  not_handed_over_pesewas: number;
+  awaiting_check: Handover[];
+  awaiting_pesewas: number;
+}
+
+export interface PersonDay {
+  employee: EmployeeRef;
+  payments: number;
+  checked_pesewas: number;
+  not_found_pesewas: number;
+  awaiting_check_pesewas: number;
+  not_handed_over_pesewas: number;
+  /** From the admin's checks made this day. */
+  cash_difference_pesewas: number;
+  missing_pesewas: number;
+}
+
+export interface MoneyDay {
+  day: string;
+  payments: number;
+  /** Every payment of the day is checked (or found missing). */
+  accepted: boolean;
+  accepted_at: string | null;
+  people: PersonDay[];
+  handovers: Handover[];
+}
+
+export function getMoneyOverview(signal?: AbortSignal): Promise<MoneyOverview> {
+  return apiRequest(`${MONEY}/overview`, { signal });
+}
+
+export function getMoneyDay(day: string, signal?: AbortSignal): Promise<MoneyDay> {
+  return apiRequest(`${MONEY}/days/${encodeURIComponent(day)}`, { signal });
+}
+
+/** Owner/Admin: hand over for someone who left without doing it. */
+export function handOverFor(employeeId: string): Promise<Handover> {
+  return apiRequest(`${MONEY}/handovers`, { method: "POST", body: { employee_id: employeeId } });
+}
+
+export interface CheckInput {
+  /** Required when the hand-over holds a cash shift; typed as on the drawer count. */
+  countedCash?: string;
+  /** Every Mobile Money / bank payment of the hand-over: found in the statement or not. */
+  found: Record<string, boolean>;
+  note?: string;
+}
+
+/** Owner/Admin: count, tick off and accept a hand-over, once. */
+export function checkHandover(handoverId: string, input: CheckInput): Promise<Handover> {
+  const body: Record<string, unknown> = {
+    items: Object.entries(input.found).map(([payment_id, found]) => ({ payment_id, found })),
+  };
+  if (input.countedCash?.trim()) body.counted_cash = input.countedCash.trim();
+  if (input.note?.trim()) body.note = input.note.trim();
+  return apiRequest(`${MONEY}/handovers/${encodeURIComponent(handoverId)}/check`, { method: "POST", body });
+}

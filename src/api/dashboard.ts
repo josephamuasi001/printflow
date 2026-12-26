@@ -8,6 +8,7 @@
  */
 
 import { apiRequest } from "./client";
+import type { MoneyCheckWarning } from "./money";
 import type { PrintWatchWarning } from "./printWatch";
 import type { OrderSource, OrderStatus } from "./orders";
 
@@ -63,6 +64,8 @@ export interface TodayOverview {
   printed_unpaid?: PrintedUnpaid[] | null;
   /** V4: prints made outside PrintFlow; null for everyone but the Owner/Admin. */
   print_watch?: PrintWatchWarning | null;
+  /** A3: money waiting for the admin's check; null for everyone but the Owner/Admin. */
+  money_check?: MoneyCheckWarning | null;
 }
 
 export interface PrintedUnpaid {

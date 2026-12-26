@@ -1,4 +1,5 @@
 import { apiRequest } from "./client";
+import type { MoneyState } from "./money";
 
 /** T4: a cash shift. Start by counting the drawer, close by counting it again. */
 export interface EmployeeRef {
@@ -108,6 +109,15 @@ export interface StaffPerson {
   /** V4: prints made outside PrintFlow while this person was signed in. */
   outside_prints?: number;
   outside_value_pesewas?: number;
+  /** A3: the money they took, by the admin's check. */
+  checked_pesewas?: number;
+  /** Handed over and not checked yet, or not handed over. */
+  awaiting_pesewas?: number;
+  not_found_pesewas?: number;
+  handovers?: number;
+  /** Cash short plus MoMo / bank not found, in the admin's checks. */
+  shortfall_pesewas?: number;
+  momo_not_found_pesewas?: number;
 }
 
 /** V4: a print made outside PrintFlow (no file name here; see Outside prints). */
@@ -137,7 +147,7 @@ export interface StaffReport {
   /** V4: null when the reader may not see the print watch. */
   outside_prints?: StaffOutsidePrint[] | null;
   reprints: (OrderRow & { pages: number; reason: string })[];
-  momo: (OrderRow & { applied_pesewas: number; transaction_id: string | null })[];
+  momo: (OrderRow & { applied_pesewas: number; transaction_id: string | null; money_state?: MoneyState })[];
   called_off: (OrderRow & { what: "cancelled" | "rejected" | "deleted"; reason: string | null })[];
   adjustments: (OrderRow & { kind: string; voided: boolean; reason: string })[];
   shifts: {

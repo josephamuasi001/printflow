@@ -155,6 +155,8 @@ export interface SummaryReport {
   collected: number;
   methods: { method: string; method_label: string; payments: number; applied_pesewas: number }[];
   services: { service_id: string | null; name: string | null; kind: "service" | "unpriced" | "other"; lines: number; copies: number }[];
+  /** A3: the period's money by the admin's check (pesewas). */
+  money_states?: Partial<Record<"checked" | "not_found" | "awaiting_check" | "not_handed_over", number>>;
 }
 
 /** Without `dateFrom`: all time, from the first recorded order or payment. */
