@@ -232,9 +232,13 @@ def order_money_state(session: Session, order_id: uuid.UUID) -> str | None:
     """The order's money: ``checked``, ``not_found``, ``awaiting_check`` (any
     payment not checked yet), or None when nothing was paid."""
     payments = list(session.scalars(select(Payment).where(Payment.order_id == order_id)))
-    if not payments:
+    return order_state_from(states_of(session, payments).values())
+
+
+def order_state_from(payment_states: Iterable[str]) -> str | None:
+    states = set(payment_states)
+    if not states:
         return None
-    states = set(states_of(session, payments).values())
     if NOT_FOUND in states:
         return NOT_FOUND
     if states & {AWAITING_CHECK, NOT_HANDED_OVER}:

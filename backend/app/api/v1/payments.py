@@ -61,11 +61,15 @@ class PaymentEntryOut(_Out):
     # T4: the Mobile Money transaction ID (or bank reference); null for cash
     # and for payments recorded before 0.7.0.
     transaction_id: str | None = None
+    # A1: checked / not_found / awaiting_check / not_handed_over.
+    money_state: Literal["checked", "not_found", "awaiting_check", "not_handed_over"] = "checked"
 
 
 class PaymentHistoryOut(_Out):
     order: PaymentOrderOut
     payments: list[PaymentEntryOut]
+    # A1: paid money is confirmed only when the Owner/Admin has checked it.
+    money_state: Literal["checked", "not_found", "awaiting_check"] | None = None
 
 
 class PaymentPageOut(_Out):
@@ -130,6 +134,7 @@ def _entry_out(entry: payments.PaymentEntry) -> PaymentEntryOut:
         employee=EmployeeRef(id=payment.employee_id, full_name=entry.employee_name),
         transaction_id=payment.transaction_id,
         created_at=payment.created_at,
+        money_state=entry.money_state,  # type: ignore[arg-type]
     )
 
 
@@ -137,6 +142,7 @@ def _history_out(history: payments.PaymentHistory) -> PaymentHistoryOut:
     return PaymentHistoryOut(
         order=PaymentOrderOut.model_validate(history.order),
         payments=[_entry_out(entry) for entry in history.payments],
+        money_state=history.money_state,  # type: ignore[arg-type]
     )
 
 

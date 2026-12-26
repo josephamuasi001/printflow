@@ -77,6 +77,8 @@ class Progress:
     next_file_id: uuid.UUID | None = None
     next_file_name: str | None = None
     next_file_ready: bool = False  # prepared and printable now
+    # A1: the money paid: checked / not_found / awaiting_check, None when nothing paid.
+    money_state: str | None = None
 
     @property
     def all_printed(self) -> bool:
@@ -185,7 +187,15 @@ def progress_of(session: Session, order: Order) -> Progress:
         next_file_ready=bool(
             next_file and next_file.status == document_model.READY and next_file.prepared_key is not None
         ),
+        money_state=_money_state(session, order.id) if paid else None,
     )
+
+
+def _money_state(session: Session, order_id: uuid.UUID) -> str | None:
+    # Imported here: money_check uses the orders service, which uses this module.
+    from backend.app.services import money_check
+
+    return money_check.order_money_state(session, order_id)
 
 
 # --- the customer's view -----------------------------------------------------------------------------

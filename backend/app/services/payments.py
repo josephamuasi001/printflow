@@ -53,6 +53,8 @@ class PaymentError(Exception):
 class PaymentEntry:
     payment: Payment
     employee_name: str
+    # A1: checked / not_found / awaiting_check / not_handed_over (money_check.py).
+    money_state: str = money_check.CHECKED
 
 
 @dataclass(frozen=True)
@@ -70,6 +72,8 @@ class PaymentOrder:
 class PaymentHistory:
     order: PaymentOrder
     payments: list[PaymentEntry]
+    # A1: the order's money: checked, not_found, awaiting_check, or None (nothing paid).
+    money_state: str | None = None
 
 
 @dataclass(frozen=True)
@@ -124,9 +128,11 @@ def _payment_history(session: Session, order: Order) -> PaymentHistory:
         .where(Payment.order_id == order.id)
         .order_by(Payment.created_at, Payment.id)
     ).all()
+    states = money_check.states_of(session, [payment for payment, _name in rows])
     return PaymentHistory(
         order=_order_summary(session, order),
-        payments=[PaymentEntry(payment, employee_name) for payment, employee_name in rows],
+        payments=[PaymentEntry(payment, employee_name, states[payment.id]) for payment, employee_name in rows],
+        money_state=money_check.order_state_from(states.values()),
     )
 
 

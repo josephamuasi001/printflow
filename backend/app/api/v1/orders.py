@@ -335,6 +335,8 @@ class OrderProgressOut(BaseModel):
     paid_pesewas: int | None = None
     balance_pesewas: int | None = None
     balance: str | None = None
+    # A1: paid money waits for the Owner/Admin's check (only for viewers with pricing.view).
+    money_state: Literal["checked", "not_found", "awaiting_check"] | None = None
 
 
 class PortalRequestOut(BaseModel):
@@ -747,6 +749,7 @@ def _progress_out(detail: order_service.OrderDetail, permissions: Collection[Per
         out.paid_pesewas = progress.paid_pesewas
         out.balance_pesewas = progress.balance_pesewas
         out.balance = _amount(progress.balance_pesewas)
+        out.money_state = progress.money_state  # type: ignore[assignment]
     return out
 
 

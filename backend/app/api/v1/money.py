@@ -103,6 +103,8 @@ class MineOut(BaseModel):
     pending: PendingOut
     waiting: list[HandoverOut]
     can_take_cash: bool
+    # Owner/Admin: their own money is checked when recorded; they close their own shift.
+    checks_own_money: bool
 
 
 class PersonPendingOut(BaseModel):
@@ -244,6 +246,7 @@ def mine(request: Request, response: Response, auth: AuthContext = require(Permi
         pending=pending_out(view.pending, blind=blind),
         waiting=[handover_out(h, blind=blind) for h in view.waiting],
         can_take_cash=view.can_take_cash,
+        checks_own_money=not blind,
     )
 
 
