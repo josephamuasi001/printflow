@@ -1,6 +1,7 @@
-PrintFlow 0.9.0: outside prints
-- PrintFlow now notes every print made on this PC without PrintFlow: the file name, pages, copies, colour or black and white, paper, printer, Windows user, who was signed in, and what it would have cost (Business, Outside prints; Owner/Admin only).
-- The Owner/Admin explains each one once (the shop's own use, a test page, part of an order, something else). Explanations cannot be changed.
-- PrintFlow starts with Windows and keeps watching beside the clock; closing the window only hides it. Times nobody was watching are recorded.
-- Press "Set up Windows" once on the Outside prints page (it asks for an administrator's approval) so quick prints, and prints made while PrintFlow was closed, are caught too.
-- The dashboard warns about unexplained outside prints, and the staff report shows them per person.
+PrintFlow 0.10.0: the admin money check
+- Money staff take is now "awaiting admin check" until the Owner/Admin has counted it. Orders still show as paid and customers still collect; the order says "Paid – awaiting admin check".
+- Staff no longer count or close their own cash shift. They press "Hand over my money" on the Payments page; after that they take no cash until the admin has checked (Mobile Money and bank transfers still work).
+- Business → Money check (Owner/Admin only): count the cash, find each Mobile Money and bank payment in the shop's statement, and accept. Any difference needs a note and is recorded against that person. A day shows "Day accepted" when every payment is checked.
+- If someone left without handing over, the admin can hand over for them and check it.
+- The dashboard, the staff report and the Reports page show money checked, awaiting the check, and not found.
+- Payments from before this update count as already checked. The Owner/Admin's own payments are checked when recorded.
