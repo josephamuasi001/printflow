@@ -34,6 +34,8 @@ export function OnlineOrderingTab({ canManage, explain }: Props) {
   const [qr, setQr] = useState<{ svg: Blob; image: string; url: string } | null>(null);
   const [error, setError] = useState<ErrorView | null>(null);
   const [message, setMessage] = useState<string | null>(null);
+  // What is ticked in Settings now (saved or not): Live shows the token box at once.
+  const [pickedMode, setPickedMode] = useState<OnlineMode | null>(null);
   const qrFor = useRef<string | null>(null); // the link the QR code shows (fetched again only when it changes)
 
   const show = useCallback(
@@ -139,9 +141,15 @@ export function OnlineOrderingTab({ canManage, explain }: Props) {
       </section>
 
       {canManage && (
-        <SettingsForm key={`${status.enabled}-${status.mode}-${status.hostname}-${status.port}`} status={status} explain={explain} onSaved={saved} />
+        <SettingsForm
+          key={`${status.enabled}-${status.mode}-${status.hostname}-${status.port}`}
+          status={status}
+          explain={explain}
+          onSaved={saved}
+          onModeChange={setPickedMode}
+        />
       )}
-      {canManage && status.mode === "live" && <TokenForm status={status} explain={explain} onSaved={saved} />}
+      {canManage && (pickedMode ?? status.mode) === "live" && <TokenForm status={status} explain={explain} onSaved={saved} />}
       {canManage && (
         <section className="panel">
           <LiveGuide port={status.port} />
@@ -219,13 +227,16 @@ function SettingsForm({
   status,
   explain,
   onSaved,
+  onModeChange,
 }: {
   status: OnlineStatus;
   explain: (error: unknown) => ErrorView;
   onSaved: (next: OnlineStatus, message: string) => Promise<void>;
+  onModeChange: (mode: OnlineMode) => void;
 }) {
   const [enabled, setEnabled] = useState(status.enabled);
   const [mode, setMode] = useState<OnlineMode>(status.mode);
+  useEffect(() => onModeChange(mode), [mode, onModeChange]);
   const [hostname, setHostname] = useState(status.hostname ?? "");
   const [port, setPort] = useState(String(status.port));
   const [busy, setBusy] = useState(false);
@@ -406,8 +417,9 @@ function LiveGuide({ port }: { port: number }) {
           (type Cloudflared). Give it a name, e.g. the shop's name.
         </li>
         <li>
-          Cloudflare shows an install command for Windows. <strong>Do not run it.</strong> Copy it and paste it into "Tunnel
-          token" above: PrintFlow runs the tunnel itself.
+          Cloudflare shows an install command for Windows. <strong>Do not run it.</strong> Copy it, tick{" "}
+          <strong>Live</strong> above and paste it into the <strong>Tunnel token</strong> box that appears, then press Save
+          token: PrintFlow runs the tunnel itself.
         </li>
         <li>
           Add a <strong>public hostname</strong>, e.g. <code>order</code> . <code>myshop.com</code>, with service type{" "}
