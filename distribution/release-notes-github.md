@@ -1,20 +1,15 @@
-## PrintFlow 0.10.0
+## PrintFlow 0.10.1
 
 **Download:** `PrintFlow-Setup.exe` below (Windows 10 or 11, 64-bit). Already using PrintFlow 0.6.0 or later? It updates itself from **Settings → Updates**.
 
-### New: the admin money check (only the Owner/Admin confirms the money)
-- **Money stays "awaiting admin check"** until the Owner/Admin has counted it. The order still shows as paid and the customer can still collect; it reads **Paid – awaiting admin check**, and each payment shows whether it is checked.
-- **Staff hand over, they do not count.** On the Payments page the cashier presses **Hand over my money**. They see their Mobile Money and bank payments, but not how much cash the drawer should hold. After handing over they take no cash until the admin has checked; Mobile Money and bank transfers still work.
-- **Business → Money check** (Owner/Admin only): each hand-over with the cash expected in the drawer (the float plus the cash taken). Count the cash, mark each Mobile Money and bank payment **Found** or **Not found** against the shop's statement, and accept. Any difference needs a note, is recorded against that person, and can never be changed. Your count closes their cash shift.
-- **Someone left without handing over?** Their money shows under *Still with staff*; press **Hand over for them**, then check it.
-- **Day accepted:** a day is accepted when every payment of it is checked. The day's view shows each person's money checked, awaiting the check, not handed over and not found, the hand-overs with what you found, and that day's unexplained outside prints for information.
-- **Dashboard** line for money waiting for your check or still with staff; a **Money check** table and a check column for Mobile Money in the staff report; the **Reports** page shows how much of the revenue you have checked (also in the CSV).
+### Changed: online orders work exactly like Wi-Fi and phone orders
+- **Print as soon as it is accepted.** An online order no longer has to be paid in full by MoMo before it can be printed. Accept it and print it like any other order.
+- **Cash or MoMo.** Online customers choose cash at the counter or MoMo, as on the shop's Wi-Fi. The shop's MoMo number is no longer needed to turn online ordering on. A customer paying by MoMo can still type the transaction ID on their tracking page for you to check.
+- **The same accountability.** Every print is recorded with its price (reprints as reprints). An order printed but not fully paid shows on the dashboard and in the staff report, and the day's money is handed over and checked in **Business → Money check**.
+- The online pages no longer say "works on the shop's Wi-Fi only".
 
-### After updating
-- Tell staff: at the end of their shift they press **Hand over my money** instead of counting and closing.
-- Each day, open **Business → Money check**, count and accept.
-- Payments from before this update count as already checked. A cash shift that is still open goes into that person's first hand-over.
-- The Owner/Admin's own payments are checked when recorded, and the Owner/Admin still counts and closes their own shift.
+### Updating from 0.9.0?
+This also brings **0.10.0, the admin money check**: money staff take stays *awaiting admin check* until the Owner/Admin counts it. Staff press **Hand over my money** on the Payments page instead of closing their shift, and the Owner/Admin counts, ticks off Mobile Money and bank payments and accepts in **Business → Money check**. Payments from before the update count as already checked. Full notes: the [0.10.0 release](https://github.com/josephamuasi001/printflow-releases/releases/tag/v0.10.0).
 
 ### Installing
 If your browser says the file is not commonly downloaded, choose **Keep**. If Windows shows "Windows protected your PC", choose **More info → Run anyway**.
