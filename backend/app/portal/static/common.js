@@ -102,6 +102,10 @@ var Portal = (function () {
   /* S3: the shop's own name (and phone and location in the footer). The
      page works the same if this fails; it then just says PrintFlow. */
   function showShop() {
+    // The online pages always arrive over HTTPS through Cloudflare; the Wi-Fi
+    // portal is plain HTTP on the shop's network.
+    var reach = byId("foot-reach");
+    if (reach && location.protocol === "https:") reach.textContent = " · order online, collect at the shop";
     api("/api/shop").then(function (shop) {
       if (!shop) return;
       result.shop = shop;
