@@ -359,7 +359,7 @@ class OrderSummaryOut(BaseModel):
     customer: CustomerRef | None
     walk_in_name: str | None
     source: str  # "desk" or "portal"
-    online: bool = False  # W-series: sent through the online portal (paid by MoMo before printing)
+    online: bool = False  # W-series: sent through the online portal (pays and prints like a Wi-Fi order)
     awaiting_acceptance: bool  # a portal order nobody has accepted yet
     deleted: bool = False  # C2: only listed when the Owner asks to see deleted orders
     line_count: int
@@ -442,7 +442,7 @@ class OrderOut(BaseModel):
     collected_at: datetime | None
     created_by: EmployeeRef | None  # null: sent by the customer from the portal
     source: str  # "desk" or "portal"
-    online: bool = False  # W-series: sent through the online portal (paid by MoMo before printing)
+    online: bool = False  # W-series: sent through the online portal (pays and prints like a Wi-Fi order)
     # W3: the MoMo transaction ID the online customer typed (staff check it, then record the payment).
     momo_claim_id: str | None = None
     momo_claim_at: datetime | None = None

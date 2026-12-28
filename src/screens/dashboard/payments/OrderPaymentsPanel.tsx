@@ -22,7 +22,7 @@ interface Props {
   onUpdated: (history: PaymentHistory) => void;
   onChanged: () => void;
   explain: (error: unknown) => ErrorView;
-  /** W3: an online order (paid in full by MoMo before printing) and the MoMo transaction ID its customer typed. */
+  /** W3: an online order and the MoMo transaction ID its customer typed (staff check it before recording). */
   online?: boolean;
   momoClaimId?: string | null;
 }
@@ -159,13 +159,11 @@ export function OrderPaymentsPanel({ history, loadError, canIssueReceipt, onUpda
         )}
 
         {order.total_pesewas === null && <p className="warning">Price every line before recording a payment.</p>}
-        {online && order.status !== "cancelled" && balance !== null && balance > 0 && (
+        {online && momoClaimId && order.status !== "cancelled" && balance !== null && balance > 0 && (
           <div className="qr-outdated" role="status">
             <p>
-              <strong>Online order: it must be paid in full by MoMo before printing.</strong>{" "}
-              {momoClaimId
-                ? `The customer says they paid with MoMo transaction ID ${momoClaimId}. Check that this payment really arrived in the shop's MoMo account, then record it below.`
-                : "The customer has not sent a MoMo transaction ID yet."}
+              <strong>Online order.</strong> The customer says they paid with MoMo transaction ID {momoClaimId}. Check
+              that this payment really arrived in the shop's MoMo account, then record it below.
             </p>
           </div>
         )}

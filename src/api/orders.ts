@@ -263,7 +263,7 @@ export interface OrderSummary {
   customer: CustomerRef | null;
   walk_in_name: string | null;
   source: OrderSource;
-  /** W-series: sent through the online portal (paid by MoMo before printing). */
+  /** W-series: sent through the online portal (pays and prints like a Wi-Fi order). */
   online?: boolean;
   /** A portal order nobody has accepted yet. */
   awaiting_acceptance: boolean;
@@ -296,7 +296,7 @@ export interface Order {
   /** null: the customer sent it from the portal. */
   created_by: EmployeeRef | null;
   source: OrderSource;
-  /** W-series: sent through the online portal (paid by MoMo before printing). */
+  /** W-series: sent through the online portal (pays and prints like a Wi-Fi order). */
   online?: boolean;
   /** W3: the MoMo transaction ID the online customer typed (check it before recording the payment). */
   momo_claim_id?: string | null;

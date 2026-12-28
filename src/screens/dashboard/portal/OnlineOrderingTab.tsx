@@ -106,8 +106,8 @@ export function OnlineOrderingTab({ canManage, explain }: Props) {
           </p>
         )}
         <p className="muted">
-          Online orders must be paid in full by MoMo before anything is printed. The Wi-Fi QR code keeps working
-          without internet.
+          Online orders are printed and paid like Wi-Fi and phone orders: by cash at the counter or by MoMo. The Wi-Fi
+          QR code keeps working without internet.
         </p>
         {canManage && status.enabled && (
           <RestartButton explain={explain} onDone={(next) => saved(next, "The tunnel is starting again.")} />
