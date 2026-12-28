@@ -142,7 +142,11 @@ export function OnlineOrderingTab({ canManage, explain }: Props) {
         <SettingsForm key={`${status.enabled}-${status.mode}-${status.hostname}-${status.port}`} status={status} explain={explain} onSaved={saved} />
       )}
       {canManage && status.mode === "live" && <TokenForm status={status} explain={explain} onSaved={saved} />}
-      {canManage && <LiveGuide port={status.port} />}
+      {canManage && (
+        <section className="panel">
+          <LiveGuide port={status.port} />
+        </section>
+      )}
     </>
   );
 }
@@ -253,15 +257,25 @@ function SettingsForm({
         <input type="checkbox" checked={enabled} onChange={(event) => setEnabled(event.target.checked)} />
         Online ordering on (customers anywhere can send files and order)
       </label>
-      <fieldset className="field">
+      <fieldset className="choice-group choice-group--stack">
         <legend>Address</legend>
-        <label className="checkbox">
+        <label className="checkbox choice-option">
           <input type="radio" name="online-mode" checked={mode === "test"} onChange={() => setMode("test")} />
-          Test: a temporary address from Cloudflare (free, no account, changes on every start)
+          <span>
+            <strong>Test</strong>
+            <span className="choice-option__hint">
+              A temporary address from Cloudflare: free, no account, changes on every start.
+            </span>
+          </span>
         </label>
-        <label className="checkbox">
+        <label className="checkbox choice-option">
           <input type="radio" name="online-mode" checked={mode === "live"} onChange={() => setMode("live")} />
-          Live: the shop's own address (needs a domain on Cloudflare and a tunnel token)
+          <span>
+            <strong>Live</strong>
+            <span className="choice-option__hint">
+              The shop's own address. Needs a domain on Cloudflare and a tunnel token.
+            </span>
+          </span>
         </label>
       </fieldset>
       {mode === "live" && (

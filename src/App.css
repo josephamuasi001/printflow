@@ -1247,6 +1247,28 @@ body {
   font-weight: 600;
 }
 
+/* One option per line, each with a short title and a grey explanation. */
+.choice-group--stack {
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 16px;
+}
+
+.choice-option {
+  align-items: flex-start;
+}
+
+.choice-option input {
+  margin-top: 3px;
+  flex-shrink: 0;
+}
+
+.choice-option__hint {
+  display: block;
+  font-size: 0.85rem;
+  color: var(--color-muted);
+}
+
 .form-grid {
   display: grid;
   grid-template-columns: minmax(180px, 240px) auto;
@@ -4202,6 +4224,10 @@ button.topbar__user:hover {
 
 .fixed-address-guide {
   margin: 12px 0;
+}
+
+.panel > .fixed-address-guide:only-child {
+  margin: 0;
 }
 
 .fixed-address-guide summary {
