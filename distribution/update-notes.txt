@@ -1,6 +1,6 @@
-PrintFlow 0.10.1: online orders work like Wi-Fi and phone orders
-- An online order can now be printed as soon as it is accepted, like any other order. It no longer has to be paid by MoMo first.
-- Online customers can choose cash at the counter or MoMo, the same as on the shop's Wi-Fi. A MoMo number is no longer needed to turn online ordering on.
-- Every print is still recorded with its price; an order printed but not paid shows on the dashboard and in the staff report, and the day's money is handed over and checked by the Owner/Admin.
-- The online pages no longer say "works on the shop's Wi-Fi only".
-- Updating from 0.9.0? This also brings 0.10.0's admin money check: staff press "Hand over my money" and the Owner/Admin counts and accepts in Business → Money check.
+PrintFlow 0.10.2: online ordering settings
+- Online ordering now has a "Port on this PC" setting. If two shops on one PC are both online, give each its own port; PrintFlow now says plainly when the port is already in use and suggests another.
+- The online port can never be the Wi-Fi portal's port, and the other way round.
+- The Tunnel token box appears as soon as you tick Live, so you can paste the token before saving.
+- The Online ordering tab is tidier: clearer Test and Live choices, and the go-live guide in its own panel.
+- Updating from 0.9.0? This also brings 0.10.0's admin money check and 0.10.1's change: online orders are printed and paid like Wi-Fi and phone orders (cash or MoMo).
