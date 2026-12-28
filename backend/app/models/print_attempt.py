@@ -18,9 +18,8 @@ PRINT_ATTEMPT_TRIGGERS = frozenset(
         "trg_print_attempts_no_delete",
         "trg_print_attempts_state",
         "trg_print_attempts_record_fixed",
-        # W-series (0019): an online order must be fully paid before printing.
-        "trg_print_attempts_online_paid",
-        "trg_print_attempts_online_paid_send",
+        # 0019's online "paid before printing" triggers were dropped by 0022
+        # (owner's correction: online orders print like Wi-Fi and phone orders).
     }
 )
 # T2 (migration 0017): set when an attempt is reported sent to the printer.

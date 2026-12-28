@@ -183,7 +183,7 @@ class Order(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     )
     delete_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
     # W-series (0019): came from the online portal (never changes); online
-    # orders are paid by MoMo before printing. The customer's typed MoMo ID
+    # orders pay and print like Wi-Fi ones (0022). The customer's typed MoMo ID
     # is only a claim: staff check the MoMo phone and record the payment.
     online: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=text("0"))
     momo_claim_id: Mapped[str | None] = mapped_column(String(40), nullable=True)
