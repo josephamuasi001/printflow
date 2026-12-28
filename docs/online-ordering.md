@@ -58,10 +58,12 @@ and cash was not offered online.*
 | Paste the tunnel token from Cloudflare | Paste the token from Cloudflare (Live mode). |
 | The saved tunnel token cannot be read on this PC | It was saved by another Windows user or PC: paste it again. |
 | Cloudflare refused the tunnel token | Copy it again from Cloudflare and paste it. |
+| Port … is already in use on this PC | Another shop on this PC is online, or another program uses that port. Under Settings, type another **Port on this PC** (for example 8382) and save. In Live mode, change the port in Cloudflare's public hostname too. |
 | The tunnel stopped | No internet, or the PC was asleep, or Cloudflare is not reachable. PrintFlow keeps trying (every 5 s, up to every minute). |
 
 ## Technical notes
-- A second listener on `127.0.0.1` (own port, default 8381) serves only `/o/`, `/t/`, `/api/track…`,
+- A second listener on `127.0.0.1` (own port, default 8381, set under Settings → *Port on this PC*; never the
+  Wi-Fi portal's port, and the Wi-Fi portal never takes it) serves only `/o/`, `/t/`, `/api/track…`,
   `/api/shop` and `/static/`. It is open only while online ordering is on and accepts only the configured hostname
   (Live) or the current trycloudflare hostname (Test). The customer address comes from `CF-Connecting-IP`, trusted
   only on this listener.
