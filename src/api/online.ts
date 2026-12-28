@@ -48,7 +48,13 @@ export function getOnlineQrSvg(): Promise<Blob> {
   return apiFile(`${BASE}/qr.svg`);
 }
 
-export function saveOnlineSettings(body: { enabled: boolean; mode: OnlineMode; hostname: string | null }): Promise<OnlineStatus> {
+export function saveOnlineSettings(body: {
+  enabled: boolean;
+  mode: OnlineMode;
+  hostname: string | null;
+  /** The port the online portal listens on (127.0.0.1 only); left out to keep it. */
+  port?: number;
+}): Promise<OnlineStatus> {
   return apiRequest(`${BASE}/settings`, { method: "PUT", body });
 }
 

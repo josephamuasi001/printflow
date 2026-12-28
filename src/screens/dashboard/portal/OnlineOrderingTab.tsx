@@ -139,7 +139,7 @@ export function OnlineOrderingTab({ canManage, explain }: Props) {
       </section>
 
       {canManage && (
-        <SettingsForm key={`${status.enabled}-${status.mode}-${status.hostname}`} status={status} explain={explain} onSaved={saved} />
+        <SettingsForm key={`${status.enabled}-${status.mode}-${status.hostname}-${status.port}`} status={status} explain={explain} onSaved={saved} />
       )}
       {canManage && status.mode === "live" && <TokenForm status={status} explain={explain} onSaved={saved} />}
       {canManage && <LiveGuide port={status.port} />}
@@ -152,6 +152,8 @@ function StatusLine({ status }: { status: OnlineStatus }) {
   const dot = ok ? "status-dot status-dot--ok" : status.enabled ? "status-dot status-dot--error" : "status-dot";
   let text: string;
   if (!status.enabled) text = "Turned off. Customers can only order on the shop's Wi-Fi.";
+  else if (!status.listening && status.listen_error === "cannot_listen")
+    text = `Turned on, but port ${status.port} is already in use on this PC (perhaps by PrintFlow for another shop, or another program). Choose another port under Settings below, for example ${status.port === 65535 ? 8382 : status.port + 1}.`;
   else if (!status.listening) text = "Turned on, but the online portal is not running. Try saving again or restart PrintFlow.";
   else if (status.tunnel_state === "connected") text = "Connected. Customers anywhere can order with the link below.";
   else if (status.tunnel_state === "starting") text = "Connecting to Cloudflare…";
@@ -221,15 +223,21 @@ function SettingsForm({
   const [enabled, setEnabled] = useState(status.enabled);
   const [mode, setMode] = useState<OnlineMode>(status.mode);
   const [hostname, setHostname] = useState(status.hostname ?? "");
+  const [port, setPort] = useState(String(status.port));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<ErrorView | null>(null);
 
   async function submit(event: FormEvent) {
     event.preventDefault();
+    const portNumber = Number(port.trim());
+    if (!/^\d{4,5}$/.test(port.trim()) || portNumber < 1024 || portNumber > 65535) {
+      setError({ message: "The port must be a number from 1024 to 65535.", items: [] });
+      return;
+    }
     setBusy(true);
     setError(null);
     try {
-      const next = await saveOnlineSettings({ enabled, mode, hostname: hostname.trim() || null });
+      const next = await saveOnlineSettings({ enabled, mode, hostname: hostname.trim() || null, port: portNumber });
       await onSaved(next, enabled ? "Saved. The tunnel is connecting; this takes a few seconds." : "Saved. Online ordering is off.");
     } catch (caught) {
       setError(explain(caught));
@@ -270,6 +278,22 @@ function SettingsForm({
           <p className="field__hint">The public hostname you set for the tunnel in Cloudflare, without https://.</p>
         </div>
       )}
+      <div className="field field--short">
+        <label htmlFor="online-port">Port on this PC</label>
+        <input
+          id="online-port"
+          value={port}
+          inputMode="numeric"
+          maxLength={5}
+          autoComplete="off"
+          onChange={(event) => setPort(event.target.value)}
+        />
+        <p className="field__hint">
+          Leave it as it is ({status.port === 8381 ? "8381 is the usual one" : "the usual one is 8381"}). Change it only if
+          another shop on this PC is online too, or another program uses it: each shop needs its own port. In Live mode,
+          change it in Cloudflare's public hostname too (service URL 127.0.0.1:port).
+        </p>
+      </div>
       <FormError error={error} />
       <button type="submit" className="button" disabled={busy}>
         {busy ? "Saving…" : "Save"}
