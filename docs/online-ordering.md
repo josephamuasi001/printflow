@@ -7,8 +7,9 @@ runs itself. The Wi-Fi portal is unchanged and keeps working without internet.
 
 **Where:** Customer portal → **Online ordering** (everyone sees the link and QR code; only the Owner/Admin changes it).
 
-**Before you start:** set the shop's MoMo number and name (Customer portal → Ordering and payments). Online orders are
-paid by MoMo only; without the number, online ordering stays closed.
+**Before you start:** phone ordering must be set up (prices and print options). Setting the shop's MoMo number and
+name (Customer portal → Ordering and payments) lets online customers pay by MoMo; without it they pay cash at the
+counter.
 
 ### Test mode (free, no domain)
 1. Turn online ordering on, choose **Test**, save.
@@ -29,14 +30,21 @@ The token is encrypted for this Windows user on this PC. It is never shown again
 To move to another PC, paste it again there (or make a new one in Cloudflare).
 
 ### How an online order goes
-1. The customer uploads files, chooses the settings and sees the price (same prices as the Wi-Fi portal).
-2. The order appears with an **Online order** badge. Accept it as usual.
-3. The customer pays by MoMo and types the **transaction ID** on their tracking page.
-4. The order shows that ID. **Check it in the MoMo statement**, then record the payment (method and ID are filled in).
-5. Only when the order is **fully paid** can it be printed. Part payment is not enough. This is enforced by the
-   database too.
+An online order works exactly like a Wi-Fi or phone order; only the **Online order** badge tells it apart.
+1. The customer uploads files, chooses the settings and sees the price (same prices as the Wi-Fi portal), and
+   chooses cash at the counter or MoMo.
+2. The order appears with an **Online order** badge. Accept it and print it as usual: printing does not wait for
+   the payment.
+3. A customer paying by MoMo can type the **transaction ID** on their tracking page. The order shows that ID:
+   **check it in the MoMo statement**, then record the payment (method and ID are filled in).
+4. Accountability is the same as for every order: each print is recorded with its price (reprints as reprints),
+   printed-but-unpaid orders show on the dashboard and in the staff report, and at the end of the day the money is
+   handed over and checked by the Owner/Admin (Business → Money check).
 
 Online orders are never cancelled automatically.
+
+*Changed in 0.10.1 (owner's correction): before, an online order could only be printed once fully paid by MoMo,
+and cash was not offered online.*
 
 ### Limits
 - 3 new requests per customer per hour, at most 20 online orders waiting, 90 MB per file (Cloudflare's free
@@ -62,7 +70,7 @@ Online orders are never cancelled automatically.
   `--no-autoupdate`, without PrintFlow's environment variables, in a Windows job object so it ends with PrintFlow.
   Its output is read only for the test address and connection state, never logged.
 - Migration 0019: `orders.online`, `orders.momo_claim_id/at`, `portal_submissions.online`; the online mark cannot
-  change; print attempts of an online order that is not fully paid are refused by triggers.
+  change. Its two "paid before printing" triggers were dropped by migration 0022 (0.10.1).
 - Staff API: `/api/v1/online/status`, `/qr.svg` (portal.qr); `/settings`, `/token`, `/restart` (settings.manage).
 
 ## Real-tunnel check (2026-12-25)
