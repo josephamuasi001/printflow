@@ -192,3 +192,24 @@ def test_staff_routes_keep_the_token_secret(client: TestClient, staff: Staff, da
     status = ok(client.delete(f"{ONLINE}/token", headers=staff.owner.headers))
     assert status["has_token"] is False and online_settings.load_token(database) is None
     ok(client.post(f"{ONLINE}/restart", headers=staff.owner.headers))
+
+
+def test_the_owner_chooses_the_online_port(client: TestClient, staff: Staff, database: Database) -> None:  # noqa: F811
+    """Each shop on a PC needs its own online port; never the Wi-Fi portal's."""
+    body = {"enabled": False, "mode": "test", "hostname": None, "port": 8391}
+    assert client.put(f"{ONLINE}/settings", json=body, headers=staff.cashier.headers).status_code == 403
+    assert ok(client.put(f"{ONLINE}/settings", json=body, headers=staff.owner.headers))["port"] == 8391
+    assert online_settings.get_settings(database).port == 8391
+    # Left out: kept.
+    kept = ok(client.put(f"{ONLINE}/settings", json={"enabled": False, "mode": "test"}, headers=staff.owner.headers))
+    assert kept["port"] == 8391
+
+    for port, code in ((80, "invalid_port"), (8380, "port_used_by_wifi_portal")):
+        refused = client.put(f"{ONLINE}/settings", json={**body, "port": port}, headers=staff.owner.headers)
+        assert (refused.status_code, refused.json()["error"]["code"]) == (422, code)
+    assert online_settings.get_settings(database).port == 8391
+
+    # And the Wi-Fi portal cannot take the online port.
+    refused = client.put("/api/v1/portal/settings", json={"enabled": False, "port": 8391}, headers=staff.owner.headers)
+    assert (refused.status_code, refused.json()["error"]["code"]) == (422, "port_used_by_online_ordering")
+    ok(client.put("/api/v1/portal/settings", json={"enabled": False, "port": 8390}, headers=staff.owner.headers))

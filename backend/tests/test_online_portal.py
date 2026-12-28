@@ -245,3 +245,20 @@ def test_the_online_listener_runs_on_this_pc_only_while_online_ordering_is_on(
     assert server.apply().running is False
     with pytest.raises(OSError):
         urllib.request.urlopen(f"http://127.0.0.1:{port}/o/", timeout=3)
+
+
+def test_a_port_already_in_use_is_reported_and_another_port_works(server: OnlinePortalServer, database: Database) -> None:
+    """Two shops (or two PrintFlows) on one PC: the second needs its own port."""
+    with socket.socket() as other:  # another shop's online portal, say
+        other.bind(("127.0.0.1", 0))
+        other.listen()
+        busy = int(other.getsockname()[1])
+        set_online(database, port=busy)
+        status = server.apply()
+        assert (status.running, status.error) == (False, "cannot_listen")
+        free = _free_port()
+        set_online(database, port=free)
+        status = server.apply()
+        assert (status.running, status.port, status.error) == (True, free, None)
+    set_online(database, enabled=False, port=free)
+    server.apply()

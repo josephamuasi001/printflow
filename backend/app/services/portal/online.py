@@ -163,6 +163,14 @@ def update_settings(
     with database.transaction() as session:
         acting, _permissions = order_service._fresh_actor(session, actor, Permission.SETTINGS_MANAGE)
         before = read(session)
+        if port is not None and port != before.port:
+            from backend.app.services.portal import settings as wifi_settings
+
+            if port == wifi_settings.read(session).port:
+                raise PortalError(
+                    "port_used_by_wifi_portal",
+                    f"Port {port} is the Wi-Fi portal's port. Choose another port for online ordering.",
+                )
         _put(session, ENABLED_KEY, "1" if enabled else "0")
         _put(session, MODE_KEY, mode)
         _put(session, HOSTNAME_KEY, clean_host or "")
