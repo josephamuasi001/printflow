@@ -39,25 +39,21 @@
     // The full cost; what is still to pay (after a part payment) is below it.
     set("amount", payment.total);
     set("pay-order", "Order " + track.order_number + " · Request " + track.reference);
-    // W3: online orders are paid by Mobile Money only (no counter to pay at).
+    // Online orders pay like Wi-Fi ones: cash or Mobile Money (owner's correction).
     var online = payment.online === true;
-    var choosing = !online && (payment.status === "unpaid" || changing);
+    var choosing = payment.status === "unpaid" || changing;
     P.byId("pay-choose").hidden = !choosing;
     P.byId("pay-processing").hidden = choosing;
     P.byId("pay-momo").hidden = !payment.momo_number;
-    P.byId("pay-change").hidden = online;
-    P.byId("pay-wait-badge").hidden = online && !payment.momo_claim_id; // nothing sent yet
-    renderClaim(payment, online);
+    var momo = payment.choice === "mobile_money" && payment.momo_number;
+    renderClaim(payment, online && momo);
 
-    var momo = (online || payment.choice === "mobile_money") && payment.momo_number;
     P.byId("momo-details").hidden = !momo;
     if (momo) {
       set("pay-instructions", "Send " + payment.balance + " by Mobile Money to the shop's number below.");
       set("momo-number", payment.momo_number);
       set("momo-name", payment.momo_name);
       set("momo-reference", track.reference);
-    } else if (online) {
-      set("pay-instructions", "The shop has not set up Mobile Money yet. Please contact the shop about order " + track.order_number + ".");
     } else {
       set("pay-instructions", "Pay " + payment.balance + " in cash at the counter. Give the staff your order number, " + track.order_number + ".");
     }
@@ -66,14 +62,14 @@
     part.textContent = payment.paid_pesewas ? "Received so far: " + payment.paid + ". Still to pay: " + payment.balance + "." : "";
   }
 
-  // W3: the MoMo transaction ID box (online orders, MoMo offered, not yet paid).
-  function renderClaim(payment, online) {
+  // W3: the MoMo transaction ID box (online orders paying by Mobile Money, not yet paid).
+  function renderClaim(payment, show) {
     var form = P.byId("momo-claim");
-    form.hidden = !(online && payment.momo_number);
+    form.hidden = !show;
     var done = P.byId("momo-claim-done");
     done.hidden = !payment.momo_claim_id;
     done.textContent = payment.momo_claim_id
-      ? "Transaction ID " + payment.momo_claim_id + " sent. The shop checks it, then prints your order. Wrong ID? Type the right one and send again."
+      ? "Transaction ID " + payment.momo_claim_id + " sent. The shop checks it when it arrives. Wrong ID? Type the right one and send again."
       : "";
   }
 

@@ -297,8 +297,8 @@ class PaymentOut(BaseModel):
     balance: str
     momo_number: str | None  # the shop's MoMo number; None: MoMo not offered
     momo_name: str | None
-    # W3: online orders are paid in full by MoMo before printing; the
-    # transaction ID the customer typed (shown back to them only).
+    # W3: an online order, and the MoMo transaction ID the customer typed
+    # (shown back to them only). It pays and prints like a Wi-Fi order.
     online: bool = False
     momo_claim_id: str | None = None
 

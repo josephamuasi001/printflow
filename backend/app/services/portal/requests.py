@@ -212,8 +212,9 @@ class PaymentView:
     balance_pesewas: int
     momo_number: str | None  # the shop's MoMo details; None: MoMo not offered
     momo_name: str | None
-    # W3: an online order (paid in full by MoMo before printing) and the
-    # transaction ID the customer typed (staff check it before recording).
+    # W3: an online order, and the MoMo transaction ID the customer typed
+    # (staff check it before recording). Online orders pay and print like
+    # Wi-Fi ones (owner's correction, 0022).
     online: bool = False
     momo_claim_id: str | None = None
 
@@ -490,13 +491,6 @@ def start_request(
     now = clock.utc_now()
     with database.transaction() as session:
         print_options.current(session)  # not offered: say so before any upload
-        if online:
-            from backend.app.services.portal import settings as portal_settings
-
-            if portal_settings.read(session).momo_number is None:  # W3: online orders are paid by MoMo
-                raise PortalError(
-                    "momo_not_offered", "Online ordering is not available right now. Please contact the shop.", 503
-                )
         _check_pending(session, online)
         recent = session.scalar(
             select(func.count())

@@ -21,7 +21,8 @@ API is never connected to the tunnel; the Wi-Fi portal is unchanged.
                        back to the screen, never logged or audited; it reaches
                        cloudflared only through its TUNNEL_TOKEN variable.
 
-Owner's decisions: online orders are paid by MoMo before printing; the
+Owner's decisions: online orders pay and print like Wi-Fi and phone orders
+(cash or MoMo; the 0022 correction to W3's "MoMo before printing"); the
 link has no secret part (plain address for flyers); online limits apart
 from the Wi-Fi portal.
 """
