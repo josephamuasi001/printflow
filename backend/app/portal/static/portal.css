@@ -847,6 +847,42 @@ button.round-go:hover:not(:disabled) .go-arrow { transform: translateX(3px); }
 
 .file-options .stepper { margin-left: auto; }
 
+/* Each choice is labelled, so customers see what it is for. */
+.file-options { align-items: flex-end; }
+.opt-label { display: block; margin: 0 0 4px 4px; font-size: 0.75rem; font-weight: 700; color: var(--muted); }
+.copies-field {
+  display: flex;
+  flex: 1 1 100%;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 2px;
+}
+.copies-field .opt-label { margin: 0 0 0 4px; font-size: 0.85rem; }
+
+/* Page orientation: three clear buttons with a small page drawing each. */
+.orientation-field { margin-top: 10px; }
+.orient-choices { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.orient-choice {
+  flex-direction: column;
+  gap: 4px;
+  min-height: 58px;
+  margin: 0;
+  padding: 8px 6px;
+  font-size: 0.85rem;
+  font-weight: 700;
+  color: var(--ink);
+  background: var(--field);
+  border: 2px solid transparent;
+  border-radius: 16px;
+  box-shadow: none;
+}
+.orient-choice svg { color: var(--muted); }
+.orient-choice[aria-checked="true"] { color: var(--brand); background: var(--brand-soft); border-color: var(--brand); }
+.orient-choice[aria-checked="true"] svg { color: var(--brand); }
+.orient-hint[hidden] { display: none; }
+.orient-hint { display: block; margin: 6px 0 0 4px; font-size: 0.78rem; color: var(--muted); }
+
 /* K2: some pages in colour. */
 .file--mixed .file-options .pill-select:first-child { flex-basis: 100%; }
 .colour-pages-field { display: grid; gap: 4px; margin: 10px 0 0; }

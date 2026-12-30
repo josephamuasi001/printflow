@@ -169,12 +169,21 @@
     showColourPages(item);
     item.querySelector(".sides").value = file.sides || "single";
     item.querySelector(".orientation").value = file.orientation || "";
+    showOrientation(item);
     item.querySelector(".copies").value = String(file.copies);
     item.querySelector(".laminate").checked = Boolean(file.laminate);
     item.querySelector(".note").value = file.note || "";
     // One page prints on one side whichever is chosen. Pages of Office
     // files are not known yet, so both choices stay open.
     item.querySelector(".sides-field").hidden = !(file.page_count > 1 || file.unpriced_reason === COUNTER || file.unpriced_reason === COUNTING);
+  }
+
+  function showOrientation(item) {
+    var chosen = item.querySelector(".orientation").value;
+    Array.prototype.forEach.call(item.querySelectorAll(".orient-choice"), function (button) {
+      button.setAttribute("aria-checked", String(button.getAttribute("data-orientation") === chosen));
+    });
+    item.querySelector(".orient-hint").hidden = chosen !== "";
   }
 
   function showPrice(item, file) {
@@ -346,6 +355,16 @@
         return;
       }
       schedule(file.id, 0);
+    });
+    // The three orientation buttons set the hidden list, which is saved.
+    Array.prototype.forEach.call(item.querySelectorAll(".orient-choice"), function (button) {
+      button.addEventListener("click", function () {
+        var list = item.querySelector(".orientation");
+        if (list.value === button.getAttribute("data-orientation")) return;
+        list.value = button.getAttribute("data-orientation");
+        showOrientation(item);
+        list.dispatchEvent(new Event("change", { bubbles: true }));
+      });
     });
     [".sides", ".orientation", ".laminate"].forEach(function (selector) {
       item.querySelector(selector).addEventListener("change", function () {
