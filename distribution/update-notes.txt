@@ -1,6 +1,5 @@
-PrintFlow 0.10.2: online ordering settings
-- Online ordering now has a "Port on this PC" setting. If two shops on one PC are both online, give each its own port; PrintFlow now says plainly when the port is already in use and suggests another.
-- The online port can never be the Wi-Fi portal's port, and the other way round.
-- The Tunnel token box appears as soon as you tick Live, so you can paste the token before saving.
-- The Online ordering tab is tidier: clearer Test and Live choices, and the go-live guide in its own panel.
-- Updating from 0.9.0? This also brings 0.10.0's admin money check and 0.10.1's change: online orders are printed and paid like Wi-Fi and phone orders (cash or MoMo).
+PrintFlow 0.10.3: clearer choices on the customer page
+- On the page customers use to send files (on the shop's Wi-Fi and online), each file now shows three clear buttons for the page orientation: Auto, Portrait or Landscape, each with a small picture of the page.
+- Every choice is labelled (Colour, Sides, Copies, Page orientation), so customers can see what each one is for.
+- The orientation the customer picks reaches the order as before; it is free.
+- Updating from 0.9.0? This also brings the 0.10 changes: the admin money check, online orders printed and paid like Wi-Fi and phone orders, and the online ordering settings.
